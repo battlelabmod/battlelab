@@ -1,0 +1,20 @@
+name: Idea or request
+description: A convenience you'd like in Battle Lab.
+labels: [idea]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Battle Lab keeps the game's balance and its classic look: no changes to units, costs or AI, and no extra numbers on screen. Ideas that make the game easier to control fit best.
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like?
+      description: What it should do, and the moment in a game where you'd use it.
+    validations:
+      required: true
+  - type: textarea
+    id: elsewhere
+    attributes:
+      label: Seen it somewhere else?
+      description: Another RTS or mod that does this, if any.

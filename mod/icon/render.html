@@ -1,0 +1,34 @@
+<!doctype html><meta charset="utf-8">
+<!-- Render page for scripts/build-icon.py (headless Chrome): draws the Battlelab icon at every .ico size and dumps
+     the PNGs as JSON into the pre element at the end; the visible part is a contact sheet for checking by eye. -->
+<style>body{margin:0;background:#1d1a22;font:12px sans-serif;color:#ccc}.row{display:flex;gap:14px;align-items:flex-end;padding:12px;flex-wrap:wrap}
+.strip{display:flex;gap:10px;align-items:center;padding:8px 12px;border-radius:6px}.d{background:#202020}.l{background:#e9ecf1}
+canvas{image-rendering:pixelated}</style>
+<div id="out"></div><pre id="png"></pre>
+<script src="battlelab-icon.js"></script>
+<script>
+const out = document.getElementById('out'), pngs = {};
+const toCanvas = px => new Promise(res => {
+  const img = new Image();
+  img.onload = () => { const c = document.createElement('canvas'); c.width = c.height = px; c.getContext('2d').drawImage(img, 0, 0, px, px); res(c); };
+  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(BattlelabIcon.svg(px));
+});
+const zoom = (c, z) => { const b = document.createElement('canvas'); b.width = b.height = c.width * z; const g = b.getContext('2d'); g.imageSmoothingEnabled = false; g.drawImage(c, 0, 0, b.width, b.height); return b; };
+(async () => {
+  const row = document.createElement('div'); row.className = 'row'; out.append(row);
+  const zrow = document.createElement('div'); zrow.className = 'row'; out.append(zrow);
+  for (const px of BattlelabIcon.SIZES) {
+    const c = await toCanvas(px); pngs[px] = c.toDataURL('image/png');
+    row.append(px > 128 ? c : zoom(c, 1));
+    if (px <= 48) zrow.append(zoom(c, Math.round(160 / px)));
+  }
+  const srow = document.createElement('div'); srow.className = 'row'; out.append(srow);
+  for (const cls of ['d', 'l']) {
+    const s = document.createElement('div'); s.className = 'strip ' + cls;
+    for (const px of [48, 40, 32, 24, 20, 16]) s.append(await toCanvas(px));
+    srow.append(s);
+  }
+  document.getElementById('png').textContent = JSON.stringify(pngs);
+  document.title = 'done';
+})();
+</script>

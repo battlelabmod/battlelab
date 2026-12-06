@@ -1,0 +1,48 @@
+name: Bug report
+description: Something in Battle Lab doesn't work, crashes or looks wrong.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Never post a Room Code here: anyone with it can join your games.
+  - type: input
+    id: version
+    attributes:
+      label: Battle Lab version
+      description: Windows Settings › Apps › Battle Lab shows it.
+      placeholder: "0.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where did it happen?
+      options:
+        - Setup (installing, repairing, uninstalling)
+        - Menus
+        - Skirmish or campaign
+        - Online with friends
+        - LAN
+        - Somewhere else
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead. Steps to make it happen again help most.
+    validations:
+      required: true
+  - type: textarea
+    id: crash
+    attributes:
+      label: Crash report
+      description: |
+        If the game crashed, click **Save Report** in the crash dialog and drag the zip it shows (`debug\YRQoL-crash-<time>.zip` in your Battle Lab folder) into this box. It leaves out your codes.
+  - type: textarea
+    id: system
+    attributes:
+      label: Your setup
+      description: Windows version, screen resolution, and where your Yuri's Revenge came from (Steam, EA app / Origin, CD).
+      placeholder: Windows 11, 3840x2160, Steam

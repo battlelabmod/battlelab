@@ -1,0 +1,43 @@
+downloads/
+tools/bin/
+mod/base/
+tests/out/
+__pycache__/
+*.pyc
+src/phobos/
+src/cnc-ddraw/
+src/libzt/
+dist/
+# Personal Claude Code settings (model choice); not shared
+.claude/settings.json
+.claude/settings.local.json
+.claude/scheduled_tasks.lock
+CLAUDE.local.md
+# Account info and 2FA backup/recovery codes: never committed (user, 2026-11-30).
+# They live in private/; the local pre-commit hook also refuses them.
+private/
+*recovery-codes*
+*recovery_codes*
+*backup-codes*
+*backup_codes*
+
+# Website (docs/WEBSITE.md): generated pages, Wrangler's cache (holds the account id), npm installs,
+# and the screenshots / video loops (game captures: no game assets in the repo).
+site/public/
+site/rallypoint/public/build.txt
+site/.wrangler/
+site/rallypoint/.wrangler/
+site/node_modules/
+site/media/
+
+# Secrets by name, wherever they turn up (ticket push-clean-snapshot): ZeroTier identities, keys, env files.
+identity.secret
+authtoken.secret
+battlelab.secret
+*.pem
+*.key
+*.pfx
+*.p12
+.env
+.env.*
+.dev.vars

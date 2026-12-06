@@ -1,0 +1,238 @@
+diff --git a/include/ZeroTierSockets.h b/include/ZeroTierSockets.h
+index ba9732a..8a6d7dc 100644
+--- a/include/ZeroTierSockets.h
++++ b/include/ZeroTierSockets.h
+@@ -1350,6 +1350,17 @@ ZTS_API int ZTCALL zts_init_set_low_bandwidth_mode(int enabled);
+  */
+ ZTS_API int ZTCALL zts_init_set_port(unsigned short port);
+ 
++/**
++ * @brief Battle Lab: set the second (backup) port the node binds next to its primary one. The caller checks that it is
++ * free. 0 (default) = libzt picks a random one. This is an initialization function that can only be called before
++ * `zts_node_start()`.
++ *
++ * @param port Port number
++ * @return `ZTS_ERR_OK` if successful, `ZTS_ERR_SERVICE` if the node
++ *     experiences a problem.
++ */
++ZTS_API int ZTCALL zts_init_set_secondary_port(unsigned short port);
++
+ /**
+  * @brief Set range that random ports will be selected from. This is an initialization function that can
+  * only be called before `zts_node_start()`.
+diff --git a/src/Controls.cpp b/src/Controls.cpp
+index 8aa0a72..56cc19c 100644
+--- a/src/Controls.cpp
++++ b/src/Controls.cpp
+@@ -167,6 +167,13 @@ int zts_init_set_port(unsigned short port)
+     return ZTS_ERR_OK;
+ }
+ 
++// Battle Lab (mod/engine/libzt-qol.patch)
++int zts_init_set_secondary_port(unsigned short port)
++{
++    ACQUIRE_SERVICE_OFFLINE();
++    return zts_service->setSecondaryPort(port);
++}
++
+ int zts_init_set_random_port_range(unsigned short start_port, unsigned short end_port)
+ {
+     ACQUIRE_SERVICE_OFFLINE();
+diff --git a/src/NodeService.cpp b/src/NodeService.cpp
+index 036f406..57637ad 100644
+--- a/src/NodeService.cpp
++++ b/src/NodeService.cpp
+@@ -498,6 +498,13 @@ NodeService::ReasonForTermination NodeService::run()
+ 
+             const unsigned long delay = (dl > now) ? (unsigned long)(dl - now) : 100;
+             clockShouldBe = now + (uint64_t)delay;
++            {
++                // Battle Lab: nothing uses a connection this long after it closed
++                Mutex::Lock _l(_tcpConnections_m);
++                while (! _tcpClosed.empty() && now - _tcpClosed.front()->closedAt > 60000) {
++                    _tcpClosed.erase(_tcpClosed.begin());
++                }
++            }
+             _phy.poll(delay);
+         }
+     }
+@@ -690,6 +697,15 @@ void NodeService::phyOnTcpClose(PhySocket* sock, void** uptr)
+ {
+     TcpConnection* tc = (TcpConnection*)*uptr;
+     if (tc) {
++        {
++            // Battle Lab: waits for a thread that is sending. (The sender's own failed send also ends here, with the
++            // lock held: Windows locks are recursive.)
++            Mutex::Lock _l(tc->writeq_m);
++            if (tc->closedAt) {
++                return;
++            }
++            tc->closedAt = OSUtils::now();
++        }
+         if (tc == _tcpFallbackTunnel) {
+             _tcpFallbackTunnel = (TcpConnection*)0;
+         }
+@@ -698,8 +714,8 @@ void NodeService::phyOnTcpClose(PhySocket* sock, void** uptr)
+             _tcpConnections.erase(
+                 std::remove(_tcpConnections.begin(), _tcpConnections.end(), tc),
+                 _tcpConnections.end());
++            _tcpClosed.emplace_back(tc);   // Battle Lab: was deleted here, while still in use
+         }
+-        delete tc;
+     }
+ }
+ 
+@@ -795,6 +811,9 @@ void NodeService::phyOnTcpData(PhySocket* sock, void** uptr, void* data, unsigne
+                                     _phy.close(sock);
+                                     return;
+                                 }
++                                if (tc->closedAt) {   // Battle Lab: the answer to this packet could not be sent
++                                    return;
++                                }
+                             }
+                         }
+ 
+@@ -823,6 +842,9 @@ void NodeService::phyOnTcpWritable(PhySocket* sock, void** uptr)
+     bool closeit = false;
+     {
+         Mutex::Lock _l(tc->writeq_m);
++        if (tc->closedAt) {   // Battle Lab: closed by another thread, sock is gone
++            return;
++        }
+         if (tc->writeq.length() > 0) {
+             long sent = (long)_phy.streamSend(sock, tc->writeq.data(), (unsigned long)tc->writeq.length(), true);
+             if (sent > 0) {
+@@ -1732,36 +1754,37 @@ int NodeService::nodeWirePacketSendFunction(
+                 if (_forceTcpRelay
+                     || (((now - _lastDirectReceiveFromGlobal) > ZT_TCP_FALLBACK_AFTER)
+                         && ((now - _lastRestart) > ZT_TCP_FALLBACK_AFTER))) {
+-                    if (_tcpFallbackTunnel) {
++                    // Battle Lab: read once, another thread can close it and clear the pointer
++                    if (TcpConnection* const tunnel = _tcpFallbackTunnel) {
+                         bool flushNow = false;
+                         {
+-                            Mutex::Lock _l(_tcpFallbackTunnel->writeq_m);
+-                            if (_tcpFallbackTunnel->writeq.size() < (1024 * 64)) {
+-                                if (_tcpFallbackTunnel->writeq.length() == 0) {
+-                                    _phy.setNotifyWritable(_tcpFallbackTunnel->sock, true);
++                            Mutex::Lock _l(tunnel->writeq_m);
++                            if (! tunnel->closedAt && tunnel->writeq.size() < (1024 * 64)) {
++                                if (tunnel->writeq.length() == 0) {
++                                    _phy.setNotifyWritable(tunnel->sock, true);
+                                     flushNow = true;
+                                 }
+                                 const unsigned long mlen = len + 7;
+-                                _tcpFallbackTunnel->writeq.push_back((char)0x17);
+-                                _tcpFallbackTunnel->writeq.push_back((char)0x03);
+-                                _tcpFallbackTunnel->writeq.push_back((char)0x03);   // fake TLS 1.2 header
+-                                _tcpFallbackTunnel->writeq.push_back((char)((mlen >> 8) & 0xff));
+-                                _tcpFallbackTunnel->writeq.push_back((char)(mlen & 0xff));
+-                                _tcpFallbackTunnel->writeq.push_back((char)4);   // IPv4
+-                                _tcpFallbackTunnel->writeq.append(
++                                tunnel->writeq.push_back((char)0x17);
++                                tunnel->writeq.push_back((char)0x03);
++                                tunnel->writeq.push_back((char)0x03);   // fake TLS 1.2 header
++                                tunnel->writeq.push_back((char)((mlen >> 8) & 0xff));
++                                tunnel->writeq.push_back((char)(mlen & 0xff));
++                                tunnel->writeq.push_back((char)4);   // IPv4
++                                tunnel->writeq.append(
+                                     reinterpret_cast<const char*>(reinterpret_cast<const void*>(
+                                         &(reinterpret_cast<const struct sockaddr_in*>(addr)->sin_addr.s_addr))),
+                                     4);
+-                                _tcpFallbackTunnel->writeq.append(
++                                tunnel->writeq.append(
+                                     reinterpret_cast<const char*>(reinterpret_cast<const void*>(
+                                         &(reinterpret_cast<const struct sockaddr_in*>(addr)->sin_port))),
+                                     2);
+-                                _tcpFallbackTunnel->writeq.append((const char*)data, len);
++                                tunnel->writeq.append((const char*)data, len);
+                             }
+                         }
+                         if (flushNow) {
+-                            void* tmpptr = (void*)_tcpFallbackTunnel;
+-                            phyOnTcpWritable(_tcpFallbackTunnel->sock, &tmpptr);
++                            void* tmpptr = (void*)tunnel;
++                            phyOnTcpWritable(tunnel->sock, &tmpptr);
+                         }
+                     }
+                     else if (
+@@ -2096,6 +2119,17 @@ int NodeService::setPrimaryPort(unsigned short primaryPort)
+     return ZTS_ERR_OK;
+ }
+ 
++// Battle Lab (mod/engine/libzt-qol.patch)
++int NodeService::setSecondaryPort(unsigned short secondaryPort)
++{
++    Mutex::Lock _lr(_run_m);
++    if (_run) {
++        return ZTS_ERR_SERVICE;
++    }
++    _secondaryPort = secondaryPort;
++    return ZTS_ERR_OK;
++}
++
+ int NodeService::setRandomPortRange(unsigned short startPort, unsigned short endPort)
+ {
+     Mutex::Lock _lr(_run_m);
+diff --git a/src/NodeService.hpp b/src/NodeService.hpp
+index c600bbc..244183a 100644
+--- a/src/NodeService.hpp
++++ b/src/NodeService.hpp
+@@ -30,6 +30,7 @@
+ #include "ZeroTierSockets.h"
+ #include "version.h"
+ 
++#include <memory>
+ #include <string>
+ #include <vector>
+ 
+@@ -89,6 +90,9 @@ struct TcpConnection {
+     std::string readq;
+     std::string writeq;
+     Mutex writeq_m;
++
++    /** Battle Lab (mod/engine/libzt-qol.patch): when the socket closed, 0 = open. Set under writeq_m. */
++    int64_t closedAt = 0;
+ };
+ 
+ /**
+@@ -150,7 +154,6 @@ class NodeService {
+         bool allowDefault;
+     };
+ 
+-    Phy<NodeService*> _phy;
+     Node* _node;
+ 
+     uint64_t _nodeId;
+@@ -205,6 +208,9 @@ class NodeService {
+ 
+     // Active TCP/IP connections
+     std::vector<TcpConnection*> _tcpConnections;
++    /** Battle Lab (mod/engine/libzt-qol.patch): closed ones, freed a minute later by run(). A failed send closes the
++     * connection in the middle of the code that is using it, and other threads send through it too. */
++    std::vector<std::unique_ptr<TcpConnection>> _tcpClosed;
+     Mutex _tcpConnections_m;
+     TcpConnection* _tcpFallbackTunnel;
+ 
+@@ -278,6 +284,11 @@ class NodeService {
+     /** System to ingest events from this class and emit them to the user */
+     Events* _events;
+ 
++    /** Battle Lab (mod/engine/libzt-qol.patch): moved here from the top, keep it the last member. Members are destroyed
++     * last to first, and ~Phy closes the sockets still open through phyOnTcpClose(), which needs _tcpConnections and
++     * its lock: with the TCP relay connected, every stop of the node crashed. */
++    Phy<NodeService*> _phy;
++
+     NodeService();
+     ~NodeService();
+ 
+@@ -430,6 +441,9 @@ class NodeService {
+     /** Set random range to select backup ports from */
+     int setRandomPortRange(unsigned short startPort, unsigned short endPort);
+ 
++    /** Battle Lab: set the second port (0 = a random one) */
++    int setSecondaryPort(unsigned short secondaryPort);
++
+     /** Get the primary port */
+     unsigned short getPrimaryPort() const;
+ 

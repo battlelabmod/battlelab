@@ -1,0 +1,25 @@
+{
+  // Rally Point, the Battle Lab Discord app (board discord-room-join-app): Join buttons for Room Codes and the join
+  // page they open. Deploy from this folder with wrangler deploy (docs/WEBSITE.md "Rally Point").
+  "name": "battlelab-rallypoint",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-30",
+  "workers_dev": false,
+  // Puts the commit into public/build.txt before every deploy: the board's Ready to deploy list reads it.
+  "build": { "command": "python -I ../stamp.py public" },
+  // public/rallypoint-256.png: the cards' thumbnail (served before the Worker runs)
+  "assets": { "directory": "./public" },
+  "routes": [{ "pattern": "join.battlelab.games", "custom_domain": true }],
+  "vars": {
+    // From the Discord Developer Portal, app Rally Point > General Information. Public by design: it only checks
+    // that a request really comes from Discord.
+    "DISCORD_PUBLIC_KEY": "eaba243e5e9939d2f94f6bb007a6084e55944937eb8e8f99126667a1a37ea040",
+    // Board rallypoint-card-expiry: minutes until a card loses its Room Code and Join button.
+    "CARD_EXPIRE_MIN": "60"
+  },
+  // The cards Rally Point posted, until they expire (key = post time + channel + message; free plan: ~1,000 writes a day).
+  "kv_namespaces": [{ "binding": "CARDS", "id": "3114fbe7985d4391bcf01b7459e510b0" }],
+  // Every 5 minutes: edit expired cards (src/index.js expireCards). 288 KV lists a day, under the free plan's 1,000.
+  "triggers": { "crons": ["*/5 * * * *"] }
+  // DISCORD_BOT_TOKEN is a secret: the user sets it with `wrangler secret put DISCORD_BOT_TOKEN` (never in this file).
+}

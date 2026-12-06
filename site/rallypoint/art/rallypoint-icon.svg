@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Rally Point (Battle Lab Discord app): four arrows converging on the rally point. Launcher palette (skin.h):
+       red #c4210f, yellow #ffd83a, cream #e8e2d0, dark steel. Render: headless Chrome, 1024x1024. -->
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="45%" r="65%">
+      <stop offset="0" stop-color="#3b4048"/>
+      <stop offset="0.7" stop-color="#22262b"/>
+      <stop offset="1" stop-color="#121417"/>
+    </radialGradient>
+    <linearGradient id="red" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ef3b22"/>
+      <stop offset="0.55" stop-color="#c4210f"/>
+      <stop offset="1" stop-color="#7f1407"/>
+    </linearGradient>
+    <radialGradient id="gold" cx="40%" cy="35%" r="70%">
+      <stop offset="0" stop-color="#fff3b0"/>
+      <stop offset="0.45" stop-color="#ffd83a"/>
+      <stop offset="1" stop-color="#b8860b"/>
+    </radialGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="14" stdDeviation="14" flood-color="#000" flood-opacity="0.55"/>
+    </filter>
+    <!-- one arrow, pointing right (+x) at the centre, lying on the -x side -->
+    <g id="arrow">
+      <path d="M-392 -46 L-196 -46 L-196 -118 L-74 0 L-196 118 L-196 46 L-392 46 Z"
+            fill="url(#red)" stroke="#e8e2d0" stroke-width="16" stroke-linejoin="miter"/>
+      <path d="M-378 -32 L-182 -32 L-182 -86 L-104 -10" fill="none" stroke="#ff8a6e" stroke-width="7"
+            stroke-linecap="round" stroke-linejoin="round" opacity="0.7"/>
+    </g>
+  </defs>
+
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <g fill="none" stroke="#e8e2d0" opacity="0.10">
+    <circle cx="512" cy="512" r="300" stroke-width="6"/>
+    <circle cx="512" cy="512" r="420" stroke-width="4" stroke-dasharray="18 22"/>
+  </g>
+
+  <g transform="translate(512 512)" filter="url(#shadow)">
+    <use href="#arrow" transform="rotate(45)"/>
+    <use href="#arrow" transform="rotate(135)"/>
+    <use href="#arrow" transform="rotate(225)"/>
+    <use href="#arrow" transform="rotate(315)"/>
+    <circle r="78" fill="#15171a"/>
+    <circle r="66" fill="none" stroke="#e8e2d0" stroke-width="10"/>
+    <circle r="44" fill="url(#gold)" stroke="#6b4f05" stroke-width="4"/>
+    <ellipse cx="-14" cy="-16" rx="16" ry="10" fill="#fffbe0" opacity="0.75" transform="rotate(-35 -14 -16)"/>
+  </g>
+</svg>

@@ -1,0 +1,2810 @@
+diff --git a/inc/config.h b/inc/config.h
+index d1600d5..633a14a 100644
+--- a/inc/config.h
++++ b/inc/config.h
+@@ -40,6 +40,10 @@ typedef struct CNCDDRAWCONFIG
+     int save_settings;
+     BOOL resizable;
+     int d3d9_filter;
++    BOOL integer_point; /* YR QoL: nearest-neighbour when the picture is an exact integer multiple of the game size */
++    BOOL alt_f4_quits; /* YR QoL: Alt+F4 ends the game immediately, in menus too */
++    BOOL keep_mouse_locked; /* YR QoL: fullscreen + game in front: re-apply the cursor lock on mouse moves */
++    BOOL free_mouse_in_menus; /* YR QoL: no cursor clip while a game menu (dialog) is up; input still works */
+     int anti_aliased_fonts_min_size;
+     int min_font_size;
+     int center_window;
+diff --git a/inc/dd.h b/inc/dd.h
+index fe175f7..8c624a6 100644
+--- a/inc/dd.h
++++ b/inc/dd.h
+@@ -33,6 +33,7 @@ HRESULT dd_CreateEx(GUID* lpGuid, LPVOID* lplpDD, REFIID iid, IUnknown* pUnkOute
+ #define FIX_CHILDS_DETECT_PAINT 2
+ #define FIX_CHILDS_DETECT_HIDE 3
+ #define FIX_CHILDS_DETECT_HIDE_NOSCALE 4
++#define FIX_CHILDS_REMAP_INPUT 5 /* YR QoL: keep upscaling, send mouse input to the real dialog controls */
+ 
+ #define RESLIST_NORMAL 0
+ #define RESLIST_MINI 1
+diff --git a/inc/hook.h b/inc/hook.h
+index 089f668..eeb2b5b 100644
+--- a/inc/hook.h
++++ b/inc/hook.h
+@@ -18,7 +18,7 @@ typedef struct HOOKLISTDATA {
+     HMODULE mod;
+ } HOOKLISTDATA;
+ 
+-typedef struct HOOKLIST { char module_name[32]; HOOKLISTDATA data[38]; } HOOKLIST;
++typedef struct HOOKLIST { char module_name[32]; HOOKLISTDATA data[44]; } HOOKLIST;
+ 
+ typedef BOOL(WINAPI* GETCURSORPOSPROC)(LPPOINT);
+ typedef BOOL(WINAPI* CLIPCURSORPROC)(const RECT*);
+@@ -56,6 +56,12 @@ typedef int (WINAPI* STRETCHDIBITSPROC)(
+     HDC, int, int, int, int, int, int, int, int, const VOID*, const BITMAPINFO*, UINT, DWORD);
+ 
+ typedef BOOL (WINAPI* SETFOREGROUNDWINDOWPROC)(HWND);
++typedef HWND (WINAPI* SETACTIVEWINDOWPROC)(HWND);
++typedef HWND (WINAPI* SETFOCUSPROC)(HWND);
++typedef HWND (WINAPI* CREATEDIALOGINDIRECTPARAMAPROC)(HINSTANCE, LPCDLGTEMPLATEA, HWND, DLGPROC, LPARAM);
++typedef HWND (WINAPI* CREATEDIALOGPARAMAPROC)(HINSTANCE, LPCSTR, HWND, DLGPROC, LPARAM);
++typedef HWND (WINAPI* GETFOCUSPROC)(void);
++typedef BOOL (WINAPI* BRINGWINDOWTOTOPPROC)(HWND);
+ typedef HHOOK(WINAPI* SETWINDOWSHOOKEXAPROC)(int, HOOKPROC, HINSTANCE, DWORD);
+ typedef BOOL(WINAPI* PEEKMESSAGEAPROC)(LPMSG, HWND, UINT, UINT, UINT);
+ typedef BOOL(WINAPI* GETMESSAGEAPROC)(LPMSG, HWND, UINT, UINT);
+@@ -119,6 +125,12 @@ extern BITBLTPROC real_BitBlt;
+ extern SETDIBITSTODEVICEPROC real_SetDIBitsToDevice;
+ extern STRETCHDIBITSPROC real_StretchDIBits;
+ extern SETFOREGROUNDWINDOWPROC real_SetForegroundWindow;
++extern SETACTIVEWINDOWPROC real_SetActiveWindow;
++extern SETFOCUSPROC real_SetFocus;
++extern CREATEDIALOGINDIRECTPARAMAPROC real_CreateDialogIndirectParamA;
++extern CREATEDIALOGPARAMAPROC real_CreateDialogParamA;
++extern GETFOCUSPROC real_GetFocus;
++extern BRINGWINDOWTOTOPPROC real_BringWindowToTop;
+ extern SETWINDOWSHOOKEXAPROC real_SetWindowsHookExA;
+ extern PEEKMESSAGEAPROC real_PeekMessageA;
+ extern GETMESSAGEAPROC real_GetMessageA;
+diff --git a/inc/mouse.h b/inc/mouse.h
+index 1181ac2..153b52b 100644
+--- a/inc/mouse.h
++++ b/inc/mouse.h
+@@ -3,10 +3,43 @@
+ 
+ void mouse_lock();
+ void mouse_unlock();
++void mouse_keep_locked(LPARAM client_pos);
++BOOL mouse_in_menu();
++
++extern BOOL g_mouse_user_unlocked;
+ LRESULT CALLBACK mouse_hook_proc(int Code, WPARAM wParam, LPARAM lParam);
+ 
+ extern BOOL g_mouse_locked;
+ extern HHOOK g_mouse_hook;
+ extern HOOKPROC g_mouse_proc;
+ 
++/* YR QoL background test mode (environment YRQOL_BGINPUT=1, set by run-tests -Background).
++ * The test driver posts WM_YRQOL_VMOUSE / VWHEEL / VKEY instead of moving the real mouse and pressing real keys.
++ * The game sees a virtual cursor and virtual key/button state; the real cursor is never moved or clipped, real
++ * mouse input to the game window is ignored, and the game keeps running behind other windows. */
++#define VIN_MARK 0x4000   /* in a mouse message's wParam: re-posted by vin_mouse (MK_ flags stop at 0x0040) */
++typedef struct
++{
++    BOOL active;
++    volatile LONG watching;   /* the person switched to the game window to watch (board k6dew22): it may stay in front */
++    volatile LONG x, y;   /* the virtual cursor in game pixels (before util_hud_remap) */
++    volatile BYTE keys[256];
++} YRQOL_VINPUT;
++extern YRQOL_VINPUT g_vin;
++void vin_init();
++void vin_release();
++void vin_give_back(HWND previous);
++void vin_pump_check();
++void vin_hook_init();
++void vin_hook_early(HWND parent, DWORD style);
++void vin_created(HWND hwnd, HWND parent, DWORD style);
++BOOL vin_own_window(HWND hwnd);
++void vin_log(const char* what, HWND hwnd);
++HWND vin_set_focus(HWND hwnd);
++HWND vin_get_focus();
++HWND vin_focus_window(HWND hwnd);
++SHORT vin_key_state(int vk);
++LRESULT vin_mouse(HWND hwnd, UINT msg, int delta, LPARAM xy);
++LRESULT vin_key(HWND hwnd, WPARAM vk, LPARAM lparam);
++
+ #endif
+diff --git a/inc/screenshot.h b/inc/screenshot.h
+index f3289ea..b6f30f6 100644
+--- a/inc/screenshot.h
++++ b/inc/screenshot.h
+@@ -6,5 +6,9 @@
+ #include "ddsurface.h"
+ 
+ BOOL ss_take_screenshot(struct IDirectDrawSurfaceImpl* src);
++BOOL ss_capture_bmp32(struct IDirectDrawSurfaceImpl* src, const char* filename);
++BOOL ss_rec_start(struct IDirectDrawSurfaceImpl* src, DWORD fps, DWORD max_frames);
++BOOL ss_rec_grab(struct IDirectDrawSurfaceImpl* src);
++void ss_rec_stop();
+ 
+ #endif
+diff --git a/inc/utils.h b/inc/utils.h
+index 9f7f0ee..5149b44 100644
+--- a/inc/utils.h
++++ b/inc/utils.h
+@@ -24,6 +24,17 @@ BOOL util_unadjust_window_rect(LPRECT prc, DWORD dwStyle, BOOL fMenu, DWORD dwEx
+ void util_set_window_rect(int x, int y, int width, int height, UINT flags);
+ BOOL CALLBACK util_enum_thread_wnd_proc(HWND hwnd, LPARAM lParam);
+ BOOL CALLBACK util_enum_child_proc(HWND hwnd, LPARAM lParam);
++void util_fix_childs_now();
++BOOL util_forward_child_input(UINT msg, WPARAM wparam, int x, int y);
++BOOL util_menu_wheel(WPARAM wparam);
++BOOL util_remap_get_proc(HWND hwnd, LONG* proc);
++BOOL util_remap_set_proc(HWND hwnd, LONG proc, LONG* old);
+ BOOL util_detect_low_res_screen();
+ 
++void util_hud_remap(int* x, int* y);
++void __cdecl YRQoL_SetHudZone(int x0, int scale);
++void __cdecl YRQoL_ExitLog(const char* stage);
++void __cdecl YRQoL_PrepareExit(void);
++void YRQoL_AltF4(void);
++
+ #endif
+diff --git a/inc/winapi_hooks.h b/inc/winapi_hooks.h
+index cab3ab6..22e18c9 100644
+--- a/inc/winapi_hooks.h
++++ b/inc/winapi_hooks.h
+@@ -31,6 +31,12 @@ BOOL WINAPI fake_ShowWindow(HWND hWnd, int nCmdShow);
+ HWND WINAPI fake_GetTopWindow(HWND hWnd);
+ HWND WINAPI fake_GetForegroundWindow(void);
+ BOOL WINAPI fake_SetForegroundWindow(HWND hWnd);
++HWND WINAPI fake_SetActiveWindow(HWND hWnd);
++HWND WINAPI fake_SetFocus(HWND hWnd);
++HWND WINAPI fake_CreateDialogIndirectParamA(HINSTANCE hInstance, LPCDLGTEMPLATEA lpTemplate, HWND hWndParent, DLGPROC lpDialogFunc, LPARAM dwInitParam);
++HWND WINAPI fake_CreateDialogParamA(HINSTANCE hInstance, LPCSTR lpTemplateName, HWND hWndParent, DLGPROC lpDialogFunc, LPARAM dwInitParam);
++HWND WINAPI fake_GetFocus();
++BOOL WINAPI fake_BringWindowToTop(HWND hWnd);
+ HHOOK WINAPI fake_SetWindowsHookExA(int idHook, HOOKPROC lpfn, HINSTANCE hmod, DWORD dwThreadId);
+ BOOL WINAPI fake_PeekMessageA(LPMSG lpMsg, HWND hWnd, UINT wMsgFilterMin, UINT wMsgFilterMax, UINT wRemoveMsg);
+ BOOL WINAPI fake_GetMessageA(LPMSG lpMsg, HWND hWnd, UINT wMsgFilterMin, UINT wMsgFilterMax);
+diff --git a/inc/wndproc.h b/inc/wndproc.h
+index 4af4f7e..94d22f0 100644
+--- a/inc/wndproc.h
++++ b/inc/wndproc.h
+@@ -10,6 +10,30 @@
+ #define WM_TOGGLE_FULLSCREEN WM_APP+117
+ #define WM_TOGGLE_MAXIMIZE WM_APP+118
+ #define WM_RESTORE_STYLE WM_APP+119
++/* YR QoL: write the game's frame buffer to <screenshotdir>yrqol-capture.bmp (test driver screenshots).
++ * Only the game's own pixels, in game resolution, whatever the window mode. Returns 1 on success. */
++#define WM_YRQOL_CAPTURE WM_APP+151
++/* YR QoL: write the picture as presented to the window (scaled, with its borders; D3D9 renderer only) to
++ * <screenshotdir>yrqol-present.bmp on the next frame. Returns 1 if a capture was queued (the file appears a frame later). */
++#define WM_YRQOL_CAPTURE_PRESENT WM_APP+152
++extern volatile LONG g_yrqol_present_capture;
++/* YR QoL: record the game's frame buffer to <screenshotdir>yrqol-rec.raw (screenshot.c ss_rec_start): wParam = frames
++ * per second (0 = 30), lParam = frames to record (0 = 300, at most 1800). Returns 1 if it started. _STOP ends it
++ * early; <screenshotdir>yrqol-rec.txt appears when the file is complete. _GRAB is the recorder thread's own. */
++#define WM_YRQOL_REC_START WM_APP+153
++#define WM_YRQOL_REC_STOP WM_APP+154
++#define WM_YRQOL_REC_GRAB WM_APP+155
++/* YR QoL background test mode (mouse.h g_vin): wParam = WM_MOUSEMOVE / WM_LBUTTONDOWN / ..., lParam = MAKELPARAM(x, y)
++ * in game pixels. VWHEEL: wParam = signed wheel delta, lParam = x, y. VKEY: wParam = virtual-key code, lParam = the
++ * keystroke lParam (scan code << 16, extended bit 24, bit 31 set on release). Ignored unless YRQOL_BGINPUT=1. */
++#define WM_YRQOL_VMOUSE WM_APP+160
++#define WM_YRQOL_VWHEEL WM_APP+161
++#define WM_YRQOL_VKEY WM_APP+162
++/* YR QoL: end background mode, the person plays on with the real mouse and keyboard (mouse.h vin_release) */
++#define WM_YRQOL_VRELEASE WM_APP+163
++/* YR QoL: the renderer found dialog controls that still need our subclass / WS_EX_TRANSPARENT; the GUI thread does
++ * it (utils.c util_fix_childs_now), because the renderer holds g_ddraw.cs and must not wait for the GUI thread */
++#define WM_YRQOL_FIX_CHILDS WM_APP+164
+ 
+ #define IDT_TIMER_LEAVE_BNET 541287654
+ #define IDT_TIMER_LINUX_FIX_WINDOW_SIZE 345267753
+diff --git a/src/config.c b/src/config.c
+index 8f30eac..1a90015 100644
+--- a/src/config.c
++++ b/src/config.c
+@@ -52,6 +52,10 @@ void cfg_load()
+     GET_INT(g_config.save_settings, "savesettings", 1);
+     GET_BOOL(g_config.resizable, "resizable", TRUE);
+     GET_INT(g_config.d3d9_filter, "d3d9_filter", FILTER_CUBIC);
++    GET_BOOL(g_config.integer_point, "integer_point", FALSE);
++    GET_BOOL(g_config.alt_f4_quits, "alt_f4_quits", FALSE);
++    GET_BOOL(g_config.keep_mouse_locked, "keep_mouse_locked", FALSE);
++    GET_BOOL(g_config.free_mouse_in_menus, "free_mouse_in_menus", FALSE);
+     GET_INT(g_config.anti_aliased_fonts_min_size, "anti_aliased_fonts_min_size", 13);
+     GET_INT(g_config.min_font_size, "min_font_size", 0);
+     GET_INT(g_config.center_window, "center_window", CENTER_WINDOW_AUTO);
+@@ -311,6 +315,7 @@ static void cfg_create_ini()
+             "\n"
+             "; Child window handling, possible values: 0 = Disabled, 1 = Display top left, 2 = Display top left + repaint, 3 = Hide, 4 = Display top left + hide\n"
+             "; Note: Disables upscaling if a child window was detected (to ensure the game is fully playable, may look weird though)\n"
++            "; YR QoL build: 5 = Hide + keep upscaling + send clicks to the real dialog controls (Red Alert 2 / Yuri's Revenge menus)\n"
+             "fixchilds=2\n"
+             "\n"
+             "; Enable the following setting if your cursor doesn't lock to the window or it doesn't work properly when upscaling is enabled\n"
+diff --git a/src/dd.c b/src/dd.c
+index e69063a..9384b80 100644
+--- a/src/dd.c
++++ b/src/dd.c
+@@ -701,6 +701,26 @@ HRESULT dd_SetDisplayMode(DWORD dwWidth, DWORD dwHeight, DWORD dwBPP, DWORD dwFl
+                 g_config.fullscreen = FALSE;
+             }
+         }
++        else
++        {
++            /* yrqol: a DPI-unaware process (compatibility "System" scaling, __COMPAT_LAYER=DPIUNAWARE) gets the
++               physical mode here but logical window sizes, which Windows stretches by the monitor's scale: at 175%
++               the borderless window came out 6720x3780 on a 3840x2160 screen (board ui-dpi-scales-check). Use the
++               logical screen size then; an aware process sees both sizes equal and is unchanged. */
++            typedef BOOL(WINAPI* ISDPIAWARE)(void);
++            ISDPIAWARE is_aware = (ISDPIAWARE)GetProcAddress(GetModuleHandleA("user32.dll"), "IsProcessDPIAware");
++            int cx = real_GetSystemMetrics(SM_CXSCREEN);
++            int cy = real_GetSystemMetrics(SM_CYSCREEN);
++
++            if (is_aware && !is_aware() && cx > 0 && cy > 0 &&
++                (DWORD)cx < g_ddraw.mode.dmPelsWidth && (DWORD)cy < g_ddraw.mode.dmPelsHeight)
++            {
++                TRACE("     yrqol: DPI-unaware, screen %dx%d instead of mode %dx%d\n",
++                    cx, cy, g_ddraw.mode.dmPelsWidth, g_ddraw.mode.dmPelsHeight);
++                g_ddraw.mode.dmPelsWidth = cx;
++                g_ddraw.mode.dmPelsHeight = cy;
++            }
++        }
+     }
+ 
+     BOOL zooming = g_ddraw.zoom.enabled;
+diff --git a/src/dllmain.c b/src/dllmain.c
+index 97d675f..9a13065 100644
+--- a/src/dllmain.c
++++ b/src/dllmain.c
+@@ -2,6 +2,7 @@
+ #include "ddraw.h"
+ #include <stdio.h>
+ #include "dllmain.h"
++#include "mouse.h"
+ #include "directinput.h"
+ #include "IDirectDraw.h"
+ #include "dd.h"
+@@ -25,6 +26,87 @@ PVOID FakePrimarySurface;
+ HMODULE g_ddraw_module;
+ static BOOL g_screensaver_disabled;
+ 
++/* YR QoL: a shutdown log that survives a hard reset (each line is flushed to disk), in <game>\debug\yrqol-exit.txt.
++ * Written by our cnc-ddraw and our Phobos at each step of the way out, so a hang on exit shows where it stopped. */
++void __cdecl YRQoL_ExitLog(const char* stage)
++{
++    char path[MAX_PATH];
++    DWORD n = GetModuleFileNameA(NULL, path, MAX_PATH);
++    char* slash = n ? strrchr(path, '\\') : NULL;
++
++    if (!slash || (size_t)(slash - path) + 24 >= MAX_PATH)
++        return;
++
++    strcpy(slash + 1, "debug");
++    CreateDirectoryA(path, NULL);
++    strcat(path, "\\yrqol-exit.txt");
++
++    HANDLE f = CreateFileA(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
++
++    if (f == INVALID_HANDLE_VALUE)
++        return;
++
++    SYSTEMTIME t;
++    GetLocalTime(&t);
++    char line[256];
++    int len = _snprintf(line, sizeof(line) - 1, "%04d-%02d-%02d %02d:%02d:%02d.%03d pid %lu  %s\r\n",
++        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, GetCurrentProcessId(), stage);
++
++    if (len > 0)
++    {
++        DWORD written;
++        WriteFile(f, line, (DWORD)len, &written, NULL);
++        FlushFileBuffers(f);
++    }
++
++    CloseHandle(f);
++}
++
++/* YR QoL: the part of DLL unload worth keeping (window size/position, screensaver, sleep and timer settings), so the
++ * process can end with TerminateProcess and skip unload code that could hang (our Phobos after the game finishes,
++ * and Alt+F4). Runs once; DLL unload calls it too. */
++static volatile LONG g_exit_prepared;
++
++void __cdecl YRQoL_PrepareExit(void)
++{
++    if (InterlockedExchange(&g_exit_prepared, 1))
++        return;
++
++    YRQoL_ExitLog("cnc-ddraw: saving window settings");
++    cfg_save();
++    SetThreadExecutionState(ES_CONTINUOUS);
++
++    if (g_screensaver_disabled)
++    {
++        SystemParametersInfoA(SPI_SETSCREENSAVEACTIVE, TRUE, NULL, 0);
++        g_screensaver_disabled = FALSE;
++    }
++
++    timeEndPeriod(1);
++    YRQoL_ExitLog("cnc-ddraw: ready to exit");
++}
++
++/* YR QoL: Alt+F4 (the keyboard hook, and background-mode keys in vin_key). In a running network match our Phobos
++ * leaves it the way Abort Mission > Quit does and ends the game once the others have its orders (board
++ * 6ji90grwnt7fi57gd8ze: killed at once, the others sat in the reconnect wait for someone who wasn't coming back).
++ * Anywhere else: end at once. */
++void YRQoL_AltF4(void)
++{
++    HMODULE phobos = GetModuleHandleA("Phobos.dll");
++    int (__cdecl * leave)(void) = phobos ? (void*)real_GetProcAddress(phobos, "YRQoL_LeaveMatch") : NULL;
++
++    if (leave && leave())
++    {
++        YRQoL_ExitLog("cnc-ddraw: Alt+F4 in a network match, Phobos leaves it first");
++        return;
++    }
++
++    YRQoL_ExitLog("cnc-ddraw: Alt+F4");
++    YRQoL_PrepareExit();   /* keep the window size/position and screensaver setting, then end at once */
++    YRQoL_ExitLog("cnc-ddraw: Alt+F4 terminating");
++    TerminateProcess(GetCurrentProcess(), 0);
++}
++
+ BOOL WINAPI DllMain(HANDLE hDll, DWORD dwReason, LPVOID lpReserved)
+ {
+     switch (dwReason)
+@@ -47,6 +129,7 @@ BOOL WINAPI DllMain(HANDLE hDll, DWORD dwReason, LPVOID lpReserved)
+ #endif
+ 
+         cfg_load();
++        vin_init();   /* YR QoL background test mode (mouse.h) */
+ 
+         PVOID(WINAPI * add_handler)(ULONG, PVECTORED_EXCEPTION_HANDLER) =
+             (void*)real_GetProcAddress(GetModuleHandleA("Kernel32.dll"), "AddVectoredExceptionHandler");
+@@ -157,21 +240,14 @@ BOOL WINAPI DllMain(HANDLE hDll, DWORD dwReason, LPVOID lpReserved)
+ 
+         TRACE("cnc-ddraw DLL_PROCESS_DETACH\n");
+ 
+-        cfg_save();
++        YRQoL_ExitLog("cnc-ddraw: DLL unload");
++        YRQoL_PrepareExit();
+ 
+         indeo_disable();
+-        timeEndPeriod(1);
+         keyboard_hook_exit();
+         dinput_hook_exit();
+         hook_exit();
+ 
+-        SetThreadExecutionState(ES_CONTINUOUS);
+-
+-        if (g_screensaver_disabled)
+-        {
+-            SystemParametersInfoA(SPI_SETSCREENSAVEACTIVE, TRUE, NULL, 0);
+-        }
+-
+         ULONG(WINAPI* remove_handler)(PVOID) =
+             (void*)real_GetProcAddress(GetModuleHandleA("Kernel32.dll"), "RemoveVectoredExceptionHandler");
+ 
+diff --git a/src/hook.c b/src/hook.c
+index 1e536fb..26c3744 100644
+--- a/src/hook.c
++++ b/src/hook.c
+@@ -47,6 +47,12 @@ BITBLTPROC real_BitBlt = BitBlt;
+ SETDIBITSTODEVICEPROC real_SetDIBitsToDevice = SetDIBitsToDevice;
+ STRETCHDIBITSPROC real_StretchDIBits = StretchDIBits;
+ SETFOREGROUNDWINDOWPROC real_SetForegroundWindow = SetForegroundWindow;
++SETACTIVEWINDOWPROC real_SetActiveWindow = SetActiveWindow;
++SETFOCUSPROC real_SetFocus = SetFocus;
++CREATEDIALOGINDIRECTPARAMAPROC real_CreateDialogIndirectParamA = CreateDialogIndirectParamA;
++CREATEDIALOGPARAMAPROC real_CreateDialogParamA = CreateDialogParamA;
++GETFOCUSPROC real_GetFocus = GetFocus;
++BRINGWINDOWTOTOPPROC real_BringWindowToTop = BringWindowToTop;
+ SETWINDOWSHOOKEXAPROC real_SetWindowsHookExA = SetWindowsHookExA;
+ PEEKMESSAGEAPROC real_PeekMessageA = PeekMessageA;
+ GETMESSAGEAPROC real_GetMessageA = GetMessageA;
+@@ -122,6 +128,12 @@ HOOKLIST g_hook_hooklist[] =
+             { "GetKeyState", (PROC)fake_GetKeyState, (PROC*)&real_GetKeyState, 0 },
+             { "GetAsyncKeyState", (PROC)fake_GetAsyncKeyState, (PROC*)&real_GetAsyncKeyState, 0 },
+             { "SetForegroundWindow", (PROC)fake_SetForegroundWindow, (PROC*)&real_SetForegroundWindow, 0 },
++            { "SetActiveWindow", (PROC)fake_SetActiveWindow, (PROC*)&real_SetActiveWindow, 0 },
++            { "SetFocus", (PROC)fake_SetFocus, (PROC*)&real_SetFocus, 0 },
++            { "CreateDialogIndirectParamA", (PROC)fake_CreateDialogIndirectParamA, (PROC*)&real_CreateDialogIndirectParamA, 0 },
++            { "CreateDialogParamA", (PROC)fake_CreateDialogParamA, (PROC*)&real_CreateDialogParamA, 0 },
++            { "GetFocus", (PROC)fake_GetFocus, (PROC*)&real_GetFocus, 0 },
++            { "BringWindowToTop", (PROC)fake_BringWindowToTop, (PROC*)&real_BringWindowToTop, 0 },
+             { "SetWindowsHookExA", (PROC)fake_SetWindowsHookExA, (PROC*)&real_SetWindowsHookExA, 0 },
+ 
+ #if (_WIN32_WINNT >= _WIN32_WINNT_WIN2K)
+diff --git a/src/keyboard.c b/src/keyboard.c
+index 2ca9fbb..42b07d8 100644
+--- a/src/keyboard.c
++++ b/src/keyboard.c
+@@ -21,6 +21,8 @@ void keyboard_hook_init()
+     if (!g_ddraw.gui_thread_id)
+         return;
+ 
++    vin_hook_init();   /* YR QoL background test mode (mouse.h) */
++
+     g_keyboard_hook = 
+         real_SetWindowsHookExA(
+             WH_KEYBOARD, 
+@@ -54,6 +56,19 @@ LRESULT CALLBACK keyboard_hook_proc(int code, WPARAM wParam, LPARAM lParam)
+         g_ddraw.alt_key_down = alt_down;
+     }
+ 
++    /* YR QoL: Alt+F4 quits at once, from the battlefield or any menu (the game swallows it, and in menus the keys go
++     * to the dialog). TerminateProcess skips DLL shutdown code that could hang or crash on the way out. */
++    if (g_config.alt_f4_quits && wParam == VK_F4 && alt_down && key_down && key_triggered)
++    {
++        YRQoL_AltF4();   /* dllmain.c: a network match is left first */
++        return 1;
++    }
++
++    /* YR QoL background test mode: the game only takes the test's keys (posted by vin_key; this hook doesn't see
++     * those). A person watching the test (board k6dew22) can't press anything into it by accident. */
++    if (g_vin.active)
++        return 1;
++
+     if (wParam == g_config.hotkeys.toggle_fullscreen && alt_down && key_down)
+     {
+         if (key_triggered)
+@@ -97,6 +112,7 @@ LRESULT CALLBACK keyboard_hook_proc(int code, WPARAM wParam, LPARAM lParam)
+             (real_GetAsyncKeyState(g_config.hotkeys.unlock_cursor1) & 0x8000))
+         {
+             mouse_unlock();
++            g_mouse_user_unlocked = TRUE;
+ 
+             if (key_down)
+                 return 1;
+@@ -109,6 +125,7 @@ LRESULT CALLBACK keyboard_hook_proc(int code, WPARAM wParam, LPARAM lParam)
+             (real_GetAsyncKeyState(g_config.hotkeys.unlock_cursor2) & 0x8000))
+         {
+             mouse_unlock();
++            g_mouse_user_unlocked = TRUE;
+ 
+             if (key_down)
+                 return 1;
+diff --git a/src/mouse.c b/src/mouse.c
+index 46aca13..18dadd8 100644
+--- a/src/mouse.c
++++ b/src/mouse.c
+@@ -1,18 +1,27 @@
++#include <stdio.h>
++#include <string.h>
+ #include <windows.h>
++#include <windowsx.h>
+ #include "debug.h"
+ #include "winapi_hooks.h"
+ #include "dd.h"
+ #include "hook.h"
+ #include "utils.h"
+ #include "config.h"
++#include "mouse.h"
+ 
+ 
+ BOOL g_mouse_locked;
++BOOL g_mouse_user_unlocked; /* YR QoL: unlocked by the unlock hotkey; keep_mouse_locked leaves it alone until a click */
++static BOOL mouse_free_for_menu; /* YR QoL: the cursor clip was left off for a menu and must come back after it */
+ HHOOK g_mouse_hook;
+ HOOKPROC g_mouse_proc;
+ 
+ void mouse_lock()
+ {
++    if (g_vin.active)   /* background test mode: never touch the real cursor */
++        return;
++
+     if (g_config.devmode || g_ddraw.bnet_active || !g_ddraw.hwnd)
+         return;
+ 
+@@ -47,20 +56,154 @@ void mouse_lock()
+ 
+         CopyRect(&rc, &g_ddraw.mouse.rc);
+         real_MapWindowPoints(g_ddraw.hwnd, HWND_DESKTOP, (LPPOINT)&rc, 2);
+-        real_ClipCursor(&rc);
++
++        /* YR QoL: locked (cursor hidden, input to the game) but not clipped while a menu is up */
++        mouse_free_for_menu = mouse_in_menu();
++
++        if (!mouse_free_for_menu)
++            real_ClipCursor(&rc);
+ 
+         g_mouse_locked = TRUE;
++        g_mouse_user_unlocked = FALSE;
+     }
+ }
+ 
++/* YR QoL (keep_mouse_locked): in borderless fullscreen with the game in front, keep the cursor on the game screen in
++ * menus too. Windows can drop a cursor clip when windows change (YR's menus are real dialogs, created and destroyed
++ * as you go), while g_mouse_locked still says locked; and a released lock otherwise only comes back on a click the
++ * game window itself receives. Called on every mouse move over the game window (dialogs pass theirs through). */
++/* YR QoL (free_mouse_in_menus): a game menu is up. YR's menus are real dialogs (#32770) inside the game window;
++ * the battlefield has none. GUI thread only. */
++BOOL mouse_in_menu()
++{
++    /* Board perf-ddraw-menu-lookups: this runs on every mouse move and hit test. The dialog found last time is
++     * checked first (one call while a menu stays up), and with no menu up the search runs at most every 100 ms.
++     * A menu that opens inside that gap is let go on the next move after it (mouse_keep_locked releases the clip
++     * whenever this says a menu is up), so the cursor is held at most a tenth of a second too long. */
++    static HWND last_dlg, last_parent;
++    static DWORD none_at;
++    static BOOL none_valid;
++
++    if (!g_config.free_mouse_in_menus || !g_ddraw.hwnd)
++        return FALSE;
++
++    if (last_parent != g_ddraw.hwnd)
++    {
++        last_parent = g_ddraw.hwnd;
++        last_dlg = NULL;
++        none_valid = FALSE;
++    }
++
++    if (last_dlg && IsWindowVisible(last_dlg) && GetParent(last_dlg) == g_ddraw.hwnd)
++        return TRUE;
++
++    last_dlg = NULL;
++    DWORD now = GetTickCount();
++
++    if (none_valid && now - none_at < 100)
++        return FALSE;
++
++    for (HWND dlg = FindWindowExA(g_ddraw.hwnd, NULL, "#32770", NULL); dlg; dlg = FindWindowExA(g_ddraw.hwnd, dlg, "#32770", NULL))
++    {
++        if (IsWindowVisible(dlg))
++        {
++            last_dlg = dlg;
++            none_valid = FALSE;
++            return TRUE;
++        }
++    }
++
++    none_at = now;
++    none_valid = TRUE;
++    return FALSE;
++}
++
++void mouse_keep_locked(LPARAM client_pos)
++{
++    if (g_vin.active)
++        return;
++
++    /* Menus: let the cursor go (to another monitor) without unlocking, so clicks and the game's cursor carry on.
++     * Back on the battlefield the code below clips it again. */
++    if (g_mouse_locked && mouse_in_menu())
++    {
++        RECT have = { 0 };
++        RECT desk = { GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), 0, 0 };
++        desk.right = desk.left + GetSystemMetrics(SM_CXVIRTUALSCREEN);
++        desk.bottom = desk.top + GetSystemMetrics(SM_CYVIRTUALSCREEN);
++
++        if (GetClipCursor(&have) && !EqualRect(&have, &desk))
++            real_ClipCursor(NULL);
++
++        mouse_free_for_menu = TRUE;
++        return;
++    }
++
++    /* The menu is gone: hold the cursor again, in the resizable window too (the rest is borderless fullscreen only). */
++    if (mouse_free_for_menu && g_mouse_locked && !g_config.devmode && g_ddraw.hwnd &&
++        real_GetForegroundWindow() == g_ddraw.hwnd && !util_is_minimized(g_ddraw.hwnd) &&
++        !((real_GetAsyncKeyState(VK_LBUTTON) | real_GetAsyncKeyState(VK_RBUTTON) | real_GetAsyncKeyState(VK_MBUTTON)) & 0x8000))
++    {
++        RECT rc;
++        CopyRect(&rc, &g_ddraw.mouse.rc);
++        real_MapWindowPoints(g_ddraw.hwnd, HWND_DESKTOP, (LPPOINT)&rc, 2);
++        real_ClipCursor(&rc);
++        mouse_free_for_menu = FALSE;
++    }
++
++    if (!g_config.keep_mouse_locked || !g_config.fullscreen || g_config.devmode || g_mouse_user_unlocked ||
++        !g_hook_active || !g_ddraw.hwnd || g_ddraw.bnet_active)
++        return;
++
++    if (real_GetForegroundWindow() != g_ddraw.hwnd || util_is_minimized(g_ddraw.hwnd))
++        return;
++
++    /* Not while a button is held (dragging a slider, box-selecting, or a window being moved in). */
++    if ((real_GetAsyncKeyState(VK_LBUTTON) | real_GetAsyncKeyState(VK_RBUTTON) | real_GetAsyncKeyState(VK_MBUTTON)) & 0x8000)
++        return;
++
++    if (!g_mouse_locked)
++    {
++        /* mouse_lock() puts the cursor at g_ddraw.cursor: make that where it is now, so it doesn't jump. */
++        int x = GET_X_LPARAM(client_pos);
++        int y = GET_Y_LPARAM(client_pos);
++
++        if (x < g_ddraw.render.viewport.x || y < g_ddraw.render.viewport.y ||
++            x >= g_ddraw.render.viewport.x + g_ddraw.render.viewport.width ||
++            y >= g_ddraw.render.viewport.y + g_ddraw.render.viewport.height)
++            return;
++
++        x = min((int)((x - g_ddraw.render.viewport.x) * g_ddraw.mouse.unscale_x), (int)g_ddraw.width - 1);
++        y = min((int)((y - g_ddraw.render.viewport.y) * g_ddraw.mouse.unscale_y), (int)g_ddraw.height - 1);
++
++        InterlockedExchange((LONG*)&g_ddraw.cursor.x, x);
++        InterlockedExchange((LONG*)&g_ddraw.cursor.y, y);
++
++        mouse_lock();
++        return;
++    }
++
++    RECT want;
++    RECT have = { 0 };
++    CopyRect(&want, &g_ddraw.mouse.rc);
++    real_MapWindowPoints(g_ddraw.hwnd, HWND_DESKTOP, (LPPOINT)&want, 2);
++
++    if (GetClipCursor(&have) && !EqualRect(&want, &have))
++        real_ClipCursor(&want);
++}
++
+ void mouse_unlock()
+ {
++    if (g_vin.active)
++        return;
++
+     if (g_config.devmode || !g_hook_active || !g_ddraw.hwnd)
+         return;
+ 
+     if (g_mouse_locked)
+     {
+         g_mouse_locked = FALSE;
++        mouse_free_for_menu = FALSE;
+ 
+         real_ClipCursor(NULL);
+         ReleaseCapture();
+@@ -95,3 +238,528 @@ LRESULT CALLBACK mouse_hook_proc(int Code, WPARAM wParam, LPARAM lParam)
+ 
+     return g_mouse_proc(Code, wParam, lParam);
+ }
++
++/* ------------------------------------------------------------------ YR QoL background test mode (mouse.h) */
++
++YRQOL_VINPUT g_vin;
++
++/* The game's own top-level windows never activate or come to the front in background mode: the person using the PC
++ * keeps their window and focus. cnc-ddraw calls these through its real_* pointers (the game's calls end there too). */
++static SETWINDOWPOSPROC vin_org_SetWindowPos;
++static SHOWWINDOWPROC vin_org_ShowWindow;
++static SETFOREGROUNDWINDOWPROC vin_org_SetForegroundWindow;
++
++void vin_log(const char* what, HWND hwnd)
++{
++    char cls[64] = { 0 };
++    if (hwnd) GetClassNameA(hwnd, cls, sizeof(cls) - 1);
++    FILE* f = fopen("debug\\yrqol-vin.txt", "a");
++    if (!f) return;
++    HWND fg = real_GetForegroundWindow();
++    fprintf(f, "%lu %s %p %s active=%p fgOurs=%d fgNull=%d\n", GetTickCount(), what, hwnd, cls, GetActiveWindow(), fg && vin_own_window(fg), !fg);
++    fclose(f);
++}
++
++BOOL vin_own_window(HWND hwnd)
++{
++    DWORD pid = 0;
++
++    return hwnd && GetWindowThreadProcessId(hwnd, &pid) && pid == GetCurrentProcessId();
++}
++
++static BOOL vin_top_level(HWND hwnd)
++{
++    DWORD pid = 0;
++
++    return hwnd && !(GetWindowLongA(hwnd, GWL_STYLE) & WS_CHILD) &&
++        GetWindowThreadProcessId(hwnd, &pid) && pid == GetCurrentProcessId();
++}
++
++static BOOL WINAPI vin_SetWindowPos(HWND hwnd, HWND after, int x, int y, int cx, int cy, UINT flags)
++{
++    if (vin_own_window(hwnd))
++        flags |= SWP_NOACTIVATE;
++
++    if (vin_top_level(hwnd))
++    {
++
++        if (after == HWND_TOPMOST)
++            after = g_vin.watching ? HWND_TOP : HWND_BOTTOM;
++        else if ((after == HWND_TOP || after == HWND_NOTOPMOST) && !g_vin.watching)
++            flags |= SWP_NOZORDER;
++    }
++
++    return vin_org_SetWindowPos(hwnd, after, x, y, cx, cy, flags);
++}
++
++static BOOL WINAPI vin_ShowWindow(HWND hwnd, int cmd)
++{
++    if (vin_own_window(hwnd))   /* game dialogs too (their style doesn't always say top-level) */
++    {
++        if (cmd == SW_SHOWNORMAL || cmd == SW_SHOWDEFAULT || cmd == SW_RESTORE || cmd == SW_SHOWMAXIMIZED)
++            cmd = SW_SHOWNOACTIVATE;
++        else if (cmd == SW_SHOW)
++            cmd = SW_SHOWNA;
++    }
++
++    BOOL was = vin_org_ShowWindow(hwnd, cmd);
++
++    /* shown without activation still lands on top of the person's window: send it to the back (vin_created) */
++    if (vin_top_level(hwnd) && !g_vin.watching && cmd != SW_HIDE && cmd != SW_MINIMIZE && cmd != SW_SHOWMINNOACTIVE &&
++        cmd != SW_FORCEMINIMIZE && cmd != SW_SHOWMINIMIZED)
++        vin_org_SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
++
++    return was;
++}
++
++static BOOL WINAPI vin_SetForegroundWindow(HWND hwnd)
++{
++    return vin_top_level(hwnd) ? TRUE : vin_org_SetForegroundWindow(hwnd);
++}
++
++static HWND vin_user_window;   /* the last foreground window that isn't ours */
++
++static void vin_note_user_window()
++{
++    HWND fg = vin_org_SetForegroundWindow ? real_GetForegroundWindow() : NULL;
++
++    if (fg && !vin_top_level(fg))
++        vin_user_window = fg;
++}
++
++/* Something activated the game window anyway (a new process may take the foreground once): give it back. */
++void vin_give_back(HWND previous)
++{
++    if (g_vin.watching)
++        return;
++
++    HWND to = previous && IsWindow(previous) && !vin_top_level(previous) ? previous : vin_user_window;
++
++    if (to && IsWindow(to) && vin_org_SetForegroundWindow)
++        vin_org_SetForegroundWindow(to);
++}
++
++/* Message pump (game thread): the window can be activated before cnc-ddraw sees it (at creation), so look now and then. */
++void vin_pump_check()
++{
++    static DWORD next;
++    DWORD now = GetTickCount();
++
++    if (!g_vin.active || (int)(now - next) < 0)
++        return;
++
++    next = now + 250;
++
++    HWND fg = real_GetForegroundWindow();
++
++    if (g_vin.watching)
++    {
++        if (fg && !vin_top_level(fg))   /* they went back to another window: hide the game again */
++        {
++            InterlockedExchange(&g_vin.watching, 0);
++            vin_user_window = fg;
++            vin_log("watch-end", fg);
++        }
++        return;
++    }
++
++    /* Ours, or none at all: a blocked activation (vin_cbt_proc) can leave nothing in front. */
++    if (!fg || vin_top_level(fg))
++    {
++        vin_log("give-back", fg);
++        vin_give_back(NULL);
++    }
++    else
++        vin_user_window = fg;
++}
++
++/* Background mode: the game's windows don't activate (a menu opening calls SetFocus, which would bring the game to
++ * the front: Syringe debugs the game, and the game can take the foreground). The focus the game asks for is kept
++ * here instead, and vin_key sends keys there. Game GUI thread hook (keyboard_hook_init). */
++static HHOOK vin_cbt_hook;
++static HWND vin_focus;
++
++/* Board k6dew22: the person switched to the game to watch the test: a click on its window (fMouse), its taskbar
++ * button or thumbnail, or Alt+Tab / Task View (the shell's window is in front when it activates ours). */
++static BOOL vin_user_switch(HWND fg, LPARAM lparam)
++{
++    CBTACTIVATESTRUCT* a = (CBTACTIVATESTRUCT*)lparam;
++    char cls[64] = { 0 };
++
++    if (a && a->fMouse)
++        return TRUE;
++
++    if (!fg || !GetClassNameA(fg, cls, sizeof(cls) - 1))
++        return FALSE;
++
++    return !strcmp(cls, "Shell_TrayWnd") || !strcmp(cls, "Shell_SecondaryTrayWnd") || !strcmp(cls, "TaskListThumbnailWnd") ||
++        !strcmp(cls, "XamlExplorerHostIslandWindow") || !strcmp(cls, "MultitaskingViewFrame") || !strcmp(cls, "ForegroundStaging") ||
++        !strcmp(cls, "TaskSwitcherWnd") || !strcmp(cls, "TopLevelWindowForOverflowXamlIsland");
++}
++
++static LRESULT CALLBACK vin_cbt_proc(int code, WPARAM wparam, LPARAM lparam)
++{
++    if (code == HCBT_ACTIVATE && g_vin.active)
++    {
++        HWND fg = real_GetForegroundWindow();
++
++        if (!g_vin.watching && fg && !vin_top_level(fg) && vin_user_switch(fg, lparam))
++        {
++            InterlockedExchange(&g_vin.watching, 1);
++            vin_log("watch", fg);
++            return CallNextHookEx(vin_cbt_hook, code, wparam, lparam);   /* let it come to the front */
++        }
++
++        if (!g_vin.watching && (!fg || !vin_top_level(fg)))
++        {
++            /* Windows has already taken the foreground from the person's window by now: give it straight back */
++            if (!fg)
++                vin_give_back(NULL);
++
++            return 1;   /* prevent */
++        }
++    }
++
++    if (code == HCBT_SETFOCUS && g_vin.active && wparam)
++        vin_focus = (HWND)wparam;
++
++    return CallNextHookEx(vin_cbt_hook, code, wparam, lparam);
++}
++
++HWND vin_set_focus(HWND hwnd)
++{
++    HWND old = vin_get_focus();
++
++    vin_focus = hwnd;
++    return old;
++}
++
++HWND vin_get_focus()
++{
++    return vin_focus && IsWindow(vin_focus) ? vin_focus : NULL;
++}
++
++static DWORD vin_cbt_thread;
++
++static void vin_hook_thread(DWORD tid)
++{
++    if (!g_vin.active || !tid || (vin_cbt_hook && vin_cbt_thread == tid))
++        return;
++
++    if (vin_cbt_hook)
++        UnhookWindowsHookEx(vin_cbt_hook);
++
++    vin_cbt_hook = real_SetWindowsHookExA(WH_CBT, vin_cbt_proc, NULL, tid);
++    vin_cbt_thread = vin_cbt_hook ? tid : 0;
++}
++
++void vin_hook_init()
++{
++    vin_hook_thread(g_ddraw.gui_thread_id);
++
++    /* cnc-ddraw has just taken over the game window (SetCooperativeLevel): tell the game it is in front, as the
++     * real activation at launch used to (vin_created). YR waits for this right after creating its primary surface. */
++    if (g_vin.active && g_ddraw.hwnd && g_ddraw.wndproc)
++    {
++        SendMessageA(g_ddraw.hwnd, WM_ACTIVATEAPP, TRUE, 0);
++        CallWindowProcA(g_ddraw.wndproc, g_ddraw.hwnd, WM_ACTIVATE, WA_ACTIVE, 0);
++        CallWindowProcA(g_ddraw.wndproc, g_ddraw.hwnd, WM_SETFOCUS, 0, 0);
++        vin_log("activate", g_ddraw.hwnd);
++    }
++}
++
++/* (user request, 2026-12-02) Each launch used to put the game in front of the person: the hook went in only at
++ * SetCooperativeLevel, after the window was created and shown, so Windows activated it once (the launch flash) and
++ * vin_pump_check gave the foreground back up to 250 ms later. Now the hook goes in before the first top-level
++ * window is created, on the creating thread (fake_CreateWindowExA, before the create). */
++void vin_hook_early(HWND parent, DWORD style)
++{
++    if (!g_vin.active || g_ddraw.gui_thread_id || parent || (style & WS_CHILD))
++        return;
++
++    vin_hook_thread(GetCurrentThreadId());
++}
++
++/* ...and after the create: that activation was also what told the game it is in front (WM_ACTIVATEAPP: YR only runs
++ * while it thinks so; without it the window stayed black and never reached the menu), so it gets one of its own. And
++ * a window shown without activation still goes to the top of the z-order, over the person's window, so ours goes to
++ * the bottom instead. */
++void vin_created(HWND hwnd, HWND parent, DWORD style)
++{
++    static BOOL told;
++
++    if (!g_vin.active || !hwnd || parent || (style & WS_CHILD))
++        return;
++
++    if (!told)
++    {
++        told = TRUE;
++        SendMessageA(hwnd, WM_ACTIVATEAPP, TRUE, 0);
++        vin_log("activateapp", hwnd);
++    }
++
++    if (!g_vin.watching && IsWindowVisible(hwnd))
++        vin_org_SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
++}
++
++HWND vin_focus_window(HWND hwnd)
++{
++    /* The focus the game last asked for (fake_SetFocus / vin_cbt_proc), else Windows' own. */
++    if (vin_focus && IsWindow(vin_focus) && IsWindowVisible(vin_focus) && (vin_focus == hwnd || IsChild(hwnd, vin_focus)))
++        return vin_focus;
++
++    HWND f = real_GetFocus();
++
++    if (f && (f == hwnd || IsChild(hwnd, f)))
++        return f;
++
++    return hwnd;
++}
++
++void vin_init()
++{
++    char buf[8] = { 0 };
++
++    g_vin.active = GetEnvironmentVariableA("YRQOL_BGINPUT", buf, sizeof(buf)) && buf[0] == '1';
++    vin_user_window = g_vin.active ? real_GetForegroundWindow() : NULL;
++
++    if (g_vin.active && !vin_org_SetWindowPos)
++    {
++        vin_org_SetWindowPos = real_SetWindowPos;
++        real_SetWindowPos = vin_SetWindowPos;
++        vin_org_ShowWindow = real_ShowWindow;
++        real_ShowWindow = vin_ShowWindow;
++        vin_org_SetForegroundWindow = real_SetForegroundWindow;
++        real_SetForegroundWindow = vin_SetForegroundWindow;
++    }
++}
++
++/* GUI thread (handles WM_YRQOL_VRELEASE): end background mode for good and give the game to the person, who plays
++ * on from here (twopc.ps1 -Lobby: the script sets up the room with virtual input, then hands over). Every other
++ * virtual-input path is gated on g_vin.active, so clearing it is the switch; the window wrappers and the CBT hook
++ * go too, and the focus the game asked for virtually becomes the real focus. */
++void vin_release()
++{
++    if (!g_vin.active)
++        return;
++
++    HWND focus = vin_get_focus();
++    HWND capture = GetCapture();
++
++    g_vin.active = FALSE;
++
++    if (capture && vin_own_window(capture))   /* a virtual press still held: the real mouse would go to that control */
++        ReleaseCapture();
++    InterlockedExchange(&g_vin.watching, 0);
++    memset((void*)g_vin.keys, 0, sizeof(g_vin.keys));
++
++    if (vin_cbt_hook)
++    {
++        UnhookWindowsHookEx(vin_cbt_hook);
++        vin_cbt_hook = NULL;
++        vin_cbt_thread = 0;
++    }
++
++    if (vin_org_SetWindowPos)
++    {
++        real_SetWindowPos = vin_org_SetWindowPos;
++        real_ShowWindow = vin_org_ShowWindow;
++        real_SetForegroundWindow = vin_org_SetForegroundWindow;
++    }
++
++    vin_focus = NULL;
++    vin_log("release", g_ddraw.hwnd);
++
++    if (g_ddraw.hwnd)
++    {
++        real_SetWindowPos(g_ddraw.hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
++        real_SetForegroundWindow(g_ddraw.hwnd);   /* Windows may refuse (foreground lock): then it flashes in the taskbar */
++    }
++
++    if (focus && IsWindow(focus))
++        real_SetFocus(focus);
++}
++
++static BOOL vin_down(int vk)
++{
++    return g_vin.keys[vk & 0xFF] != 0;
++}
++
++SHORT vin_key_state(int vk)
++{
++    vk &= 0xFF;
++
++    BOOL down = vin_down(vk);
++
++    if (vk == VK_SHIFT) down = down || vin_down(VK_LSHIFT) || vin_down(VK_RSHIFT);
++    if (vk == VK_CONTROL) down = down || vin_down(VK_LCONTROL) || vin_down(VK_RCONTROL);
++    if (vk == VK_MENU) down = down || vin_down(VK_LMENU) || vin_down(VK_RMENU);
++
++    return down ? (SHORT)0x8000 : 0;
++}
++
++static WPARAM vin_mk()
++{
++    WPARAM mk = 0;
++
++    if (vin_key_state(VK_LBUTTON)) mk |= MK_LBUTTON;
++    if (vin_key_state(VK_RBUTTON)) mk |= MK_RBUTTON;
++    if (vin_key_state(VK_MBUTTON)) mk |= MK_MBUTTON;
++    if (vin_key_state(VK_SHIFT)) mk |= MK_SHIFT;
++    if (vin_key_state(VK_CONTROL)) mk |= MK_CONTROL;
++
++    return mk;
++}
++
++/* The window a click at game pixel (x, y) reaches: the deepest visible, enabled child (statics pass clicks on). */
++static HWND vin_target(HWND hwnd, int x, int y)
++{
++    POINT pt = { x, y };
++    HWND parent = hwnd;
++
++    for (int depth = 0; depth < 8; depth++)
++    {
++        HWND child = ChildWindowFromPointEx(parent, pt, CWP_SKIPINVISIBLE | CWP_SKIPDISABLED);
++
++        if (!child || child == parent)
++            break;
++
++        char class_name[16] = { 0 };
++        GetClassNameA(child, class_name, sizeof(class_name) - 1);
++
++        if (_strcmpi(class_name, "Static") == 0)
++            break;
++
++        real_MapWindowPoints(parent, child, &pt, 1);
++        parent = child;
++    }
++
++    return parent;
++}
++
++/* GUI thread (handles WM_YRQOL_VMOUSE / VWHEEL). The button state changes first, as with a real mouse (the game
++ * and Phobos ask GetAsyncKeyState while they handle the click). The message itself is then posted the way Windows
++ * would have delivered it, so the game's message hooks (Phobos EscapeBack: zoom wheel, room buttons) see it too:
++ * to the control holding the capture in its own coordinates, otherwise to the game window marked with VIN_MARK,
++ * where fake_WndProc takes the position as game pixels and routes it like a real one (dialogs included). */
++LRESULT vin_mouse(HWND hwnd, UINT msg, int delta, LPARAM xy)
++{
++    if (!g_vin.active || !g_ddraw.width)
++        return 0;
++
++    vin_note_user_window();
++
++    int x = max(0, min(GET_X_LPARAM(xy), (int)g_ddraw.width - 1));
++    int y = max(0, min(GET_Y_LPARAM(xy), (int)g_ddraw.height - 1));
++
++    HWND cap = GetCapture();
++
++    /* A second press soon after, at the same spot, is a double-click for windows whose class asks for them. */
++    static UINT last_msg;
++    static DWORD last_tick;
++    static int last_x, last_y;
++
++    if (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN)
++    {
++        DWORD now = GetTickCount();
++
++        if (msg == last_msg && now - last_tick <= GetDoubleClickTime() && abs(x - last_x) <= 2 && abs(y - last_y) <= 2)
++        {
++            HWND target = cap ? cap : vin_target(hwnd, x, y);
++
++            if (target && (GetClassLongA(target, GCL_STYLE) & CS_DBLCLKS))
++                msg += WM_LBUTTONDBLCLK - WM_LBUTTONDOWN;
++
++            last_msg = 0;
++        }
++        else
++        {
++            last_msg = msg;
++            last_tick = now;
++            last_x = x;
++            last_y = y;
++        }
++    }
++
++    switch (msg)
++    {
++    case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: g_vin.keys[VK_LBUTTON] = 1; break;
++    case WM_LBUTTONUP: g_vin.keys[VK_LBUTTON] = 0; break;
++    case WM_RBUTTONDOWN: case WM_RBUTTONDBLCLK: g_vin.keys[VK_RBUTTON] = 1; break;
++    case WM_RBUTTONUP: g_vin.keys[VK_RBUTTON] = 0; break;
++    case WM_MBUTTONDOWN: case WM_MBUTTONDBLCLK: g_vin.keys[VK_MBUTTON] = 1; break;
++    case WM_MBUTTONUP: g_vin.keys[VK_MBUTTON] = 0; break;
++    }
++
++    InterlockedExchange(&g_vin.x, x);
++    InterlockedExchange(&g_vin.y, y);
++
++    int hx = x, hy = y;
++    util_hud_remap(&hx, &hy);
++    InterlockedExchange((LONG*)&g_ddraw.cursor.x, hx);
++    InterlockedExchange((LONG*)&g_ddraw.cursor.y, hy);
++
++    WPARAM mk = vin_mk();
++
++    if (msg == WM_MOUSEWHEEL)
++        mk |= (WPARAM)(WORD)(SHORT)delta << 16;
++
++    if (cap && cap != hwnd && msg != WM_MOUSEWHEEL && IsChild(hwnd, cap))
++    {
++        POINT pt = { x, y };
++        real_MapWindowPoints(hwnd, cap, &pt, 1);
++        PostMessageA(cap, msg, mk, MAKELPARAM(pt.x, pt.y));
++        return 1;
++    }
++
++    PostMessageA(hwnd, msg, mk | VIN_MARK, MAKELPARAM(x, y));
++    return 1;
++}
++
++/* GUI thread (handles WM_YRQOL_VKEY): key state first, then the keystroke to the focused window, like Windows. */
++LRESULT vin_key(HWND hwnd, WPARAM vk, LPARAM lparam)
++{
++    if (!g_vin.active)
++        return 0;
++
++    vk &= 0xFF;
++
++    BOOL up = (lparam & 0x80000000) != 0;
++    BYTE v = up ? 0 : 1;
++
++    g_vin.keys[vk] = v;
++
++    if (vk == VK_SHIFT) g_vin.keys[VK_LSHIFT] = v;
++    if (vk == VK_CONTROL) g_vin.keys[VK_LCONTROL] = v;
++    if (vk == VK_MENU) g_vin.keys[VK_LMENU] = v;
++
++    BOOL alt = vin_key_state(VK_MENU) != 0;
++
++    /* Alt+Enter (cnc-ddraw's keyboard hook doesn't see posted keys) */
++    if (!up && alt && vk == g_config.hotkeys.toggle_fullscreen)
++    {
++        util_toggle_fullscreen();
++        return 1;
++    }
++
++    /* Alt+F4 likewise (board 6ji90grwnt7fi57gd8ze: a test can leave a network match the way a player does) */
++    if (!up && alt && vk == VK_F4 && g_config.alt_f4_quits)
++    {
++        YRQoL_AltF4();
++        return 1;
++    }
++
++    if (alt || vk == VK_MENU)
++        lparam |= 1 << 29;
++
++    if (up)
++        lparam |= 0xC0000000;
++
++    UINT msg = (alt || vk == VK_MENU) && !vin_key_state(VK_CONTROL) ?
++        (up ? WM_SYSKEYUP : WM_SYSKEYDOWN) : (up ? WM_KEYUP : WM_KEYDOWN);
++
++    HWND target = vin_focus_window(hwnd);
++
++    PostMessageA(target, msg, vk, lparam);
++    return 1;
++}
+diff --git a/src/render_d3d9.c b/src/render_d3d9.c
+index dde4b2c..2f6a9be 100644
+--- a/src/render_d3d9.c
++++ b/src/render_d3d9.c
+@@ -65,6 +65,39 @@ BOOL d3d9_is_available()
+ 
+ BOOL d3d9_create()
+ {
++    /* YR QoL: a game mode change (in-game zoom / resolution switch) with the same output (window, back buffer) only
++       needs new textures; IDirect3DDevice9_Reset held the game for tens of ms at 4K. */
++    if (g_d3d9.hwnd == g_ddraw.hwnd && g_d3d9.device)
++    {
++        /* Compare the real back buffer: in a window it was sized from the client area at the last Reset
++           (BackBufferWidth 0), so a resized window must still reset, or the picture is drawn for the new size into
++           the old buffer and stale frames stay visible around it. */
++        BOOL windowed = g_config.windowed || g_config.nonexclusive;
++        BOOL same_size = FALSE;
++        IDirect3DSurface9* bb = NULL;
++        if (SUCCEEDED(IDirect3DDevice9_GetBackBuffer(g_d3d9.device, 0, 0, D3DBACKBUFFER_TYPE_MONO, &bb)) && bb)
++        {
++            D3DSURFACE_DESC desc;
++            if (SUCCEEDED(IDirect3DSurface9_GetDesc(bb, &desc)))
++            {
++                same_size =
++                    desc.Width == (UINT)g_ddraw.render.width && desc.Height == (UINT)g_ddraw.render.height;
++            }
++            IDirect3DSurface9_Release(bb);
++        }
++        BOOL same_output =
++            g_d3d9.params.Windowed == windowed && same_size &&
++            g_d3d9.params.BackBufferFormat == (g_ddraw.mode.dmBitsPerPel == 16 ? D3DFMT_R5G6B5 : D3DFMT_X8R8G8B8);
++
++        if (same_output && d3d9_create_resources() && d3d9_set_states())
++        {
++            InterlockedExchange(&g_ddraw.render.palette_updated, TRUE);
++            InterlockedExchange(&g_ddraw.render.surface_updated, TRUE);
++            ReleaseSemaphore(g_ddraw.render.sem, 1, NULL);
++            return TRUE;
++        }
++    }
++
+     if (g_d3d9.hwnd == g_ddraw.hwnd && d3d9_create_resources() && d3d9_reset(g_config.windowed))
+     {
+         return TRUE;
+@@ -573,9 +606,99 @@ static BOOL d3d9_update_vertices(BOOL upscale_hack, BOOL stretch)
+     return FALSE;
+ }
+ 
++/* YR QoL: the back buffer as presented (WM_YRQOL_CAPTURE_PRESENT), as a top-down 32-bit BMP. Render thread only. */
++volatile LONG g_yrqol_present_capture = 0;
++
++static void d3d9_capture_present()
++{
++    IDirect3DSurface9* bb = NULL;
++    IDirect3DSurface9* sys = NULL;
++    D3DSURFACE_DESC desc;
++
++    if (FAILED(IDirect3DDevice9_GetBackBuffer(g_d3d9.device, 0, 0, D3DBACKBUFFER_TYPE_MONO, &bb)) || !bb)
++        return;
++
++    if (SUCCEEDED(IDirect3DSurface9_GetDesc(bb, &desc)) &&
++        (desc.Format == D3DFMT_X8R8G8B8 || desc.Format == D3DFMT_A8R8G8B8 || desc.Format == D3DFMT_R5G6B5) &&
++        SUCCEEDED(IDirect3DDevice9_CreateOffscreenPlainSurface(
++            g_d3d9.device, desc.Width, desc.Height, desc.Format, D3DPOOL_SYSTEMMEM, &sys, NULL)) &&
++        SUCCEEDED(IDirect3DDevice9_GetRenderTargetData(g_d3d9.device, bb, sys)))
++    {
++        D3DLOCKED_RECT lr;
++        unsigned int* buf = malloc(desc.Width * desc.Height * 4);
++
++        if (buf && SUCCEEDED(IDirect3DSurface9_LockRect(sys, &lr, NULL, D3DLOCK_READONLY)))
++        {
++            for (UINT y = 0; y < desc.Height; y++)
++            {
++                unsigned char* row = (unsigned char*)lr.pBits + y * lr.Pitch;
++                unsigned int* out = buf + y * desc.Width;
++
++                for (UINT x = 0; x < desc.Width; x++)
++                {
++                    if (desc.Format == D3DFMT_R5G6B5)
++                    {
++                        unsigned int p = ((unsigned short*)row)[x];
++                        unsigned int r = ((p >> 11) & 31) * 255 / 31, g = ((p >> 5) & 63) * 255 / 63, b = (p & 31) * 255 / 31;
++                        out[x] = 0xFF000000 | (r << 16) | (g << 8) | b;
++                    }
++                    else
++                    {
++                        out[x] = ((unsigned int*)row)[x] | 0xFF000000;
++                    }
++                }
++            }
++
++            IDirect3DSurface9_UnlockRect(sys);
++
++            char path[MAX_PATH] = { 0 };
++            CreateDirectoryA(g_config.screenshot_dir, NULL);
++            _snprintf(path, sizeof(path) - 1, "%syrqol-present.bmp", g_config.screenshot_dir);
++
++            BITMAPINFOHEADER bih = { 0 };
++            bih.biSize = sizeof(bih);
++            bih.biWidth = desc.Width;
++            bih.biHeight = -(LONG)desc.Height;
++            bih.biPlanes = 1;
++            bih.biBitCount = 32;
++            bih.biCompression = BI_RGB;
++            bih.biSizeImage = desc.Width * desc.Height * 4;
++
++            BITMAPFILEHEADER bfh = { 0 };
++            bfh.bfType = 0x4D42;
++            bfh.bfOffBits = sizeof(bfh) + sizeof(bih);
++            bfh.bfSize = bfh.bfOffBits + bih.biSizeImage;
++
++            HANDLE f = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
++            DWORD n = 0;
++
++            if (f != INVALID_HANDLE_VALUE)
++            {
++                WriteFile(f, &bfh, sizeof(bfh), &n, NULL);
++                WriteFile(f, &bih, sizeof(bih), &n, NULL);
++                WriteFile(f, buf, bih.biSizeImage, &n, NULL);
++                CloseHandle(f);
++            }
++        }
++
++        free(buf);
++    }
++
++    if (sys)
++        IDirect3DSurface9_Release(sys);
++
++    IDirect3DSurface9_Release(bb);
++}
++
+ DWORD WINAPI d3d9_render_main(void)
+ {
+-    Sleep(250);
++    /* YR QoL: only the first start waits; restarts after a mode change (zoom) would freeze the picture 250 ms */
++    static BOOL started = FALSE;
++    if (!started)
++    {
++        started = TRUE;
++        Sleep(250);
++    }
+ 
+     fpsl_init();
+ 
+@@ -699,10 +822,27 @@ DWORD WINAPI d3d9_render_main(void)
+             IDirect3DDevice9_Clear(g_d3d9.device, 0, NULL, D3DCLEAR_TARGET, D3DCOLOR_XRGB(0, 0, 0), 1.0f, 0);
+         }
+ 
++        /* YR QoL: crisp pixels at exact integer scales (e.g. 1920x1080 on a 4K screen), d3d9_filter otherwise
++         * (e.g. a resized window). Per frame, because resizing a window doesn't always reset the device. */
++        if (g_config.integer_point && g_config.d3d9_filter && g_ddraw.bpp != 8 && g_ddraw.width && g_ddraw.height)
++        {
++            BOOL integer =
++                g_ddraw.render.viewport.width % g_ddraw.width == 0 &&
++                g_ddraw.render.viewport.height % g_ddraw.height == 0 &&
++                g_ddraw.render.viewport.width / g_ddraw.width == g_ddraw.render.viewport.height / g_ddraw.height;
++
++            DWORD filter = integer ? D3DTEXF_POINT : D3DTEXF_LINEAR;
++            IDirect3DDevice9_SetSamplerState(g_d3d9.device, 0, D3DSAMP_MAGFILTER, filter);
++            IDirect3DDevice9_SetSamplerState(g_d3d9.device, 0, D3DSAMP_MINFILTER, filter);
++        }
++
+         IDirect3DDevice9_BeginScene(g_d3d9.device);
+         IDirect3DDevice9_DrawPrimitive(g_d3d9.device, D3DPT_TRIANGLESTRIP, 0, 2);
+         IDirect3DDevice9_EndScene(g_d3d9.device);
+ 
++        if (InterlockedExchange(&g_yrqol_present_capture, 0))
++            d3d9_capture_present();
++
+         if (g_ddraw.bnet_active)
+         {
+             IDirect3DDevice9_Clear(g_d3d9.device, 0, NULL, D3DCLEAR_TARGET, D3DCOLOR_XRGB(0, 0, 0), 1.0f, 0);
+diff --git a/src/render_gdi.c b/src/render_gdi.c
+index c7292ed..305bf16 100644
+--- a/src/render_gdi.c
++++ b/src/render_gdi.c
+@@ -34,7 +34,13 @@ DWORD WINAPI gdi_render_main(void)
+             strlen(g_oglu_version) > 10 ? "" : g_oglu_version);
+     }
+ 
+-    Sleep(500);
++    /* YR QoL: only the first start waits (see render_d3d9.c) */
++    static BOOL started = FALSE;
++    if (!started)
++    {
++        started = TRUE;
++        Sleep(500);
++    }
+ 
+     fpsl_init();
+ 
+diff --git a/src/render_ogl.c b/src/render_ogl.c
+index cf85022..c022fc1 100644
+--- a/src/render_ogl.c
++++ b/src/render_ogl.c
+@@ -94,7 +94,13 @@ BOOL ogl_create()
+ 
+ DWORD WINAPI ogl_render_main(void)
+ {
+-    Sleep(250);
++    /* YR QoL: only the first start waits; restarts after a mode change (zoom) would freeze the picture 250 ms */
++    static BOOL started = FALSE;
++    if (!started)
++    {
++        started = TRUE;
++        Sleep(250);
++    }
+     g_ogl.got_error = g_ogl.use_opengl = FALSE;
+     GLenum err = GL_NO_ERROR;
+     BOOL made_current = FALSE;
+diff --git a/src/screenshot.c b/src/screenshot.c
+index 063955b..d8f7830 100644
+--- a/src/screenshot.c
++++ b/src/screenshot.c
+@@ -124,6 +124,95 @@ static BOOL ss_screenshot_32bit(char* filename, IDirectDrawSurfaceImpl* src)
+     return !error;
+ }
+ 
++/* YR QoL: the surface as an uncompressed, top-down 32-bit BMP (bytes B,G,R,A) so a test driver can read it
++ * without decoding. Overwrites filename every call; no once-per-second limit like the timestamped hotkey shots. */
++BOOL ss_capture_bmp32(IDirectDrawSurfaceImpl* src, const char* filename)
++{
++    if (!src || !dds_GetBuffer(src) || !src->width || !src->height)
++        return FALSE;
++
++    DWORD w = src->width, h = src->height;
++    unsigned int* buf = malloc(w * h * 4);
++
++    if (!buf)
++        return FALSE;
++
++    unsigned char* bits = (unsigned char*)dds_GetBuffer(src);
++    BOOL ok = TRUE;
++
++    for (DWORD y = 0; y < h && ok; y++)
++    {
++        unsigned char* row = bits + y * src->pitch;
++        unsigned int* out = buf + y * w;
++
++        if (src->bpp == 32)
++        {
++            for (DWORD x = 0; x < w; x++)
++                out[x] = ((unsigned int*)row)[x] | 0xFF000000;
++        }
++        else if (src->bpp == 16)
++        {
++            for (DWORD x = 0; x < w; x++)
++            {
++                unsigned int p = ((unsigned short*)row)[x], r, g, b;
++
++                if (g_config.rgb555)
++                {
++                    r = (p >> 10) & 31; g = (p >> 5) & 31; b = p & 31;
++                    r = r * 255 / 31; g = g * 255 / 31; b = b * 255 / 31;
++                }
++                else
++                {
++                    r = (p >> 11) & 31; g = (p >> 5) & 63; b = p & 31;
++                    r = r * 255 / 31; g = g * 255 / 63; b = b * 255 / 31;
++                }
++
++                out[x] = 0xFF000000 | (r << 16) | (g << 8) | b;
++            }
++        }
++        else if (src->bpp == 8 && src->palette)
++        {
++            for (DWORD x = 0; x < w; x++)
++                out[x] = ((unsigned int*)src->palette->data_rgb)[row[x]] | 0xFF000000;
++        }
++        else
++        {
++            ok = FALSE;
++        }
++    }
++
++    if (ok)
++    {
++        BITMAPINFOHEADER bih = { 0 };
++        bih.biSize = sizeof(bih);
++        bih.biWidth = w;
++        bih.biHeight = -(LONG)h; /* top-down */
++        bih.biPlanes = 1;
++        bih.biBitCount = 32;
++        bih.biCompression = BI_RGB;
++        bih.biSizeImage = w * h * 4;
++
++        BITMAPFILEHEADER bfh = { 0 };
++        bfh.bfType = 0x4D42; /* "BM" */
++        bfh.bfOffBits = sizeof(bfh) + sizeof(bih);
++        bfh.bfSize = bfh.bfOffBits + bih.biSizeImage;
++
++        HANDLE f = CreateFileA(filename, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
++        DWORD n = 0;
++
++        ok = f != INVALID_HANDLE_VALUE &&
++            WriteFile(f, &bfh, sizeof(bfh), &n, NULL) &&
++            WriteFile(f, &bih, sizeof(bih), &n, NULL) &&
++            WriteFile(f, buf, bih.biSizeImage, &n, NULL);
++
++        if (f != INVALID_HANDLE_VALUE)
++            CloseHandle(f);
++    }
++
++    free(buf);
++    return ok;
++}
++
+ BOOL ss_take_screenshot(IDirectDrawSurfaceImpl* src)
+ {
+     if (!src || !dds_GetBuffer(src) || !src->width || !src->height)
+@@ -250,3 +339,180 @@ static BOOL ss_screenshot_bmp(char* filename, IDirectDrawSurfaceImpl* src)
+ 
+     return result;
+ }
++
++/* YR QoL: frame recording (WM_YRQOL_REC_START / _STOP / _GRAB) for the website's video loops. A recorder thread asks
++ * the window thread for the game's frame buffer at a fixed rate (the window thread is the game's own thread, so a
++ * frame is never half drawn) and appends the raw pixels to <screenshotdir>yrqol-rec.raw; a frame the game could not
++ * hand over in time is written again, so the file always plays at the asked rate. When it ends (frame limit or
++ * _STOP) it writes <screenshotdir>yrqol-rec.txt (size, pixel format, frames, how many came late). Only the game's own
++ * pixels, like WM_YRQOL_CAPTURE; never on unless asked. 16- and 32-bit surfaces only. */
++#include "wndproc.h"
++
++static struct
++{
++    HANDLE thread;
++    volatile LONG stop;
++    DWORD fps, max_frames, w, h, bpp, size;
++    unsigned char* buf; /* allocated and freed on the window thread only */
++} g_rec;
++
++BOOL ss_rec_grab(IDirectDrawSurfaceImpl* src)
++{
++    if (!g_rec.buf || !src || !dds_GetBuffer(src) || src->width != g_rec.w || src->height != g_rec.h ||
++        src->bpp != g_rec.bpp)
++        return FALSE;
++
++    unsigned char* bits = (unsigned char*)dds_GetBuffer(src);
++    DWORD row = g_rec.w * (g_rec.bpp / 8);
++
++    for (DWORD y = 0; y < g_rec.h; y++)
++        memcpy(g_rec.buf + y * row, bits + y * src->pitch, row);
++
++    return TRUE;
++}
++
++static DWORD WINAPI ss_rec_thread(LPVOID unused)
++{
++    char raw[MAX_PATH] = { 0 }, txt[MAX_PATH] = { 0 };
++    _snprintf(raw, sizeof(raw) - 1, "%syrqol-rec.raw", g_config.screenshot_dir);
++    _snprintf(txt, sizeof(txt) - 1, "%syrqol-rec.txt", g_config.screenshot_dir);
++
++    HANDLE hf = CreateFileA(raw, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS,
++        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, NULL);
++
++    DWORD n = 0, late = 0, repeated = 0, misses = 0, tmp = 0;
++    DWORD late_at[64], late_ms[64], max_grab = 0, max_write = 0;
++    BOOL have = FALSE;
++    LARGE_INTEGER freq, t0, now, t1, t2;
++    QueryPerformanceFrequency(&freq);
++    QueryPerformanceCounter(&t0);
++
++    while (hf != INVALID_HANDLE_VALUE && n < g_rec.max_frames && !g_rec.stop)
++    {
++        QueryPerformanceCounter(&now);
++        LONGLONG elapsed = (now.QuadPart - t0.QuadPart) * 1000 / freq.QuadPart;
++        LONGLONG due = (LONGLONG)n * 1000 / g_rec.fps;
++
++        if (elapsed < due)
++        {
++            Sleep(1);
++            continue;
++        }
++
++        DWORD_PTR res = 0;
++        BOOL got = SendMessageTimeoutA(g_ddraw.hwnd, WM_YRQOL_REC_GRAB, 0, 0, SMTO_ABORTIFHUNG, 250, &res) && res == 1;
++        QueryPerformanceCounter(&t1);
++        DWORD grab_ms = (DWORD)((t1.QuadPart - now.QuadPart) * 1000 / freq.QuadPart);
++
++        if (grab_ms > max_grab)
++            max_grab = grab_ms;
++
++        if (got)
++        {
++            have = TRUE;
++        }
++        else if (!have)
++        {
++            /* nothing to write yet: the clock starts with the first frame */
++            if (++misses > 40)
++                break;
++
++            QueryPerformanceCounter(&t0);
++            continue;
++        }
++        else
++        {
++            repeated++;
++        }
++
++        if (elapsed > due + 1000 / g_rec.fps)
++        {
++            /* where the late frames are: frame index and how far behind it was (ms), for yrqol-rec.txt */
++            if (late < 64)
++            {
++                late_at[late] = n;
++                late_ms[late] = (DWORD)(elapsed - due);
++            }
++
++            late++;
++        }
++
++        BOOL wrote = WriteFile(hf, g_rec.buf, g_rec.size, &tmp, NULL) && tmp == g_rec.size;
++        QueryPerformanceCounter(&t2);
++        DWORD write_ms = (DWORD)((t2.QuadPart - t1.QuadPart) * 1000 / freq.QuadPart);
++
++        if (write_ms > max_write)
++            max_write = write_ms;
++
++        if (!wrote)
++            break;
++
++        n++;
++    }
++
++    if (hf != INVALID_HANDLE_VALUE)
++        CloseHandle(hf);
++
++    FILE* f = fopen(txt, "w");
++
++    if (f)
++    {
++        fprintf(f, "width=%lu\nheight=%lu\nbpp=%lu\nrgb555=%d\nfps=%lu\nframes=%lu\nlate=%lu\nrepeated=%lu\n",
++            g_rec.w, g_rec.h, g_rec.bpp, g_config.rgb555 ? 1 : 0, g_rec.fps, n, late, repeated);
++        /* slowest answer of the game's window thread and slowest disk write (ms), then the late frames as
++           frame:ms-behind (the first 64): tells a game stall from a slow disk */
++        fprintf(f, "maxgrab=%lu\nmaxwrite=%lu\nlateat=", max_grab, max_write);
++
++        for (DWORD i = 0; i < late && i < 64; i++)
++            fprintf(f, "%s%lu:%lu", i ? "," : "", late_at[i], late_ms[i]);
++
++        fprintf(f, "\n");
++        fclose(f);
++    }
++
++    return 0;
++}
++
++/* Window thread. fps 1..60 (0 = 30), max_frames 1..1800 (0 = 300). Returns 1 if the recording started. */
++BOOL ss_rec_start(IDirectDrawSurfaceImpl* src, DWORD fps, DWORD max_frames)
++{
++    if (g_rec.thread)
++    {
++        if (WaitForSingleObject(g_rec.thread, 0) != WAIT_OBJECT_0)
++            return FALSE; /* one recording at a time */
++
++        CloseHandle(g_rec.thread);
++        g_rec.thread = NULL;
++    }
++
++    if (!src || !dds_GetBuffer(src) || !src->width || !src->height || (src->bpp != 16 && src->bpp != 32))
++        return FALSE;
++
++    g_rec.fps = !fps ? 30 : fps > 60 ? 60 : fps;
++    g_rec.max_frames = !max_frames ? 300 : max_frames > 1800 ? 1800 : max_frames;
++    g_rec.w = src->width;
++    g_rec.h = src->height;
++    g_rec.bpp = src->bpp;
++    g_rec.size = g_rec.w * g_rec.h * (g_rec.bpp / 8);
++
++    free(g_rec.buf);
++    g_rec.buf = malloc(g_rec.size);
++
++    if (!g_rec.buf)
++        return FALSE;
++
++    char txt[MAX_PATH] = { 0 };
++    CreateDirectoryA(g_config.screenshot_dir, NULL);
++    _snprintf(txt, sizeof(txt) - 1, "%syrqol-rec.txt", g_config.screenshot_dir);
++    DeleteFileA(txt);
++
++    InterlockedExchange(&g_rec.stop, 0);
++    g_rec.thread = CreateThread(NULL, 0, ss_rec_thread, NULL, 0, NULL);
++
++    return g_rec.thread != NULL;
++}
++
++void ss_rec_stop()
++{
++    InterlockedExchange(&g_rec.stop, 1);
++}
+diff --git a/src/utils.c b/src/utils.c
+index d96920b..b864bdd 100644
+--- a/src/utils.c
++++ b/src/utils.c
+@@ -10,6 +10,7 @@
+ #include "mouse.h"
+ #include "render_d3d9.h"
+ #include "utils.h"
++#include "wndproc.h"
+ #include "config.h"
+ #include "versionhelpers.h"
+ 
+@@ -879,6 +880,515 @@ BOOL CALLBACK util_enum_thread_wnd_proc(HWND hwnd, LPARAM lParam)
+     return TRUE;
+ }
+ 
++/* YR QoL: fixchilds=5 (FIX_CHILDS_REMAP_INPUT).
++ * Red Alert 2 / Yuri's Revenge build their menus from real Win32 dialogs laid out in game pixels. The game paints
++ * them into the DirectDraw surface, so the picture upscales fine, but Windows hit-tests the unscaled dialog
++ * windows, so clicks on the upscaled picture miss their buttons. Upstream gives up on upscaling while a child
++ * window exists. Here every dialog and its controls answer WM_NCHITTEST with HTTRANSPARENT, so all mouse input
++ * reaches the game window, where util_forward_child_input() re-sends it, in game pixels, to the control under the
++ * cursor. Approach after robnadin/cnc-ddraw-ra2 (MIT). */
++
++/* YR QoL (board perf-ddraw-menu-lookups): window properties by atom. A property named by a string is looked up in
++ * the global atom table on every call, and these are read for every message a menu control gets (under Wine each
++ * lookup is a wineserver round trip); the atom is added once and passed as MAKEINTATOM. The same global atom as the
++ * string, so a property set one way is found the other. */
++static LPCSTR util_prop_atom(volatile ATOM* atom, const char* name)
++{
++    if (!*atom)
++        *atom = GlobalAddAtomA(name);
++
++    return *atom ? (LPCSTR)(ULONG_PTR)(WORD)*atom : name;
++}
++
++static volatile ATOM g_qol_atom_prev_proc, g_qol_atom_slider, g_qol_atom_slider_ready;
++
++#define QOL_PREV_PROC util_prop_atom(&g_qol_atom_prev_proc, "yrqol_prev_proc")
++
++/* RA2's slider (its own msctls_trackbar32 handler, YRpp OwnerDraw.h SliderData) caches the thumb offset in pixels
++ * whenever its position is set. Windows creates dialog controls from dialog units at the window's DPI, so on a
++ * 175% screen the slider starts out ~1.9x as wide as the game later makes it, and the offset cached during
++ * WM_INITDIALOG puts the thumb far right of the track. Setting the position again once the game has laid the
++ * dialog out recomputes it. (DDrawCompat avoids this by accident: it shows the game dialogs at half their
++ * physical size.)
++ * The game lays some dialogs out a while after they appear (Options: Visual Details and Difficulty were still
++ * wide 150 ms in), so the re-set also runs shortly after every resize or show of the slider, and once more as a
++ * backstop a little later.
++ * The slider is marked (QOL_SLIDER_PROP = 1) when it is subclassed, on the renderer thread; the timers start on
++ * the first message it handles on the game's GUI thread (SetTimer needs the owning thread). A posted start
++ * message alone was not enough: on the Skirmish screen it never arrived. */
++#define QOL_SLIDER_FIX (WM_APP + 152)
++#define QOL_SLIDER_TIMER 0x59514C
++#define QOL_SLIDER_TIMER_LATE 0x59514D
++#define QOL_SLIDER_PROP util_prop_atom(&g_qol_atom_slider, "yrqol_slider")
++#define QOL_SLIDER_READY_PROP util_prop_atom(&g_qol_atom_slider_ready, "yrqol_slider_ready")
++#define QOL_SLIDER_GETPOS 0x400
++#define QOL_SLIDER_SETPOS 0x405
++
++/* The real cursor position in game pixels, relative to hwnd's client area. */
++static void util_game_cursor(HWND hwnd, POINT* pt)
++{
++    pt->x = pt->y = 0;
++
++    if (g_vin.active)
++    {
++        pt->x = InterlockedExchangeAdd(&g_vin.x, 0);
++        pt->y = InterlockedExchangeAdd(&g_vin.y, 0);
++        real_MapWindowPoints(g_ddraw.hwnd, hwnd, pt, 1);
++        return;
++    }
++
++    if (!real_GetCursorPos(pt) || !real_ScreenToClient(g_ddraw.hwnd, pt))
++        return;
++
++    if (g_ddraw.render.viewport.width > 0 && g_ddraw.render.viewport.height > 0)
++    {
++        pt->x = (LONG)((pt->x - g_ddraw.render.viewport.x) * ((float)g_ddraw.width / g_ddraw.render.viewport.width));
++        pt->y = (LONG)((pt->y - g_ddraw.render.viewport.y) * ((float)g_ddraw.height / g_ddraw.render.viewport.height));
++    }
++
++    pt->x = max(0, min(pt->x, (LONG)g_ddraw.width - 1));
++    pt->y = max(0, min(pt->y, (LONG)g_ddraw.height - 1));
++
++    real_MapWindowPoints(g_ddraw.hwnd, hwnd, pt, 1);
++}
++
++static LRESULT CALLBACK util_remap_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
++{
++    WNDPROC prev = (WNDPROC)GetPropA(hwnd, QOL_PREV_PROC);
++
++    if (!prev)
++        return DefWindowProcA(hwnd, msg, wparam, lparam);
++
++    if (msg == WM_NCHITTEST)
++        return HTTRANSPARENT;
++
++    /* The wheel goes to the focused control: scroll the list the cursor is on instead. */
++    if (msg == WM_MOUSEWHEEL && util_menu_wheel(wparam))
++        return 0;
++
++    /* Wait a moment: the game finishes laying the dialog out after this window is first seen. QOL_SLIDER_FIX only
++     * counts for a window we marked as a slider; any other control gets the message as it came (board
++     * bug-ddraw-slider-fix-any-control). */
++    if ((msg == QOL_SLIDER_FIX && GetPropA(hwnd, QOL_SLIDER_PROP)) || GetPropA(hwnd, QOL_SLIDER_PROP) == (HANDLE)1)
++    {
++        SetPropA(hwnd, QOL_SLIDER_PROP, (HANDLE)2);
++        SetTimer(hwnd, QOL_SLIDER_TIMER, 150, NULL);
++        SetTimer(hwnd, QOL_SLIDER_TIMER_LATE, 1000, NULL);
++
++        if (msg == QOL_SLIDER_FIX)
++            return 0;
++    }
++
++    /* Resized or shown by the game: re-set once it settles (SetTimer restarts a running timer). */
++    if (GetPropA(hwnd, QOL_SLIDER_PROP) &&
++        ((msg == WM_WINDOWPOSCHANGED && lparam &&
++            (!(((WINDOWPOS*)lparam)->flags & SWP_NOSIZE) || (((WINDOWPOS*)lparam)->flags & SWP_SHOWWINDOW))) ||
++        (msg == WM_SHOWWINDOW && wparam)))
++    {
++        RemovePropA(hwnd, QOL_SLIDER_READY_PROP);
++        SetTimer(hwnd, QOL_SLIDER_TIMER, 60, NULL);
++    }
++
++    /* Don't paint the thumb until its offset has been re-set. Drawn at the stale offset it can land outside the
++     * track, where a neighbouring static (the Game Speed value label) caches it in its saved background and puts it
++     * back every time its text changes: a second thumb right of the track. */
++    if (msg == WM_PAINT && GetPropA(hwnd, QOL_SLIDER_PROP) && !GetPropA(hwnd, QOL_SLIDER_READY_PROP))
++    {
++        ValidateRect(hwnd, NULL);
++        return 0;
++    }
++
++    if (msg == WM_TIMER && (wparam == QOL_SLIDER_TIMER || wparam == QOL_SLIDER_TIMER_LATE))
++    {
++        KillTimer(hwnd, wparam);
++        SetPropA(hwnd, QOL_SLIDER_READY_PROP, (HANDLE)1);
++
++        /* Not while the player is dragging it. */
++        if (GetCapture() == hwnd)
++        {
++            InvalidateRect(hwnd, NULL, TRUE);
++            return 0;
++        }
++
++        LRESULT pos = CallWindowProcA(prev, hwnd, QOL_SLIDER_GETPOS, 0, 0);
++
++        CallWindowProcA(prev, hwnd, QOL_SLIDER_SETPOS, TRUE, pos > 0 ? pos - 1 : pos + 1);
++        CallWindowProcA(prev, hwnd, QOL_SLIDER_SETPOS, TRUE, pos);
++
++        /* The thumb drawn at the old offset may sit outside the slider: repaint the whole dialog. */
++        HWND dlg = GetParent(hwnd);
++        RedrawWindow(dlg ? dlg : hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
++        return 0;
++    }
++
++    /* A control that captured the mouse (slider drag, list scroll) gets raw messages straight from Windows,
++     * in unscaled screen space: convert them like everything else. */
++    if (msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST && msg != WM_MOUSEWHEEL && GetCapture() == hwnd)
++    {
++        POINT pt;
++        util_game_cursor(hwnd, &pt);
++        lparam = MAKELPARAM(pt.x, pt.y);
++    }
++
++    if (msg == WM_NCDESTROY)
++    {
++        real_SetWindowLongA(hwnd, GWL_WNDPROC, (LONG)prev);
++        RemovePropA(hwnd, QOL_PREV_PROC);
++        RemovePropA(hwnd, QOL_SLIDER_PROP);
++        RemovePropA(hwnd, QOL_SLIDER_READY_PROP);
++    }
++
++    return CallWindowProcA(prev, hwnd, msg, wparam, lparam);
++}
++
++static BOOL CALLBACK util_remap_subclass(HWND hwnd, LPARAM lparam)
++{
++    if (GetPropA(hwnd, QOL_PREV_PROC))
++        return TRUE;
++
++    WNDPROC prev = (WNDPROC)real_GetWindowLongA(hwnd, GWL_WNDPROC);
++
++    /* The property goes first so a message arriving mid-swap still finds the original procedure. */
++    if (prev && prev != util_remap_proc && SetPropA(hwnd, QOL_PREV_PROC, (HANDLE)prev))
++    {
++        real_SetWindowLongA(hwnd, GWL_WNDPROC, (LONG)util_remap_proc);
++
++        char class_name[32] = { 0 };
++        GetClassNameA(hwnd, class_name, sizeof(class_name) - 1);
++
++        /* Marked here, started on the game's GUI thread (this runs on the renderer); the posted message makes it
++         * start even if the slider gets no other message for a while. */
++        if (_strcmpi(class_name, "msctls_trackbar32") == 0)
++        {
++            SetPropA(hwnd, QOL_SLIDER_PROP, (HANDLE)1);
++            PostMessageA(hwnd, QOL_SLIDER_FIX, 0, 0);
++        }
++    }
++
++    return TRUE;
++}
++
++/* The game subclasses some controls itself after we did (the Skirmish sliders), which would cut util_remap_proc out
++ * of the chain. fake_SetWindowLongA / fake_GetWindowLongA call these for windows we subclassed: the game's procedure
++ * goes in behind ours (it becomes the "previous" one we call), and the game reads back the one it set. */
++BOOL util_remap_get_proc(HWND hwnd, LONG* proc)
++{
++    HANDLE prev = GetPropA(hwnd, QOL_PREV_PROC);
++
++    if (!prev)
++        return FALSE;
++
++    *proc = (LONG)prev;
++    return TRUE;
++}
++
++BOOL util_remap_set_proc(HWND hwnd, LONG proc, LONG* old)
++{
++    HANDLE prev = GetPropA(hwnd, QOL_PREV_PROC);
++
++    if (!prev || !proc || (WNDPROC)proc == util_remap_proc)
++        return FALSE;
++
++    *old = (LONG)prev;
++    SetPropA(hwnd, QOL_PREV_PROC, (HANDLE)proc);
++    return TRUE;
++}
++
++/* YR QoL: the mouse wheel scrolls the game's menu lists (Keyboard page, load/save, Skirmish lists, an open
++ * drop-down such as the resolution list). The game ignores the wheel, and in menus it never reached a control here
++ * (the cursor isn't locked there). Target: an open drop-down list first, else the list under the cursor, or the
++ * list next to the scroll bar under it. Scrolls by WM_VSCROLL lines, which the game's list draws like its arrows. */
++static BOOL CALLBACK util_find_dropdown(HWND hwnd, LPARAM lparam)
++{
++    char class_name[32] = { 0 };
++    GetClassNameA(hwnd, class_name, sizeof(class_name) - 1);
++
++    if (_strcmpi(class_name, "ComboLBox") == 0 && IsWindowVisible(hwnd))
++    {
++        *(HWND*)lparam = hwnd;
++        return FALSE;
++    }
++
++    return TRUE;
++}
++
++static BOOL util_is_class(HWND hwnd, const char* name)
++{
++    char class_name[32] = { 0 };
++    GetClassNameA(hwnd, class_name, sizeof(class_name) - 1);
++    return _strcmpi(class_name, name) == 0;
++}
++
++/* The visible list box in parent nearest to rc (the scroll bar the cursor is on) that overlaps it vertically. */
++static HWND util_list_beside(HWND parent, const RECT* rc)
++{
++    HWND best = NULL;
++    LONG best_gap = 0x7FFFFFFF;
++
++    for (HWND w = GetWindow(GetWindow(parent, GW_CHILD), GW_HWNDFIRST); w; w = GetWindow(w, GW_HWNDNEXT))
++    {
++        RECT r;
++
++        if (!IsWindowVisible(w) || !util_is_class(w, "ListBox") || !real_GetWindowRect(w, &r))
++            continue;
++
++        if (r.bottom <= rc->top || r.top >= rc->bottom)
++            continue;
++
++        LONG gap = r.right <= rc->left ? rc->left - r.right : r.left >= rc->right ? r.left - rc->right : 0;
++
++        if (gap < best_gap && gap < 64)
++        {
++            best_gap = gap;
++            best = w;
++        }
++    }
++
++    return best;
++}
++
++BOOL util_menu_wheel(WPARAM wparam)
++{
++    static int remainder;
++    int delta = GET_WHEEL_DELTA_WPARAM(wparam);
++
++    if (!g_ddraw.hwnd || !delta)
++        return FALSE;
++
++    HWND list = NULL;
++    EnumThreadWindows(GetCurrentThreadId(), util_find_dropdown, (LPARAM)&list);
++
++    if (!list)
++    {
++        POINT pt;
++        util_game_cursor(g_ddraw.hwnd, &pt);
++        HWND parent = g_ddraw.hwnd;
++
++        for (int depth = 0; depth < 8 && !list; depth++)
++        {
++            HWND child = ChildWindowFromPointEx(parent, pt, CWP_SKIPINVISIBLE | CWP_SKIPDISABLED);
++
++            if (!child || child == parent)
++                break;
++
++            if (util_is_class(child, "ListBox") || util_is_class(child, "ComboLBox"))
++            {
++                list = child;
++            }
++            else if (util_is_class(child, "ScrollBar"))
++            {
++                RECT rc;
++
++                if (real_GetWindowRect(child, &rc))
++                    list = util_list_beside(parent, &rc);
++
++                break;
++            }
++
++            real_MapWindowPoints(parent, child, &pt, 1);
++            parent = child;
++        }
++    }
++
++    /* An open game drop-down (Skirmish Side / Color ...) is a custom "ComboDropWin" with a real ScrollBar beside it
++     * (both children of the dialog): scroll it the way its arrows do. */
++    HWND drop_sb = NULL;
++
++    if (!list)
++    {
++        POINT pt;
++        util_game_cursor(g_ddraw.hwnd, &pt);
++
++        for (HWND dlg = GetWindow(g_ddraw.hwnd, GW_CHILD); dlg && !drop_sb; dlg = GetWindow(dlg, GW_HWNDNEXT))
++        {
++            if (!IsWindowVisible(dlg))
++                continue;
++
++            for (HWND w = GetWindow(dlg, GW_CHILD); w; w = GetWindow(w, GW_HWNDNEXT))
++            {
++                RECT rc;
++
++                if (!IsWindowVisible(w) || !util_is_class(w, "ComboDropWin") || !real_GetWindowRect(w, &rc))
++                    continue;
++
++                for (HWND s = GetWindow(dlg, GW_CHILD); s; s = GetWindow(s, GW_HWNDNEXT))
++                {
++                    RECT sr;
++
++                    if (IsWindowVisible(s) && util_is_class(s, "ScrollBar") && real_GetWindowRect(s, &sr) &&
++                        sr.top < rc.bottom && sr.bottom > rc.top && labs(sr.left - rc.right) < 8)
++                    {
++                        drop_sb = s;
++                        break;
++                    }
++                }
++
++                break;
++            }
++        }
++    }
++
++    if (!list && !drop_sb)
++        return FALSE;
++
++    /* 3 lines per notch (Windows' default); fine-grained wheels add up. */
++    remainder += delta * 3;
++    int lines = remainder / WHEEL_DELTA;
++    remainder -= lines * WHEEL_DELTA;
++
++    if (drop_sb)
++    {
++        /* The game's scroll bar ignores WM_VSCROLL; press its arrow (top or bottom end) once per line instead. */
++        RECT sr;
++        GetClientRect(drop_sb, &sr);
++        int w = sr.right - sr.left, h = sr.bottom - sr.top;
++        LPARAM at = MAKELPARAM(w / 2, lines > 0 ? min(w / 2, h / 2) : max(h - w / 2, h / 2));
++
++        for (int i = 0; i < abs(lines); i++)
++        {
++            SendMessageA(drop_sb, WM_LBUTTONDOWN, MK_LBUTTON, at);
++            SendMessageA(drop_sb, WM_LBUTTONUP, 0, at);
++        }
++
++        if (GetCapture() == drop_sb)
++            ReleaseCapture();
++
++        return TRUE;
++    }
++
++    /* The game's lists have no Windows scroll bar (their arrows are separate game controls), so WM_VSCROLL does
++     * nothing: move the top row instead, which the game's list and its scroll bar follow. */
++    if (lines)
++    {
++        LRESULT count = SendMessageA(list, LB_GETCOUNT, 0, 0);
++        LRESULT top = SendMessageA(list, LB_GETTOPINDEX, 0, 0);
++
++        if (count > 0 && top >= 0)
++        {
++            LRESULT want = top - lines;
++
++            if (want < 0)
++                want = 0;
++
++            if (want > count - 1)
++                want = count - 1;
++
++            if (want != top)
++            {
++                SendMessageA(list, LB_SETTOPINDEX, (WPARAM)want, 0);
++                InvalidateRect(list, NULL, FALSE);
++            }
++        }
++    }
++
++    return TRUE;
++}
++
++/* x, y: the cursor in game pixels. Returns TRUE when the message went to a dialog control instead of the game. */
++BOOL util_forward_child_input(UINT msg, WPARAM wparam, int x, int y)
++{
++    if (msg == WM_MOUSEWHEEL || msg == WM_MOUSEHOVER)
++        return FALSE;
++
++    /* Dialogs sit at their game-pixel positions in the game window's client area, so game pixels are also
++     * client coordinates. Walk down to the deepest visible, enabled window under the point. */
++    POINT pt;
++    POINT parent_pt;
++    HWND target;
++
++    for (int attempt = 0; ; attempt++)
++    {
++        pt.x = x;
++        pt.y = y;
++        parent_pt = pt;
++        HWND parent = g_ddraw.hwnd;
++        target = NULL;
++
++        for (int depth = 0; depth < 8; depth++)
++        {
++            HWND child = ChildWindowFromPointEx(parent, pt, CWP_SKIPINVISIBLE | CWP_SKIPDISABLED);
++
++            if (!child || child == parent)
++                break;
++
++            parent_pt = pt;
++            real_MapWindowPoints(parent, child, &pt, 1);
++            target = parent = child;
++        }
++
++        if (!target || GetPropA(target, QOL_PREV_PROC))
++            break;
++
++        /* YR QoL (board bug-tests-box-click-lost): a box that has just opened isn't remapped yet. The renderer
++         * only notices it at its next frame and asks this (GUI) thread to remap it with a posted message, which
++         * can come after a click made at once: that click went to the game window behind the box and was lost
++         * (tests click the moment the box's test line is logged; a player can hit the same gap). Remap now and
++         * look again. Only for a press, so moves over a control that is never remapped (Edit) cost nothing. */
++        if (attempt > 0 ||
++            !(msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN ||
++              msg == WM_LBUTTONDBLCLK || msg == WM_RBUTTONDBLCLK || msg == WM_MBUTTONDBLCLK) ||
++            GetCurrentThreadId() != GetWindowThreadProcessId(g_ddraw.hwnd, NULL))
++            break;
++
++        util_fix_childs_now();
++
++        if (g_vin.active)
++            vin_log("late-remap", target);   /* a test run's evidence that the gap was hit (debug\yrqol-vin.txt) */
++    }
++
++    if (!target || !GetPropA(target, QOL_PREV_PROC))
++        return FALSE;
++
++    char class_name[32] = { 0 };
++    GetClassNameA(target, class_name, sizeof(class_name) - 1);
++
++    /* Static controls are transparent to clicks; a real click lands on the dialog behind them. */
++    if (_strcmpi(class_name, "Static") == 0)
++    {
++        HWND owner = GetParent(target);
++
++        if (owner && owner != g_ddraw.hwnd)
++        {
++            target = owner;
++            pt = parent_pt;
++            GetClassNameA(target, class_name, sizeof(class_name) - 1);
++        }
++    }
++
++    /* Plain mouse messages, as Windows would have sent them. A control that captures the mouse on button-down
++     * (buttons, checkboxes, sliders) then gets the rest of the gesture straight from Windows, and
++     * util_remap_proc converts those messages, so press, drag and release all behave natively. */
++    PostMessageA(target, msg, wparam, MAKELPARAM(pt.x, pt.y));
++    return TRUE;
++}
++
++/* YR QoL: one WM_YRQOL_FIX_CHILDS in the queue at a time (see util_enum_child_proc). */
++static volatile LONG g_qol_fix_childs_posted;
++
++static BOOL CALLBACK util_remap_needed(HWND hwnd, LPARAM lparam)
++{
++    if (GetPropA(hwnd, QOL_PREV_PROC))
++        return TRUE;
++
++    WNDPROC prev = (WNDPROC)real_GetWindowLongA(hwnd, GWL_WNDPROC);
++
++    /* The same test as util_remap_subclass: a window it would leave alone never counts as work to do. */
++    if (!prev || prev == util_remap_proc)
++        return TRUE;
++
++    *(BOOL*)lparam = TRUE;
++    return FALSE;
++}
++
++/* On the game's GUI thread (wndproc.c, WM_YRQOL_FIX_CHILDS): the window changes the renderer left to us. */
++void util_fix_childs_now()
++{
++    InterlockedExchange(&g_qol_fix_childs_posted, 0);
++
++    if (g_ddraw.hwnd && g_config.fixchilds == FIX_CHILDS_REMAP_INPUT)
++        EnumChildWindows(g_ddraw.hwnd, util_enum_child_proc, 0);
++}
++
+ BOOL CALLBACK util_enum_child_proc(HWND hwnd, LPARAM lparam)
+ {
+     IDirectDrawSurfaceImpl* this = (IDirectDrawSurfaceImpl*)lparam;
+@@ -906,8 +1416,50 @@ BOOL CALLBACK util_enum_child_proc(HWND hwnd, LPARAM lparam)
+         if (parent != g_ddraw.hwnd || size.right <= 1 || size.bottom <= 1 || _strcmpi(class_name, "Edit") == 0)
+             return TRUE;
+ 
++        /* YR QoL (board bug-test55-load-list-stops): the renderer calls this holding g_ddraw.cs. SetWindowLong on a
++         * window of the game's GUI thread waits for that thread (it is sent the style / procedure change), and the
++         * GUI thread may at that moment wait for g_ddraw.cs (releasing the primary surface on a mode switch): both
++         * hung, seen as a load from the main menu that never finished. So off the GUI thread only look, and ask the
++         * GUI thread to do the changes (WM_YRQOL_FIX_CHILDS -> util_fix_childs_now). */
++        if (g_config.fixchilds == FIX_CHILDS_REMAP_INPUT &&
++            GetCurrentThreadId() != GetWindowThreadProcessId(g_ddraw.hwnd, NULL))
++        {
++            BOOL needed = !(exstyle & WS_EX_TRANSPARENT);
++
++            if (!needed)
++                util_remap_needed(hwnd, (LPARAM)&needed);
++
++            if (!needed)
++                EnumChildWindows(hwnd, util_remap_needed, (LPARAM)&needed);
++
++            if (needed)
++            {
++                /* A posted message can get lost (the game's own procedure is put back when DirectDraw is released,
++                 * dd_Release): ask again when the last one was not answered within half a second. */
++                static DWORD posted_at;
++                DWORD now = GetTickCount();
++
++                if (InterlockedExchange(&g_qol_fix_childs_posted, 1) == 0 || now - posted_at > 500)
++                {
++                    posted_at = now;
++
++                    if (!PostMessageA(g_ddraw.hwnd, WM_YRQOL_FIX_CHILDS, 0, 0))
++                        InterlockedExchange(&g_qol_fix_childs_posted, 0);
++                }
++            }
++
++            return strcmp(class_name, "TMediaPlayer") == 0;
++        }
++
++        if (g_config.fixchilds == FIX_CHILDS_REMAP_INPUT)
++        {
++            util_remap_subclass(hwnd, 0);
++            EnumChildWindows(hwnd, util_remap_subclass, 0);
++        }
++
+         if (g_config.fixchilds == FIX_CHILDS_DETECT_HIDE ||
+             g_config.fixchilds == FIX_CHILDS_DETECT_HIDE_NOSCALE ||
++            g_config.fixchilds == FIX_CHILDS_REMAP_INPUT ||
+             strcmp(class_name, "Cc2EditClassTh") == 0 ||
+             strcmp(class_name, "msctls_statusbar32") == 0 ||
+             strcmp(class_name, "VideoRenderer") == 0 ||
+@@ -1043,3 +1595,33 @@ BOOL util_detect_low_res_screen()
+ 
+     return FALSE;
+ }
++
++/* YR QoL HUD scale spike: game pixels at x >= hud_x0 belong to a HUD that the game draws at 1/scale and
++ * stretches to the screen, so the mouse there is mapped back (x0 + (x - x0) / scale, y / scale). Set by our Phobos. */
++static volatile LONG g_hud_x0 = 0;
++static volatile LONG g_hud_scale = 0;
++
++void __cdecl YRQoL_SetHudZone(int x0, int scale)
++{
++    InterlockedExchange(&g_hud_x0, x0);
++    InterlockedExchange(&g_hud_scale, scale);
++}
++
++void util_hud_remap(int* x, int* y)
++{
++    LONG x0 = InterlockedExchangeAdd(&g_hud_x0, 0);
++    LONG scale = InterlockedExchangeAdd(&g_hud_scale, 0);
++
++    if (scale <= 1 || x0 <= 0 || *x < x0)
++        return;
++
++    /* YR's menus are child dialogs drawn 1:1; while one is up the mouse is left alone */
++    for (HWND child = GetWindow(g_ddraw.hwnd, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT))
++    {
++        if (IsWindowVisible(child))
++            return;
++    }
++
++    *x = x0 + (*x - x0) / scale;
++    *y = *y / scale;
++}
+diff --git a/src/winapi_hooks.c b/src/winapi_hooks.c
+index fc6fdbd..51798ff 100644
+--- a/src/winapi_hooks.c
++++ b/src/winapi_hooks.c
+@@ -30,6 +30,18 @@ BOOL WINAPI fake_GetCursorPos(LPPOINT lpPoint)
+     if (!g_ddraw.ref || !g_ddraw.hwnd || !g_ddraw.width)
+         return real_GetCursorPos(lpPoint);
+ 
++    /* YR QoL background test mode: the virtual cursor (vin_mouse) */
++    if (g_vin.active)
++    {
++        if (lpPoint)
++        {
++            lpPoint->x = InterlockedExchangeAdd((LONG*)&g_ddraw.cursor.x, 0);
++            lpPoint->y = InterlockedExchangeAdd((LONG*)&g_ddraw.cursor.y, 0);
++        }
++
++        return TRUE;
++    }
++
+     POINT pt, realpt;
+ 
+     if (!real_GetCursorPos(&pt))
+@@ -77,6 +89,7 @@ BOOL WINAPI fake_GetCursorPos(LPPOINT lpPoint)
+                 real_SetCursorPos(realpt.x - diffx, realpt.y - diffy);
+         }
+ 
++        util_hud_remap(&x, &y);
+         InterlockedExchange((LONG*)&g_ddraw.cursor.x, x);
+         InterlockedExchange((LONG*)&g_ddraw.cursor.y, y);
+ 
+@@ -100,6 +113,9 @@ BOOL WINAPI fake_GetCursorPos(LPPOINT lpPoint)
+ 
+ BOOL WINAPI fake_ClipCursor(const RECT* lpRect)
+ {
++    if (g_vin.active)
++        return TRUE;
++
+     if (g_ddraw.ref && g_ddraw.hwnd && g_ddraw.width)
+     {
+         RECT dst_rc = {
+@@ -133,7 +149,7 @@ BOOL WINAPI fake_ClipCursor(const RECT* lpRect)
+ 
+         CopyRect(&g_ddraw.mouse.rc, &dst_rc);
+ 
+-        if (g_mouse_locked && !util_is_minimized(g_ddraw.hwnd))
++        if (g_mouse_locked && !util_is_minimized(g_ddraw.hwnd) && !mouse_in_menu())
+         {
+             real_MapWindowPoints(g_ddraw.hwnd, HWND_DESKTOP, (LPPOINT)&dst_rc, 2);
+ 
+@@ -257,6 +273,17 @@ BOOL WINAPI fake_SetCursorPos(int X, int Y)
+     if (!g_ddraw.ref || !g_ddraw.hwnd || !g_ddraw.width)
+         return real_SetCursorPos(X, Y);
+ 
++    if (g_vin.active)
++    {
++        X = max(0, min(X, (int)g_ddraw.width - 1));
++        Y = max(0, min(Y, (int)g_ddraw.height - 1));
++        InterlockedExchange(&g_vin.x, X);
++        InterlockedExchange(&g_vin.y, Y);
++        InterlockedExchange((LONG*)&g_ddraw.cursor.x, X);
++        InterlockedExchange((LONG*)&g_ddraw.cursor.y, Y);
++        return TRUE;
++    }
++
+     if (!g_mouse_locked && !g_config.devmode)
+         return TRUE;
+ 
+@@ -279,6 +306,26 @@ HWND WINAPI fake_WindowFromPoint(POINT Point)
+     if (!g_ddraw.ref || !g_ddraw.hwnd)
+         return real_WindowFromPoint(Point);
+ 
++    /* Background test mode: other programs' windows may cover the game; look only at the game's own windows. */
++    if (g_vin.active)
++    {
++        HWND parent = g_ddraw.hwnd;
++        POINT pt = Point;
++
++        for (int depth = 0; depth < 8; depth++)
++        {
++            HWND child = ChildWindowFromPointEx(parent, pt, CWP_SKIPINVISIBLE);
++
++            if (!child || child == parent)
++                break;
++
++            real_MapWindowPoints(parent, child, &pt, 1);
++            parent = child;
++        }
++
++        return parent;
++    }
++
+     POINT pt = { Point.x, Point.y };
+     return real_ClientToScreen(g_ddraw.hwnd, &pt) ? real_WindowFromPoint(pt) : NULL;
+ }
+@@ -306,6 +353,13 @@ BOOL WINAPI fake_GetCursorInfo(PCURSORINFO pci)
+     if (!g_ddraw.ref || !g_ddraw.hwnd)
+         return real_GetCursorInfo(pci);
+ 
++    if (g_vin.active && pci && real_GetCursorInfo(pci))
++    {
++        pci->ptScreenPos.x = InterlockedExchangeAdd((LONG*)&g_ddraw.cursor.x, 0);
++        pci->ptScreenPos.y = InterlockedExchangeAdd((LONG*)&g_ddraw.cursor.y, 0);
++        return TRUE;
++    }
++
+     return pci && real_GetCursorInfo(pci) && real_ScreenToClient(g_ddraw.hwnd, &pci->ptScreenPos);
+ }
+ 
+@@ -464,6 +518,12 @@ LONG WINAPI fake_SetWindowLongA(HWND hWnd, int nIndex, LONG dwNewLong)
+         }
+     }
+ 
++    /* YR QoL: a dialog control we subclassed (fixchilds=5) keeps our procedure in front */
++    LONG old_proc = 0;
++
++    if (nIndex == GWL_WNDPROC && g_config.fixchilds == FIX_CHILDS_REMAP_INPUT && util_remap_set_proc(hWnd, dwNewLong, &old_proc))
++        return old_proc;
++
+     return real_SetWindowLongA(hWnd, nIndex, dwNewLong);
+ }
+ 
+@@ -488,6 +548,11 @@ LONG WINAPI fake_GetWindowLongA(HWND hWnd, int nIndex)
+         }
+     }
+ 
++    LONG proc = 0;
++
++    if (nIndex == GWL_WNDPROC && g_config.fixchilds == FIX_CHILDS_REMAP_INPUT && util_remap_get_proc(hWnd, &proc))
++        return proc;
++
+     return real_GetWindowLongA(hWnd, nIndex);
+ }
+ 
+@@ -585,6 +650,98 @@ HWND WINAPI fake_GetForegroundWindow()
+     return real_GetForegroundWindow();
+ }
+ 
++/* YR QoL background test mode: the game's windows never activate or come to the front (mouse.h g_vin). */
++HWND WINAPI fake_SetActiveWindow(HWND hWnd)
++{
++    if (g_vin.active && vin_own_window(hWnd))
++        return GetActiveWindow();
++
++    return real_SetActiveWindow(hWnd);
++}
++
++/* Background mode: SetFocus on a window whose top-level window isn't active would activate it (and can take the
++ * foreground). Keep that focus virtually instead (vin_focus_window); the game asks GetFocus and gets it back. */
++HWND WINAPI fake_SetFocus(HWND hWnd)
++{
++    /* not the game window itself: the front end doesn't start without that focus */
++    if (g_vin.active && hWnd && g_ddraw.hwnd && hWnd != g_ddraw.hwnd && vin_own_window(hWnd) &&
++        GetActiveWindow() != GetAncestor(hWnd, GA_ROOT))
++    {
++        return vin_set_focus(hWnd);
++    }
++
++
++    return real_SetFocus(hWnd);
++}
++
++/* Background mode: a game screen is a visible top-level dialog, and showing it took the foreground from the person
++ * using the PC. Create it hidden (and without DS_SETFOREGROUND), then show it without activating it. */
++HWND WINAPI fake_CreateDialogIndirectParamA(
++    HINSTANCE hInstance, LPCDLGTEMPLATEA lpTemplate, HWND hWndParent, DLGPROC lpDialogFunc, LPARAM dwInitParam)
++{
++    if (!g_vin.active || !lpTemplate)
++        return real_CreateDialogIndirectParamA(hInstance, lpTemplate, hWndParent, lpDialogFunc, dwInitParam);
++
++    const WORD* w = (const WORD*)lpTemplate;
++    DWORD* style = (DWORD*)((BYTE*)lpTemplate + (w[0] == 1 && w[1] == 0xFFFF ? 12 : 0));   /* DLGTEMPLATEEX : DLGTEMPLATE */
++    DWORD old_style = *style;
++    DWORD prot = 0;
++    BOOL patched = FALSE;
++
++    if ((old_style & WS_VISIBLE) && !(old_style & WS_CHILD) && VirtualProtect(style, sizeof(DWORD), PAGE_READWRITE, &prot))
++    {
++        *style = old_style & ~(WS_VISIBLE | DS_SETFOREGROUND);
++        patched = TRUE;
++    }
++
++    HWND hwnd = real_CreateDialogIndirectParamA(hInstance, lpTemplate, hWndParent, lpDialogFunc, dwInitParam);
++
++    if (patched)
++    {
++        *style = old_style;
++        VirtualProtect(style, sizeof(DWORD), prot, &prot);
++
++        if (hwnd && IsWindow(hwnd))
++            real_ShowWindow(hwnd, SW_SHOWNA);
++    }
++
++    return hwnd;
++}
++
++HWND WINAPI fake_CreateDialogParamA(
++    HINSTANCE hInstance, LPCSTR lpTemplateName, HWND hWndParent, DLGPROC lpDialogFunc, LPARAM dwInitParam)
++{
++    if (g_vin.active)
++    {
++        HRSRC res = FindResourceA(hInstance, lpTemplateName, (LPCSTR)RT_DIALOG);
++        HGLOBAL mem = res ? LoadResource(hInstance, res) : NULL;
++        LPCDLGTEMPLATEA tmpl = mem ? (LPCDLGTEMPLATEA)LockResource(mem) : NULL;
++
++        if (tmpl)
++            return fake_CreateDialogIndirectParamA(hInstance, tmpl, hWndParent, lpDialogFunc, dwInitParam);
++    }
++
++    return real_CreateDialogParamA(hInstance, lpTemplateName, hWndParent, lpDialogFunc, dwInitParam);
++}
++
++HWND WINAPI fake_GetFocus()
++{
++    HWND f = real_GetFocus();
++
++    if (g_vin.active && !f)
++        return vin_get_focus();
++
++    return f;
++}
++
++BOOL WINAPI fake_BringWindowToTop(HWND hWnd)
++{
++    if (g_vin.active && vin_own_window(hWnd))
++        return TRUE;
++
++    return real_BringWindowToTop(hWnd);
++}
++
+ BOOL WINAPI fake_SetForegroundWindow(HWND hWnd)
+ {
+     if (g_ddraw.ref && g_ddraw.bnet_active)
+@@ -769,6 +926,8 @@ BOOL WINAPI fake_GetMessageA(LPMSG lpMsg, HWND hWnd, UINT wMsgFilterMin, UINT wM
+     if (g_ddraw.ref && (!hWnd || hWnd == g_ddraw.hwnd))
+         g_ddraw.last_msg_pull_tick = timeGetTime();
+ 
++    vin_pump_check();   /* YR QoL background test mode */
++
+     BOOL result = real_GetMessageA(lpMsg, hWnd, wMsgFilterMin, wMsgFilterMax);
+     if (result)
+     {
+@@ -790,6 +949,8 @@ BOOL WINAPI fake_PeekMessageA(LPMSG lpMsg, HWND hWnd, UINT wMsgFilterMin, UINT w
+     if (g_ddraw.ref && (!hWnd || hWnd == g_ddraw.hwnd))
+         g_ddraw.last_msg_pull_tick = timeGetTime();
+ 
++    vin_pump_check();   /* YR QoL background test mode */
++
+     BOOL result = real_PeekMessageA(lpMsg, hWnd, wMsgFilterMin, wMsgFilterMax, wRemoveMsg);
+     if (result)
+     {
+@@ -917,6 +1078,9 @@ HWND WINAPI fake_SetParent(HWND hWndChild, HWND hWndNewParent)
+ 
+ SHORT WINAPI fake_GetKeyState(int nVirtKey)
+ {
++    if (g_vin.active)
++        return vin_key_state(nVirtKey);
++
+     if (g_config.windowed && g_ddraw.ref && g_ddraw.hwnd && !util_in_foreground())
+     {
+         return 0;
+@@ -927,6 +1091,9 @@ SHORT WINAPI fake_GetKeyState(int nVirtKey)
+ 
+ SHORT WINAPI fake_GetAsyncKeyState(int vKey)
+ {
++    if (g_vin.active)
++        return vin_key_state(vKey);
++
+     if (g_config.windowed && g_ddraw.ref && g_ddraw.hwnd && !util_in_foreground())
+     {
+         return 0;
+@@ -1975,6 +2142,8 @@ HWND WINAPI fake_CreateWindowExA(
+ 
+     dbg_dump_wnd_styles(dwStyle, dwExStyle);
+ 
++    vin_hook_early(hWndParent, dwStyle);   /* YR QoL background test mode (mouse.h) */
++
+     /* Almost all of the Learning Company Games */
+     if (!dwExStyle &&
+         HIWORD(lpClassName) && _strcmpi(lpClassName, "OMWindowChildClass") == 0 &&
+@@ -2167,6 +2336,8 @@ HWND WINAPI fake_CreateWindowExA(
+         hInstance,
+         lpParam);
+ 
++    vin_created(hwnd, hWndParent, dwStyle);   /* YR QoL background test mode (mouse.h) */
++
+     /* Age Of Empires 2 textbox align */
+     if (!dwExStyle &&
+         HIWORD(lpClassName) && _strcmpi(lpClassName, "edit") == 0 &&
+diff --git a/src/wndproc.c b/src/wndproc.c
+index 76f3387..1c01836 100644
+--- a/src/wndproc.c
++++ b/src/wndproc.c
+@@ -15,6 +15,22 @@
+ #include "debug.h"
+ #include "versionhelpers.h"
+ 
++/* YR QoL: the frame recorder (WM_YRQOL_REC_START, website video loops and test 94) writes up to gigabytes, so it
++ * only starts for a game launched by our test tools: YRQOL_CAPTURE=1 (run-tests) or background input (YRQOL_BGINPUT=1,
++ * run-tests -Background and twopc). Any other program on the PC could otherwise post it to a player's game
++ * (board bug-ddraw-capture-messages-ungated). The single-frame captures stay open: one fixed file, overwritten. */
++static BOOL yrqol_recording_allowed()
++{
++    static int allowed = -1;
++
++    if (allowed < 0)
++    {
++        char buf[8] = { 0 };
++        allowed = g_vin.active || (GetEnvironmentVariableA("YRQOL_CAPTURE", buf, sizeof(buf)) && buf[0] == '1');
++    }
++
++    return allowed == 1;
++}
+ 
+ LRESULT CALLBACK fake_WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
+ {
+@@ -102,6 +118,61 @@ LRESULT CALLBACK fake_WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
+     }
+     case WM_NCHITTEST:
+     {
++        /* YR QoL: frameless window (windowed mode with border=false). While the cursor is free (not held by the
++           battlefield), the outer 8 px (at 96 DPI) resize the window like a frame would, and Alt + drag anywhere
++           moves it. In a menu the lock stays set while the cursor is let go (free_mouse_in_menus), so a menu counts
++           as free too: after the first click on a menu screen the edges stopped resizing (board cpt229u6o741jn9cjto7). */
++        if (g_config.windowed && !g_config.fullscreen && !g_config.border && (!g_mouse_locked || mouse_in_menu()) &&
++            !g_config.devmode)
++        {
++            POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
++            RECT rc;
++
++            if (real_GetWindowRect(hWnd, &rc) && !IsZoomed(hWnd))
++            {
++                /* Board perf-ddraw-menu-lookups: hit tests come with every mouse move; the DPI is read at most once a
++                   second (it changes only with a display setting) instead of a GetDC each time. */
++                static int dpi_cached;
++                static DWORD dpi_at;
++                DWORD now = GetTickCount();
++
++                if (!dpi_cached || now - dpi_at > 1000)
++                {
++                    HDC hdc = GetDC(hWnd);
++                    dpi_cached = hdc ? GetDeviceCaps(hdc, LOGPIXELSX) : 96;
++                    if (hdc) ReleaseDC(hWnd, hdc);
++                    dpi_at = now;
++                }
++
++                int dpi = dpi_cached;
++                int edge = MulDiv(8, dpi > 0 ? dpi : 96, 96);
++
++                if (g_config.resizable)
++                {
++                    BOOL left = pt.x < rc.left + edge, right = pt.x >= rc.right - edge;
++                    BOOL top = pt.y < rc.top + edge, bottom = pt.y >= rc.bottom - edge;
++
++                    if (top && left) return HTTOPLEFT;
++                    if (top && right) return HTTOPRIGHT;
++                    if (bottom && left) return HTBOTTOMLEFT;
++                    if (bottom && right) return HTBOTTOMRIGHT;
++                    if (left) return HTLEFT;
++                    if (right) return HTRIGHT;
++                    if (top) return HTTOP;
++                    if (bottom) return HTBOTTOM;
++                }
++
++                /* The top strip (24 px at 96 DPI, under the resize edge) drags the window like a title bar would
++                   (board k11zo5v07n766xlowib7). Only while the cursor is free, so the battlefield's top edge still
++                   scrolls the map; in a match Ctrl+Tab frees the cursor. */
++                if (pt.y < rc.top + edge + MulDiv(24, dpi > 0 ? dpi : 96, 96))
++                    return HTCAPTION;
++
++                if (real_GetAsyncKeyState(VK_MENU) & 0x8000)
++                    return HTCAPTION;
++            }
++        }
++
+         if (g_mouse_locked || g_config.devmode)
+         {
+             POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+@@ -204,6 +275,42 @@ LRESULT CALLBACK fake_WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
+         uMsg = WM_DISPLAYCHANGE;
+         break;
+     }
++    case WM_YRQOL_VMOUSE:
++        return vin_mouse(hWnd, (UINT)wParam, 0, lParam);
++    case WM_YRQOL_VWHEEL:
++        return vin_mouse(hWnd, WM_MOUSEWHEEL, (int)wParam, lParam);
++    case WM_YRQOL_VKEY:
++        return vin_key(hWnd, wParam, lParam);
++    case WM_YRQOL_VRELEASE:
++        vin_release();
++        return 0;
++    case WM_YRQOL_FIX_CHILDS:
++        util_fix_childs_now();
++        return 0;
++    case WM_YRQOL_CAPTURE:
++    {
++        char path[MAX_PATH] = { 0 };
++        CreateDirectoryA(g_config.screenshot_dir, NULL);
++        _snprintf(path, sizeof(path) - 1, "%syrqol-capture.bmp", g_config.screenshot_dir);
++        return ss_capture_bmp32(g_ddraw.primary, path) ? 1 : 0;
++    }
++    case WM_YRQOL_REC_START:
++        if (!yrqol_recording_allowed())
++            return 0;
++        return ss_rec_start(g_ddraw.primary, (DWORD)wParam, (DWORD)lParam) ? 1 : 0;
++    case WM_YRQOL_REC_STOP:
++        ss_rec_stop();
++        return 1;
++    case WM_YRQOL_REC_GRAB:
++        return ss_rec_grab(g_ddraw.primary) ? 1 : 0;
++    case WM_YRQOL_CAPTURE_PRESENT:
++    {
++        if (g_ddraw.renderer != d3d9_render_main)
++            return 0;
++        InterlockedExchange(&g_yrqol_present_capture, 1);
++        ReleaseSemaphore(g_ddraw.render.sem, 1, NULL);
++        return 1;
++    }
+     case WM_D3D9DEVICELOST:
+     {
+         if (((!g_config.windowed && !g_config.nonexclusive) || !util_is_minimized(g_ddraw.hwnd)) &&
+@@ -619,6 +726,7 @@ LRESULT CALLBACK fake_WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
+ 
+         if (wParam == SC_CLOSE && !GameHandlesClose)
+         {
++            YRQoL_ExitLog("cnc-ddraw: window closed (SC_CLOSE)");
+             ExitProcess(0);
+             //_exit(0);
+         }
+@@ -662,6 +770,10 @@ LRESULT CALLBACK fake_WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
+     }
+     case WM_ACTIVATE:
+     {
++        /* YR QoL background test mode: hand the foreground straight back to the window the person was using */
++        if (g_vin.active && LOWORD(wParam) != WA_INACTIVE)
++            vin_give_back((HWND)lParam);   /* not while the person is watching (vin_cbt_proc, board k6dew22) */
++
+         if (LOWORD(wParam) == WA_ACTIVE || LOWORD(wParam) == WA_CLICKACTIVE)
+         {
+             if (g_ddraw.got_child_windows)
+@@ -873,8 +985,10 @@ LRESULT CALLBACK fake_WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
+     case WM_LBUTTONUP:
+     case WM_RBUTTONUP:
+     case WM_MBUTTONUP:
++    /* YR QoL: so does pressing the middle button, so a middle-drag pan works without a click first (windowed mode) */
++    case WM_MBUTTONDOWN:
+     {
+-        if (!g_config.devmode && !g_mouse_locked)
++        if (!g_config.devmode && !g_mouse_locked && !g_vin.active)
+         {
+             int x = GET_X_LPARAM(lParam);
+             int y = GET_Y_LPARAM(lParam);
+@@ -915,15 +1029,30 @@ LRESULT CALLBACK fake_WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
+     case WM_RBUTTONDBLCLK:
+     case WM_LBUTTONDOWN:
+     case WM_RBUTTONDOWN:
+-    case WM_MBUTTONDOWN:
+     case WM_MOUSEMOVE:
+     {
+-        if (!g_config.devmode && !g_mouse_locked)
++        /* YR QoL background test mode: only the virtual mouse (vin_mouse) reaches the game, in game pixels */
++        if (g_vin.active)
++        {
++            if (!(LOWORD(wParam) & VIN_MARK))
++                return 0;
++
++            wParam &= ~(WPARAM)VIN_MARK;
++        }
++
++        if (uMsg == WM_MOUSEMOVE)
++            mouse_keep_locked(lParam);
++
++        /* YR QoL: in menus the wheel scrolls the list under the cursor (the cursor isn't locked there) */
++        if (uMsg == WM_MOUSEWHEEL && g_config.fixchilds == FIX_CHILDS_REMAP_INPUT && util_menu_wheel(wParam))
++            return 0;
++
++        if (!g_config.devmode && !g_mouse_locked && !g_vin.active)
+         {
+             return 0;
+         }
+ 
+-        if (uMsg == WM_MOUSEWHEEL)
++        if (uMsg == WM_MOUSEWHEEL && !g_vin.active)
+         {
+             POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+             real_ScreenToClient(g_ddraw.hwnd, &pt);
+@@ -950,14 +1079,25 @@ LRESULT CALLBACK fake_WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
+             }
+         }
+ 
++        if (g_vin.active)
++        {
++            x = GET_X_LPARAM(lParam);
++            y = GET_Y_LPARAM(lParam);
++        }
++
+         x = min(x, g_ddraw.width - 1);
+         y = min(y, g_ddraw.height - 1);
+ 
++        util_hud_remap(&x, &y);
+         InterlockedExchange((LONG*)&g_ddraw.cursor.x, x);
+         InterlockedExchange((LONG*)&g_ddraw.cursor.y, y);
+ 
+         lParam = MAKELPARAM(x, y);
+ 
++        /* YR QoL: a click on an upscaled dialog goes to the real control under it */
++        if (g_config.fixchilds == FIX_CHILDS_REMAP_INPUT && util_forward_child_input(uMsg, wParam, x, y))
++            return 0;
++
+         break;
+     }
+     case WM_PARENTNOTIFY:
+@@ -972,7 +1112,7 @@ LRESULT CALLBACK fake_WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
+         case WM_RBUTTONDOWN:
+         case WM_XBUTTONDOWN:
+         {
+-            if (!g_config.devmode && !g_mouse_locked)
++            if (!g_config.devmode && !g_mouse_locked && !g_vin.active)
+             {
+                 int x = GET_X_LPARAM(lParam);
+                 int y = GET_Y_LPARAM(lParam);

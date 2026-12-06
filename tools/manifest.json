@@ -1,0 +1,181 @@
+{
+  "_comment": "Pinned modding toolchain for Yuri's Revenge. setup.ps1 downloads exactly these assets and records their SHA-256 in tools/lock.json on first fetch.",
+  "release": {
+    "sourceUrl": "https://github.com/battlelabmod/battlelab",
+    "websiteUrl": "https://battlelab.games",
+    "discordUrl": "https://discord.gg/TG6HVXkEpw",
+    "_discordUrl": "Invite link to the community Discord (https://discord.gg/...). scripts/skin-gen.ps1 bakes it into the launcher: its Discord button is greyed while this is empty.",
+    "_websiteUrl": "Battle Lab's website (https://...). scripts/skin-gen.ps1 bakes it into the launcher and the setup: their Website button is greyed while this is empty. sourceUrl, when it is a https://github.com/<owner>/<repo> address, is also their GitHub button and where Check for updates looks for releases.",
+    "_sourceUrl": "Public address of Battle Lab's source code (e.g. the GitHub repo). package-release.ps1 writes it into the shipped licences file, as the GPL requires; set it before a public release."
+  },
+  "tools": [
+    {
+      "id": "phobos",
+      "repo": "Phobos-developers/Phobos",
+      "tag": "v0.5-alpha2",
+      "sourceCommit": "b1dc830570358315273ce3f958a8846c439c1d7e",
+      "sourceNote": "scripts/build-phobos.ps1 builds this commit + mod/engine/phobos-qol.patch into tools/bin/phobos-qol; setup.ps1 -Apply installs that build over the release DLL when it exists.",
+      "assets": ["Phobos.dll", "Phobos.pdb", "gamemd.edb"],
+      "install": ["Phobos.dll", "Phobos.pdb", "gamemd.edb"],
+      "required": true,
+      "why": "Open-source engine extension (GPL-3). Supplies most QoL: build queue for structures, placement preview, health/ammo digital display, harvester + power counters, superweapon sidebar, extra hotkeys, game timer. Its bundled Syringe.exe is skipped: Defender flags it (HackTool:Win32/DllInject!MTB)."
+    },
+    {
+      "id": "syringe",
+      "repo": "Phobos-developers/Syringe",
+      "tag": "v0.1.0.4",
+      "assets": ["Syringe-v0.1.0.4.zip"],
+      "install": ["Syringe-v0.1.0.4.zip:Syringe.exe"],
+      "required": true,
+      "why": "SyringeEx hook loader that injects Phobos.dll into gamemd.exe. v0.1.0.4 is rebuilt specifically to reduce antivirus false positives."
+    },
+    {
+      "id": "ares",
+      "url": "https://launchpad.net/ares/3.0/3.0p1/+download/ares_3.0p1.zip",
+      "tag": "3.0p1",
+      "assets": ["ares_3.0p1.zip"],
+      "md5": "7fc43cbc43d78ba798355c42d4f9af8e",
+      "install": ["ares_3.0p1.zip:Ares.dll", "ares_3.0p1.zip:Ares.dll.inj", "ares_3.0p1.zip:ares.mix"],
+      "required": true,
+      "why": "Base engine extension Phobos is built and tested against (Phobos hooks assume Ares has replaced some game routines). Its exe-version handshake rejects the Steam gamemd.exe, but SyringeEx skips handshakes unless run with --handshakes, so no special Syringe is needed. The Syringe.exe in this zip is not used."
+    },
+    {
+      "id": "cnc-ddraw",
+      "repo": "FunkyFr3sh/cnc-ddraw",
+      "tag": "v7.1.0.0",
+      "sourceCommit": "541b5de218ec3fbd6ea91e606ebfadc07c1786b0",
+      "sourceNote": "scripts/build-cnc-ddraw.ps1 builds this commit + mod/engine/cnc-ddraw-qol.patch into tools/bin/cnc-ddraw-qol; setup.ps1 -Apply installs that ddraw.dll over the release one. The release zip still supplies ddraw.ini, the shaders and the config tool.",
+      "assets": ["cnc-ddraw.zip"],
+      "install": ["cnc-ddraw.zip:*"],
+      "required": true,
+      "why": "DirectDraw replacement used by CnCNet: borderless fullscreen or a resizable window (Alt+Enter), scaling, vsync, FPS limiter, alt-tab fixes. Replaces the DDrawCompat wrapper that the Steam build ships. Our patch makes YR's menus (real Win32 dialogs) scale with working clicks."
+    },
+    {
+      "id": "wae",
+      "repo": "CnCNet/WorldAlteringEditor",
+      "tag": "v1.9.8",
+      "assets": ["WorldAlteringEditor_YurisRevenge.zip"],
+      "install": [],
+      "required": false,
+      "why": "Modern map editor (replaces FinalAlert 2). Extracted to tools/bin/wae, not into the game."
+    },
+    {
+      "id": "spawner",
+      "repo": "CnCNet/yrpp-spawner",
+      "tag": "v0.0.0.17",
+      "assets": ["CnCNet-Spawner-v0.0.0.17.zip"],
+      "install": [],
+      "required": false,
+      "why": "Phobos-compatible spawner for the CnCNet/XNA client (online play, MP saves, desync fixes). Only needed once we add a launcher client; staged, not installed."
+    }
+  ],
+  "sources": [
+    {
+      "id": "libzt",
+      "repo": "zerotier/libzt",
+      "sourceCommit": "a707ea6ae0910efdc1125d04758c411e2e9ea4f9",
+      "submodules": {
+        "ext/ZeroTierOne": "c53c6bd9c320ea839c525972d8afba448a58606e",
+        "ext/lwip": "32708c0a8b140efb545cc35101ee5fdeca6d6489",
+        "ext/lwip-contrib": "4fd612c9c72dfcd1db6618bd59c1a17d9f5b55f8"
+      },
+      "license": "Apache-2.0 (libzt at the pinned commit and its pinned ZeroTierOne core were released under BSL 1.1 with Change Dates 2026-01-01 and 2025-01-01; both dates have passed, so both are now Apache 2.0. Checked 2026-11-24 against src/libzt/LICENSE.txt and ext/ZeroTierOne/LICENSE.txt)",
+      "required": false,
+      "sourceNote": "Clone into src/libzt (gitignored) with submodules at the commits above; tools/ztproto/build.cmd x86 builds libzt.lib (scripts/build-net.ps1 runs it on demand), which is linked into our wsock32.dll (mod/engine/net). setup -Apply installs that DLL; nothing extra is downloaded by players. Licence texts: mod/files/Battle Lab third-party licenses.txt (built from this checkout's LICENSE files)."
+    },
+    {
+      "id": "python-embed-win32",
+      "url": "https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-win32.zip",
+      "sha256": "C9500DB942A6D4F08248D2C47CB2800DC3737963F2EE8A4DB340AE998346A380",
+      "required": false,
+      "why": "Windows Python for the Linux test PC (user, 2026-11-22): runs scripts/yrbot.py inside the Wine prefix so Claude can drive the game there in PC-to-PC multiplayer tests. Not installed by setup; packaged in tests/out/linux-pkg."
+    },
+    {
+      "id": "blender",
+      "url": "https://download.blender.org/release/Blender4.5/blender-4.5.9-windows-x64.zip",
+      "tag": "4.5.9",
+      "sha256": "41DA973B9BF95BB312CBEFF4D1982FEB13259B43C821686B9BAFEA4DFE5477CF",
+      "size": 399051129,
+      "license": "GPL-2.0-or-later",
+      "required": false,
+      "why": "Art tool (user, 2026-11-23, icon ticket as5l4e62r9l225htqluo): renders the Battle Lab icon in 3D (real bevels, metal and glow) headless through its Python API. Portable zip in downloads/blender, unpacked to tools/bin/blender (both gitignored). Not installed by setup; nothing reaches players except the rendered PNGs/.ico."
+    },
+    {
+      "id": "hdri-studio-small-09",
+      "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/studio_small_09_2k.hdr",
+      "md5": "b056fea247bc84b81d2e0987d44c87d8",
+      "sha256": "36724313C0FC66DAB126FF90F081B85A0B1EF47BE65EDA1417BD20B033F0573F",
+      "size": 6312947,
+      "license": "CC0 (Poly Haven)",
+      "required": false,
+      "why": "Studio lighting map for the Blender icon renders (chrome reflections). In downloads/hdri (gitignored). Not installed by setup."
+    },
+    {
+      "id": "russo-one",
+      "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/russoone/RussoOne-Regular.ttf",
+      "licenseUrl": "https://raw.githubusercontent.com/google/fonts/main/ofl/russoone/OFL.txt",
+      "sha256": "BC0ABCC660BD8B7AD3000ECB2898A27C58A29A50F7EC81652FA12E75148D09DF",
+      "licenseSha256": "3AC1301549523D9861FEDCA12871F24E575FBD26D520632FC00BA849B471D275",
+      "size": 39124,
+      "license": "SIL Open Font License 1.1",
+      "required": false,
+      "why": "Font for the 'Battle Lab' wordmark on the Battlelab icon (user's pick 2026-11-23, ticket as5l4e62r9l225htqluo). In downloads/russo-one (gitignored) with OFL.txt; scripts/build-icon.py embeds it while rendering, so only the rendered .ico reaches players (no font file is shipped). Also embedded in the launcher and the setup (scripts/skin-gen.ps1, RCDATA 2) for the wordmark, headings and button labels (ticket launcher-site-fonts). Not installed by setup.",
+      "fetchDir": "russo-one"
+    },
+    {
+      "id": "barlow",
+      "files": [
+        { "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/barlow/Barlow-Regular.ttf", "sha256": "95AA02C7C43096E0DD44D787BA6216864A67157E402ADAB59B35572E0C1577EA", "size": 104068 },
+        { "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/barlow/Barlow-Medium.ttf", "sha256": "F8906F762CB73DCA441DA034BC363B2D8E2E68BC10D5C05E58717646C20CC4B4", "size": 103536 },
+        { "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/barlow/Barlow-SemiBold.ttf", "sha256": "86577CB32F8ABE3673DB53CA0F4221E6856751A4F6730C867E00F720F8BB1FC5", "size": 108348 },
+        { "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/barlow/OFL.txt", "sha256": "186D750EB496A4C17A76385F82BE6AEA2AC1CF2DE074A811D63786CF374EA73F", "size": 4377 }
+      ],
+      "license": "SIL Open Font License 1.1 (Copyright 2017 The Barlow Project Authors)",
+      "required": false,
+      "why": "Body text of the launcher and the setup, as on the website (product's ask and download approval in chat 2026-11-29, ticket launcher-site-fonts). In downloads/barlow (gitignored); scripts/skin-gen.ps1 embeds the three weights in both programs as RCDATA 3-5, Segoe UI when missing. Not installed by setup.",
+      "fetchDir": "barlow"
+    },
+    {
+      "id": "ffmpeg",
+      "url": "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
+      "sha256": "B9BBBB3ACECE000CBEEC994F856649354E52C773807841E78908374B24D658FD",
+      "size": 119467219,
+      "version": "9.1-essentials_build-www.gyan.dev",
+      "localExe": "E:\\Games\\Battle Lab\\Tools\\ffmpeg\\ffmpeg-9.1-essentials_build\\bin\\ffmpeg.exe",
+      "license": "GPL v3 build (gyan.dev essentials); a dev tool only, never shipped to players",
+      "required": false,
+      "why": "Turns the game's recorded frames into the website's video loops (product's download approval in chat 2026-11-30, ticket site-loop-capture; PIN.txt next to the unpacked copy). scripts/make-loop.py runs it from localExe, or from YRQOL_FFMPEG. Not fetched or installed by setup."
+    },
+    {
+      "id": "wrangler",
+      "npm": "wrangler@4.169.1",
+      "resolved": "https://registry.npmjs.org/wrangler/-/wrangler-4.169.1.tgz",
+      "integrity": "sha512-V2XvOUONI3I8jJsH0t6euX9Y0EwnyjAJHdhvaxrA3COcg57kOQTdQcFa0rnzRbKtHlcwtUiJuXrA8Ow4c3odug==",
+      "localDir": "E:\\Games\\Battle Lab\\Tools\\wrangler",
+      "license": "MIT OR Apache-2.0 (Cloudflare); a dev tool only, never shipped to players",
+      "required": false,
+      "why": "Deploys the website (site/) to Cloudflare (product's download approval in chat 2026-11-30, ticket 7auu9f8q3lcxn6t6rnye). Installed with npm --save-exact outside the repo (package-lock.json there pins every dependency); docs/WEBSITE.md."
+    },
+    {
+      "id": "site-fonts",
+      "files": [
+        { "url": "https://fonts.gstatic.com/s/barlow/v13/7cHpv4kjgoGqM7E_Ass52Hs.woff2", "sha256": "122B24BC2A90B0ABE189F5229768BF2E9BA641324FE2459B48850079625934F1", "size": 14268, "path": "site/src/static/fonts/barlow-400-latin-ext.woff2" },
+        { "url": "https://fonts.gstatic.com/s/barlow/v13/7cHpv4kjgoGqM7E_DMs5.woff2", "sha256": "B0A8AD37AC45F5FB22CED461576DB72E44E295107AAD7A9C8A7A4BAD728FD03B", "size": 22196, "path": "site/src/static/fonts/barlow-400-latin.woff2" },
+        { "url": "https://fonts.gstatic.com/s/barlow/v13/7cHqv4kjgoGqM7E3_-gs6VospT4.woff2", "sha256": "3FACDF66B60778C7E64693013BE7799E6686B2488DAD65525B4036E211AB03E0", "size": 14416, "path": "site/src/static/fonts/barlow-500-latin-ext.woff2" },
+        { "url": "https://fonts.gstatic.com/s/barlow/v13/7cHqv4kjgoGqM7E3_-gs51os.woff2", "sha256": "CD759DF8EF9EFC98FEE14307B4EB5BA27F08B1F8F2F3AD2872432E25C89907A8", "size": 22008, "path": "site/src/static/fonts/barlow-500-latin.woff2" },
+        { "url": "https://fonts.gstatic.com/s/barlow/v13/7cHqv4kjgoGqM7E30-8s6VospT4.woff2", "sha256": "B7F099C421968B583734BC631E6706BFF8FC23908112A219F5F0E37F59B03B32", "size": 14968, "path": "site/src/static/fonts/barlow-600-latin-ext.woff2" },
+        { "url": "https://fonts.gstatic.com/s/barlow/v13/7cHqv4kjgoGqM7E30-8s51os.woff2", "sha256": "4B52DDD4836B592DF0E4832B8286956883CDC651B015126BDD18F184B7F90CC3", "size": 22772, "path": "site/src/static/fonts/barlow-600-latin.woff2" },
+        { "url": "https://fonts.gstatic.com/s/jetbrainsmono/v24/tDbv2o-flEEny0FZhsfKu5WU4zr3E_BX0PnT8RD8yKwBNntkaToggR7BYRbKPx7cwhsk.woff2", "sha256": "DB5FF4DB83E580426280E9337A58DC57D3A83784A1B03AD80914651594441D52", "size": 11624, "path": "site/src/static/fonts/jetbrainsmono-var-latin-ext.woff2" },
+        { "url": "https://fonts.gstatic.com/s/jetbrainsmono/v24/tDbv2o-flEEny0FZhsfKu5WU4zr3E_BX0PnT8RD8yKwBNntkaToggR7BYRbKPxDcwg.woff2", "sha256": "83C005D49D8A6A50474C73A5A36AC0468076E9C4A29DA7BDB14995D80560A5BE", "size": 31432, "path": "site/src/static/fonts/jetbrainsmono-var-latin.woff2" },
+        { "url": "https://fonts.gstatic.com/s/russoone/v18/Z9XUDmZRWg6M1LvRYsHOwcmJrrg.woff2", "sha256": "DE16BB1D4EDED3C541FD42F5CA251E71799D388745ECB0C388C227A504D6E64F", "size": 4344, "path": "site/src/static/fonts/russoone-400-latin-ext.woff2" },
+        { "url": "https://fonts.gstatic.com/s/russoone/v18/Z9XUDmZRWg6M1LvRYsHOz8mJ.woff2", "sha256": "8A6B754CD3BC5AD2BF0D0308BBD9C1B7F6B4ECDD915982FFEDF50ED18FED4A46", "size": 7344, "path": "site/src/static/fonts/russoone-400-latin.woff2" },
+        { "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/barlow/OFL.txt", "sha256": "186D750EB496A4C17A76385F82BE6AEA2AC1CF2DE074A811D63786CF374EA73F", "size": 4377, "path": "site/src/static/fonts/OFL-barlow.txt" },
+        { "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/jetbrainsmono/OFL.txt", "sha256": "B2FE5E8987594E9FFD1D2CA52A2F5D73EB8335243893C5D6254B5AD69269591D", "size": 4399, "path": "site/src/static/fonts/OFL-jetbrainsmono.txt" },
+        { "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/russoone/OFL.txt", "sha256": "3AC1301549523D9861FEDCA12871F24E575FBD26D520632FC00BA849B471D275", "size": 4390, "path": "site/src/static/fonts/OFL-russoone.txt" }
+      ],
+      "license": "SIL Open Font License 1.1 (Barlow, JetBrains Mono, Russo One)",
+      "required": false,
+      "why": "The website's self-hosted fonts, latin + latin-ext woff2 subsets from Google Fonts plus the three licenses (product's download approval in chat 2026-11-30). Committed in site/src/static/fonts; SOURCES.txt there."
+    }
+  ]
+}

@@ -1,0 +1,2 @@
+*.cmd text eol=crlf
+package/README.txt text eol=crlf

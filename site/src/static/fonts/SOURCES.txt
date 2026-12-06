@@ -1,0 +1,14 @@
+Downloaded 2026-11-30 from Google Fonts (css2 API, fonts.gstatic.com) and google/fonts on GitHub.
+barlow-400-latin-ext.woff2  14268 bytes  sha256 122b24bc2a90b0abe189f5229768bf2e9ba641324fe2459b48850079625934f1  https://fonts.gstatic.com/s/barlow/v13/7cHpv4kjgoGqM7E_Ass52Hs.woff2
+barlow-400-latin.woff2  22196 bytes  sha256 b0a8ad37ac45f5fb22ced461576db72e44e295107aad7a9c8a7a4bad728fd03b  https://fonts.gstatic.com/s/barlow/v13/7cHpv4kjgoGqM7E_DMs5.woff2
+barlow-500-latin-ext.woff2  14416 bytes  sha256 3facdf66b60778c7e64693013be7799e6686b2488dad65525b4036e211ab03e0  https://fonts.gstatic.com/s/barlow/v13/7cHqv4kjgoGqM7E3_-gs6VospT4.woff2
+barlow-500-latin.woff2  22008 bytes  sha256 cd759df8ef9efc98fee14307b4eb5ba27f08b1f8f2f3ad2872432e25c89907a8  https://fonts.gstatic.com/s/barlow/v13/7cHqv4kjgoGqM7E3_-gs51os.woff2
+barlow-600-latin-ext.woff2  14968 bytes  sha256 b7f099c421968b583734bc631e6706bff8fc23908112a219f5f0e37f59b03b32  https://fonts.gstatic.com/s/barlow/v13/7cHqv4kjgoGqM7E30-8s6VospT4.woff2
+barlow-600-latin.woff2  22772 bytes  sha256 4b52ddd4836b592df0e4832b8286956883cdc651b015126bdd18f184b7f90cc3  https://fonts.gstatic.com/s/barlow/v13/7cHqv4kjgoGqM7E30-8s51os.woff2
+jetbrainsmono-var-latin-ext.woff2  11624 bytes  sha256 db5ff4db83e580426280e9337a58dc57d3a83784a1b03ad80914651594441d52  https://fonts.gstatic.com/s/jetbrainsmono/v24/tDbv2o-flEEny0FZhsfKu5WU4zr3E_BX0PnT8RD8yKwBNntkaToggR7BYRbKPx7cwhsk.woff2
+jetbrainsmono-var-latin.woff2  31432 bytes  sha256 83c005d49d8a6a50474c73a5a36ac0468076e9c4a29da7bdb14995d80560a5be  https://fonts.gstatic.com/s/jetbrainsmono/v24/tDbv2o-flEEny0FZhsfKu5WU4zr3E_BX0PnT8RD8yKwBNntkaToggR7BYRbKPxDcwg.woff2
+russoone-400-latin-ext.woff2  4344 bytes  sha256 de16bb1d4eded3c541fd42f5ca251e71799d388745ecb0c388c227a504d6e64f  https://fonts.gstatic.com/s/russoone/v18/Z9XUDmZRWg6M1LvRYsHOwcmJrrg.woff2
+russoone-400-latin.woff2  7344 bytes  sha256 8a6b754cd3bc5ad2bf0d0308bbd9c1b7f6b4ecdd915982ffedf50ed18fed4a46  https://fonts.gstatic.com/s/russoone/v18/Z9XUDmZRWg6M1LvRYsHOz8mJ.woff2
+OFL-barlow.txt  Barlow licence  sha256 186d750eb496a4c17a76385f82be6aea2ac1cf2de074a811d63786cf374ea73f  https://raw.githubusercontent.com/google/fonts/main/ofl/barlow/OFL.txt
+OFL-jetbrainsmono.txt  JetBrains Mono licence  sha256 b2fe5e8987594e9ffd1d2ca52a2f5d73eb8335243893c5d6254b5ad69269591d  https://raw.githubusercontent.com/google/fonts/main/ofl/jetbrainsmono/OFL.txt
+OFL-russoone.txt  Russo One licence  sha256 3ac1301549523d9861fedca12871f24e575fbd26d520632fc00ba849b471d275  https://raw.githubusercontent.com/google/fonts/main/ofl/russoone/OFL.txt

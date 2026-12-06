@@ -1,0 +1,2 @@
+# Keep files byte-for-byte; the game and PowerShell are picky about INI encodings and line endings.
+* -text
