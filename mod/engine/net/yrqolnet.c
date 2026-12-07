@@ -319,14 +319,20 @@ static void kick_follow_recv(uint32_t src, uint16_t port, const char* buf, int l
    Board bug-silent-joiner-left-in-room: the dropped joiner's game may only have stalled (a modal box, a stopped Wine
    window); nothing told it, so it sat on in a room that no longer listed it. So we also send it JOINER_DROPPED_MSG (our
    own 6-byte datagram, not a game packet, so no game checks it). A Battle Lab joiner takes it as the host's sign-off
-   with "Lost contact with the host." (lost_host_packet); a game without our net layer ignores a datagram that short. */
+   with "Lost contact with the host." (lost_host_packet); a game without our net layer ignores a datagram that short.
+   Board bug-online-joiner-dropped-room-open-freeze: the joiner's game freezes while it builds the Join screen right
+   after our accept (2-3 s on our PCs, over 6 s on a friend's): it acks cmd 7, then sends nothing, and was dropped.
+   So a joiner that hasn't sent a room packet yet (a lobby packet; its acks don't count) is never dropped in the first
+   JOINER_GRACE_MS after the accept. Once it sends one, or the grace is over, the JOINER_SILENT_MS rule applies: a
+   joiner whose game hangs or dies while it loads is dropped after 30 s. */
 #define JOINER_DROPPED_MSG "YQDROP"
+#define JOINER_GRACE_MS 30000
 #define JOINER_SILENT_MS 6000
 static void lobby_build(unsigned char* p, unsigned cmd, const char* name, const wchar_t* text);
 static unsigned chat_room_id(void);
 static void put_lobby(uint32_t from, unsigned cmd, const char* name, const wchar_t* text);
 #define MAX_JOINERS 8
-static struct { uint32_t addr; uint16_t port; char name[16]; DWORD heard; } g_joiners[MAX_JOINERS];
+static struct { uint32_t addr; uint16_t port; char name[16]; DWORD heard; DWORD accepted; int inRoom; } g_joiners[MAX_JOINERS];
 static int g_njoiners;
 static struct { uint32_t addr; char name[16]; } g_asking[MAX_JOINERS];   /* asked to join (cmd 6), not answered yet */
 static int g_nasking;
@@ -358,7 +364,8 @@ static void joiners_send(uint32_t dst, const char* buf, int len)
 		strcpy(g_joiners[k].name, "A player");
 		for (int a = 0; a < g_nasking; a++)
 			if (g_asking[a].addr == dst) { memcpy(g_joiners[k].name, g_asking[a].name, 16); break; }
-		g_joiners[k].heard = GetTickCount();
+		g_joiners[k].heard = g_joiners[k].accepted = GetTickCount();
+		g_joiners[k].inRoom = 0;
 	}
 	else if (cmd == 8 && lobby_removed(buf, len)) {
 		int i = joiner_find(dst);
@@ -396,6 +403,11 @@ static void joiners_recv(SOCKET s, uint32_t src, uint16_t port, const char* buf,
 	   (cmd 2 / 3) must go on counting: while a box of ours holds the host's menu up, the room's options and their acks
 	   stop and those are all a live joiner is heard by (test 80 dropped its joiner behind the Remove box without). */
 	if (cmd == 0 || cmd == 4) return;
+	if (cmd >= 0 && cmd != 6 && !g_joiners[i].inRoom) {   /* a resent join request is not room traffic */
+		g_joiners[i].inRoom = 1;
+		DWORD const t = GetTickCount() - g_joiners[i].accepted;
+		if (t > JOINER_SILENT_MS) logf_("lobby: a joiner's first room packet came %lu ms after the accept (kept by the grace)", (unsigned long)t);
+	}
 	g_joiners[i].heard = GetTickCount();
 	g_joiners[i].port = port;
 }
@@ -465,6 +477,7 @@ static void joiners_check(void)
 	if (GetEnvironmentVariableA("YRQOL_TEST_JOINER_SILENT_MS", env, sizeof env) > 0) limit = (DWORD)atoi(env);
 	for (int i = g_njoiners - 1; i >= 0; i--) {
 		if (now - g_joiners[i].heard <= limit) continue;
+		if (!g_joiners[i].inRoom && now - g_joiners[i].accepted <= JOINER_GRACE_MS) continue;   /* still building its Join screen */
 		uint32_t const addr = g_joiners[i].addr;
 		uint16_t const port = g_joiners[i].port;
 		char name[16];

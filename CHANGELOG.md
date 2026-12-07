@@ -2,6 +2,11 @@
 
 What changed in each Battle Lab release, for players. Online play needs everyone on the same version.
 
+## 0.1.1 (2026-12-06)
+
+### Fixed
+- Online and LAN rooms: a friend whose PC takes a while to open the room after joining is no longer dropped after 6 seconds; the host now waits up to 30 seconds for them.
+
 ## 0.1.0 (2026-12-06)
 
 The first public release. Battle Lab is built on Phobos, Ares and cnc-ddraw: where a feature is theirs, the line says so.

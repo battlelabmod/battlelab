@@ -1246,6 +1246,8 @@ def main():
                     'bug-chat-unterminated-room-line: the game must drop it and stay up)')
     ap.add_argument('--go', action='store_true', help='announce: after the first announce, send the match start (cmd 11) '
                                                     'as if we hosted the room the game is in (board bug-rematch-go-from-anyone)')
+    ap.add_argument('--freeze-after-accept', type=float, help='join: right after the accept (cmd 7, acked) read and send '
+                    'nothing for this many seconds, as a slow PC building its Join screen does')
     ap.add_argument('--leave-after', type=float, help='join: sign off this many seconds after joining')
     ap.add_argument('--silent-lobby', action='store_true', help='join, with --silent-after: while silent, send the '
                     "lobby screen's game query (cmd 0) to the host once a second, as a game that left the room does")
@@ -1798,6 +1800,17 @@ def main():
             elif cmd == 7 and state['joined'] is None:
                 state['joined'] = time.time()
                 print('rejoined' if state.get('round') else 'joined', flush=True)
+                if a.freeze_after_accept and not state.get('round'):
+                    # board bug-online-joiner-dropped-room-open-freeze: a game that builds its Join screen acks cmd 7
+                    # (done above, in pump) and then reads and sends nothing for a while; the host's packets wait in
+                    # the socket and are answered after
+                    try:   # the host resends its options all the while: room for 40 s of them
+                        peer.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 << 20)
+                    except OSError:
+                        pass
+                    print(f'frozen for {a.freeze_after_accept:g} s', flush=True)
+                    time.sleep(a.freeze_after_accept)
+                    print('unfrozen', flush=True)
             elif cmd == 8:
                 print(f'rejected, reason {struct.unpack_from("<I", data, 67)[0]}', flush=True)   # u32 at 67 (was read from 68)
                 if a.signoff_on_reject and state.get('host'):   # a real game signs off at once when removed
