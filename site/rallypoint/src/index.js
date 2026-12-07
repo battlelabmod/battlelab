@@ -390,10 +390,13 @@ export async function expireCards(env, fetchImpl = fetch, now = Date.now()) {
     const [, at, channel, message] = k.name.split(":");
     if (Number(at) > cutoff) break;
     const meta = k.metadata || {};
+    const lang = pickLang(meta.g);
+    // A /host card was titled "... game open"; ended, it reads "... game (ended)" (board bug-rally-ended-title).
+    const title = !meta.t || meta.t === tr(lang, "gameOpen") ? tr(lang, "game") : meta.t;
     let res;
     try {
       res = await bot(env, fetchImpl, "PATCH", `/channels/${channel}/messages/${message}`,
-        { flags: COMPONENTS_V2, components: [endedCard(meta.t || tr(pickLang(meta.g), "game"), meta.l || [], min, pickLang(meta.g))], allowed_mentions: NO_PINGS });
+        { flags: COMPONENTS_V2, components: [endedCard(title, meta.l || [], min, lang)], allowed_mentions: NO_PINGS });
     } catch {
       out.kept++;
       break;

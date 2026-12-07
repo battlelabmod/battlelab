@@ -183,6 +183,10 @@
   "Setup needs a new folder of its own in %s to unpack its files, and couldn't make one (a folder of that name may be there already). Nothing was installed or changed. Run Setup again.": "安裝程式需要在 %s 中建立新的資料夾來解壓縮檔案，但無法建立（可能已有同名資料夾）。沒有安裝或變更任何內容。請再次執行安裝程式。",
   "Browse...": "瀏覽...",
   "Needs about 2 GB of free space.": "需要約 2 GB 的可用空間。",
+  "Battle Lab goes in its own folder inside the one you pick.": "Battle Lab 會在你選的資料夾中使用自己的資料夾。",
+  "Free space: %s": "可用空間：%s",
+  "%s %s GB": "%s %s GB",
+  "%s (not enough)": "%s（不足）",
   "Classic": "Classic",
   "The original game's controls: no new mouse or keyboard behaviour (scrolling is smoother).": "原版遊戲的操作：滑鼠與鍵盤行為不變（捲動更平滑）。",
   "Hybrid (recommended)": "Hybrid（推薦）",
@@ -219,11 +223,6 @@
   "Pick a Battle Lab folder outside your game folder, and a game folder outside Battle Lab's: your game stays as it is.": "請選擇遊戲資料夾以外的 Battle Lab 資料夾，以及 Battle Lab 以外的遊戲資料夾：你的遊戲維持原樣。",
   "controls preset %s is missing from QoLPresets.ini": "QoLPresets.ini 中缺少操作風格 %s",
   "Installation stopped: %s. Battle Lab may be only partly updated: run Repair from \"Repair or Uninstall.exe\" in your Battle Lab folder (or Settings > Apps) to finish it.": "安裝已停止：%s。Battle Lab 可能只更新了一部分：請從 Battle Lab 資料夾中的「Repair or Uninstall.exe」（或「設定 > 應用程式」）執行「修復」以完成。",
-  "Installation stopped and nothing was installed: %s": "安裝已停止，沒有安裝任何內容：%s",
-  "Online play with friends: no server or account. Share a Room Code or Friend Code and play.": "與好友線上遊戲：不需伺服器或帳號。分享房間代碼或好友代碼即可開始。",
-  "Rejoin after a crash: start the game again and you get your match back.": "當機後重新加入：再次啟動遊戲即可回到對戰。",
-  "Borderless fullscreen at any resolution. Alt+Enter switches to a resizable window.": "任何解析度皆可使用無邊框全螢幕。Alt+Enter 可切換為可調整大小的視窗。",
-  "Modern controls: smooth scrolling, middle-mouse panning, attack-move and new hotkeys.": "現代化操作：平滑捲動、滑鼠中鍵拖曳地圖、攻擊移動與新快速鍵。",
-  "QoL Settings with Classic, Hybrid and Modern presets. Every change can be switched off.": "QoL 設定提供 Classic、Hybrid 與 Modern 操作風格。每項變更都可以關閉。"
+  "Installation stopped and nothing was installed: %s": "安裝已停止，沒有安裝任何內容：%s"
  }
 }

@@ -393,7 +393,7 @@
   "{0} disconnected.": "{0} s'est déconnecté.",
   "{0} friend requests are waiting: you'll be asked about each.": "{0} demandes d'ami en attente : une confirmation sera demandée pour chacune.",
   "{0} is back. The match goes on when every": "{0} est de retour. La partie reprend quand chaque",
-  "{0} is hosting: pick the row, then press Join Friend.": "{0} héberge : choisissez la ligne, puis cliquez sur Rejoindre un ami.",
+  "{0} is hosting: double-click the row, or pick it and press Join Friend.": "{0} héberge : double-cliquez sur la ligne, ou choisissez-la et cliquez sur Rejoindre un ami.",
   "{0} is in a game: can't be joined right now.": "{0} est en jeu : impossible de le rejoindre pour le moment.",
   "{0} is not ready.": "{0} n'est pas prêt.",
   "{0} is now your friend.": "{0} est maintenant votre ami.",

@@ -67,6 +67,8 @@
 #define D_FRIENDS 1             /* T_DENIED flags: the room is for the host's friends only (board 7oa10x7ua7y2vc83a6le) */
 #define B_NEWCODE 1             /* T_BYE flags: the host made a new room code (board bug-newcode-joiners-wrong-notice) */
 #define B_REJOIN 2              /* T_BYE flags: a rejoin try of the host failed (board bug-rejoin-second-try-after-goodbye) */
+#define M_PARTIAL 1             /* T_MEMBERS flags: a host taking its room back after a restart may not know every member
+                                   yet, so nobody it leaves out is dropped (board bug-rejoin-host-first-members-list) */
 #define PING_MS 2000
 #define REFUSED_NOTICE_MS 60000  /* host: tell the player about the same turned-away joiner at most once a minute */
 #define REFUSED_NOTICE_GAP_MS 5000  /* host: and about any turned-away joiner at most once in 5 s */
@@ -155,6 +157,10 @@ static int g_nrejoin;
    its socket and says goodbye, and the players' games stopped calling it (T_BYE in a match), so a second try got no
    answer: only they can call, it doesn't know their nodes. That goodbye says B_REJOIN now and they go on calling. */
 static volatile LONG g_rejoinTry;
+/* Board bug-rejoin-host-first-members-list: such a host's first list names only the player who called first, and the
+   others used to drop each other for 1 to 2 s, until they had called too. Its lists say M_PARTIAL until it is back in the
+   match: a player adds who they name and drops nobody (a player who really leaves says goodbye itself). */
+static int members_flags(void) { return g_rejoinTry ? M_PARTIAL : 0; }
 static struct { uint64_t node; int path; } g_paths[32];   /* ZeroTier's last path event per peer (members or not yet) */   /* host: joiners turned away lately (one notice per reason) */
 
 static const char B32[] = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -625,7 +631,7 @@ static void send_members(void)   /* host: the member list to every member */
 	uint8_t pl[MEMBERS_PL], f[F_MAX];
 	uint64_t to[MAX_MEMBERS];
 	int n = members_payload(pl, to);
-	int len = build(f, T_MEMBERS, 0, 0, 0, pl, n);
+	int len = build(f, T_MEMBERS, members_flags(), 0, 0, pl, n);
 	for (int i = 0; i < pl[0]; i++) send_frame(to[i], f, len);
 	g_lastList = GetTickCount();
 }
@@ -1979,7 +1985,7 @@ static void on_frame(const uint8_t* f, int n, const struct zts_sockaddr_in6* fro
 			uint8_t fr[F_MAX], one[MEMBERS_PL];
 			uint64_t to[MAX_MEMBERS];
 			int n = members_payload(one, to);
-			send_frame(sender, fr, build(fr, T_MEMBERS, 0, 0, 0, one, n));
+			send_frame(sender, fr, build(fr, T_MEMBERS, members_flags(), 0, 0, one, n));
 		}
 	} else if (type == T_MEMBERS) {
 		if (g_cfg.host || sender != g_anchor || plen < 1 || plen < 1 + 5 * pl[0]) return;
@@ -1992,7 +1998,7 @@ static void on_frame(const uint8_t* f, int n, const struct zts_sockaddr_in6* fro
 			list[1 + i] = id;
 		}
 		EnterCriticalSection(&g_mlock);
-		for (int i = g_nmembers - 1; i >= 0; i--) {   /* members the host no longer lists are gone */
+		for (int i = (f[5] & M_PARTIAL) ? -1 : g_nmembers - 1; i >= 0; i--) {   /* members the host no longer lists are gone */
 			int keep = 0;
 			for (int j = 0; j <= cnt; j++) if (list[j] == g_members[i].node) keep = 1;
 			if (!keep) drop_at(i, ZT_LEFT_BYE);

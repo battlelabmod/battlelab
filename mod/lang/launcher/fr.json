@@ -183,6 +183,10 @@
   "Setup needs a new folder of its own in %s to unpack its files, and couldn't make one (a folder of that name may be there already). Nothing was installed or changed. Run Setup again.": "L'installeur a besoin d'un nouveau dossier dans %s pour décompresser ses fichiers et n'a pas pu le créer (un dossier de ce nom existe peut-être déjà). Rien n'a été installé ni modifié. Relancez l'installeur.",
   "Browse...": "Parcourir...",
   "Needs about 2 GB of free space.": "Il faut environ 2 Go d'espace libre.",
+  "Battle Lab goes in its own folder inside the one you pick.": "Battle Lab aura son propre dossier dans celui que vous choisissez.",
+  "Free space: %s": "Espace libre : %s",
+  "%s %s GB": "%s %s Go",
+  "%s (not enough)": "%s (pas assez)",
   "Classic": "Classic",
   "The original game's controls: no new mouse or keyboard behaviour (scrolling is smoother).": "Les commandes du jeu d'origine : souris et clavier comme avant (le défilement est plus fluide).",
   "Hybrid (recommended)": "Hybrid (recommandé)",
@@ -219,11 +223,6 @@
   "Pick a Battle Lab folder outside your game folder, and a game folder outside Battle Lab's: your game stays as it is.": "Choisissez pour Battle Lab un dossier hors de celui du jeu, et pour le jeu un dossier hors de celui de Battle Lab : votre jeu ne change pas.",
   "controls preset %s is missing from QoLPresets.ini": "Le style de commandes %s manque dans QoLPresets.ini",
   "Installation stopped: %s. Battle Lab may be only partly updated: run Repair from \"Repair or Uninstall.exe\" in your Battle Lab folder (or Settings > Apps) to finish it.": "L'installation s'est arrêtée : %s. Battle Lab n'est peut-être mis à jour qu'en partie : pour terminer, lancez Réparer depuis « Repair or Uninstall.exe » dans votre dossier Battle Lab (ou Paramètres > Applications).",
-  "Installation stopped and nothing was installed: %s": "L'installation s'est arrêtée et rien n'a été installé : %s",
-  "Online play with friends: no server or account. Share a Room Code or Friend Code and play.": "Jouez en ligne entre amis, sans serveur ni compte : partagez un code de salon ou un code ami, et c'est parti.",
-  "Rejoin after a crash: start the game again and you get your match back.": "Retour après un plantage : relancez le jeu et retrouvez votre partie.",
-  "Borderless fullscreen at any resolution. Alt+Enter switches to a resizable window.": "Plein écran sans bordure, à toute résolution. Alt+Entrée passe en fenêtre redimensionnable.",
-  "Modern controls: smooth scrolling, middle-mouse panning, attack-move and new hotkeys.": "Commandes modernes : défilement fluide, déplacement au clic central, mouvement d'attaque et nouveaux raccourcis.",
-  "QoL Settings with Classic, Hybrid and Modern presets. Every change can be switched off.": "Options QoL avec les styles Classic, Hybrid et Modern. Chaque changement peut être désactivé."
+  "Installation stopped and nothing was installed: %s": "L'installation s'est arrêtée et rien n'a été installé : %s"
  }
 }

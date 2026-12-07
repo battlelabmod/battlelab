@@ -336,6 +336,8 @@ class Match:
         self.honest_orders = None   # --match-honest-orders: (seconds into the match, the orders, how many)
         self.forge_units = None   # --match-forge-units: the orders still to send; the host's units we know of
         self.host_units = set()
+        self.forge_deploys, self.forge_deploy_at = [], 0.0   # --match-forge-units: the host's units still to DEPLOY
+        self.forge_deployed = set()   # the numbers DEPLOY went to
         self.forge_place = None   # --match-forge-place: dict(step, at, numbers, ...), see forge_place_step
         self.forge_leave = None   # --match-forge-leave: (house, seconds after the match carried on)
         self.forge_leave_at, self.forge_left = None, [0x08, 0x13]   # when; DESTRUCT, then EXIT, one packet each
@@ -472,11 +474,17 @@ class Match:
                     self.drops_due.append(out)
             if self.forge_units is not None:
                 # --match-forge-units: we hold no game state, but the host's own orders name its units
+                for kind, data in orders_in(pl[14:]):
+                    if kind in (4, 9):   # the host's own missions and deploys, as bytes (board test-forged-orders-effect)
+                        print(f'match: host order {kind:02X} {data.hex()}', flush=True)
                 for unit in units_in(pl[14:]):
                     if unit not in self.host_units:
                         self.host_units.add(unit)
                         self.forge_units += orders_for(unit)
-                        print(f'match: the host ordered unit {len(self.host_units)}', flush=True)
+                        # DEPLOY waits until the units stand still (see forge_deploy_step)
+                        self.forge_deploys.append(unit)
+                        self.forge_deploy_at = time.time() + 5
+                        print(f'match: the host ordered unit {len(self.host_units)} ({unit.hex()})', flush=True)
         events = b''
         if self.state == 'playing' and getattr(self, 'surrender_now', False) and kind == 0x1C:
             # surrender: the game's own DESTRUCT event (8, no data), as its in-match Surrender sends (0x48CBB3):
@@ -541,6 +549,8 @@ class Match:
             events, n_events = self.forge_units.pop(0)
             if not self.forge_units:
                 print(f"match: gave orders to the host's units ({len(self.host_units)})", flush=True)
+        if self.state == 'playing' and kind == 0x1C and not events and self.forge_units is not None:
+            events, n_events = self.forge_deploy_step()
         if self.state == 'playing' and kind == 0x1C and not events and self.forge_place is not None:
             events, n_events = self.forge_place_step()
         if (self.state == 'playing' and kind == 0x1C and not events and self.forge_leave_at and self.forge_left
@@ -565,6 +575,23 @@ class Match:
             self.sent += 1
             print(f'match: sent a late order of type 50 (frame {old})', flush=True)
 
+    def forge_deploy_step(self):
+        """--match-forge-units: DEPLOY for the host's units in one packet, 5 s after the last one was learned. The host's
+        player scatters them (N + X), and a moving MCV doesn't deploy, so a DEPLOY sent with the other orders did nothing
+        even with the refusal switched off (board test-forged-orders-effect). The host starts with four units and the
+        test's N presses don't always reach the MCV (board bug-test35-scatter-unit-missed), so the numbers right next to
+        the learned ones get a DEPLOY too: the game numbers a player's starting units in a row. One learned later gets its
+        own then. Returns (orders, how many)."""
+        if self.forge_units or not self.forge_deploys or time.time() < self.forge_deploy_at:
+            return b'', 0
+        theirs = {struct.unpack('<I', u[:4])[0] for u in self.host_units}
+        tail = self.forge_deploys[0][4:5]
+        numbers = [n for n in range(min(theirs) - 1, max(theirs) + 2) if n > 0 and n not in self.forge_deployed]
+        self.forge_deploys = []
+        self.forge_deployed.update(numbers)
+        print(f"match: sent DEPLOY to the host's units ({len(numbers)})", flush=True)
+        return b''.join(bytes([0x09]) + struct.pack('<I', n) + tail for n in numbers), len(numbers)
+
     def forge_place_step(self):
         """--match-forge-place (board sec-one-order-check, part 3): build a building and place it far from our base, as a
         modified client could; the game must refuse each such place. We hold no game state, so: once the host's three
@@ -575,7 +602,7 @@ class Match:
         Returns (orders, how many)."""
         fp, now = self.forge_place, time.time()
         if fp['step'] == 'wait':
-            if len(self.host_units) < 3 or self.forge_units:
+            if len(self.host_units) < 3 or self.forge_units or self.forge_deploys:
                 return b'', 0
             theirs = {struct.unpack('<I', u[:4])[0] for u in self.host_units}
             tail = next(iter(self.host_units))[4:5]
@@ -590,15 +617,20 @@ class Match:
                 print('match: deployed our units (by number)', flush=True)
             return orders, len(orders) // 6
         if fp['step'] == 'produce' and now >= fp['at']:
-            fp['step'], fp['at'], fp['tries'] = 'place', now + 10, 0
+            fp['step'], fp['at'], fp['tries'], fp['sent'] = 'place', now + 10, 0, 0
             print(f"match: started building ({', '.join(map(str, fp['numbers']))})", flush=True)
             return b''.join(struct.pack('<B3i', 0x0E, 7, n, 0) for n in fp['numbers']), len(fp['numbers'])
         if fp['step'] == 'place' and now >= fp['at'] and fp['tries'] < 45:
-            x, y = fp['cells'][fp['tries'] % len(fp['cells'])]
+            orders = []
+            for _ in range(fp['burst']):
+                x, y = fp['cells'][fp['sent'] % len(fp['cells'])]
+                fp['sent'] += 1
+                orders.append(struct.pack('<B3i2h', 0x0B, 6, fp['numbers'][0], 0, x, y))
             fp['tries'] += 1
             fp['at'] = now + 2
-            print(f"match: placed far from our base at {x},{y} (try {fp['tries']})", flush=True)
-            return struct.pack('<B3i2h', 0x0B, 6, fp['numbers'][0], 0, x, y), 1
+            print(f"match: placed far from our base at {x if fp['burst'] == 1 else 'cells up to ' + str(x)},{y} "
+                  f"(try {fp['tries']})", flush=True)
+            return b''.join(orders), len(orders)
         return b'', 0
 
     def resume(self, rid: int, why: str):
@@ -1149,14 +1181,14 @@ def units_in(orders: bytes) -> list:
 
 def orders_for(unit: bytes) -> list:
     """Every order that names the unit or building carrying it out, for this one: (packet's orders, how many). DETONATE
-    isn't there: it needs a bomb. DEPLOY comes alone, frames later. Ares's 0x60 (soldiers move between garrisoned
+    isn't there: it needs a bomb. DEPLOY isn't either: it comes later, once the units stand still (forge_deploy_step). Ares's 0x60 (soldiers move between garrisoned
     buildings: a cell, then the building they leave; board sec-one-order-check) comes last: it is not in ORDER_SIZES."""
     nobody = struct.pack('<iB', 0x7FFFFFF0, 0)
     plain = [bytes([kind]) + unit for kind in (0x01, 0x02, 0x06, 0x07, 0x11, 0x15, 0x16)]
     move = unit + bytes([2, 0]) + nobody * 3 + bytes(1)
     orders = plain + [bytes([0x04, 1]) + move, bytes([0x05]) + move + bytes(1),
                       bytes([0x1E]) + unit + nobody, bytes([0x2A]) + unit + nobody, bytes([0x60]) + nobody + unit]
-    return [(b''.join(orders), len(orders)), (bytes([0x09]) + unit, 1)]
+    return [(b''.join(orders), len(orders))]
 
 
 # ------------------------------------------------------------------ lobby text
@@ -1397,6 +1429,9 @@ def main():
                     "host's units are known, deploy ours, build building number N (its [BuildingTypes] entry minus 1; the first "
                     'one the game starts) and place it far from our base again and again, as a modified client could '
                     '(board sec-one-order-check: the game must refuse each place)')
+    ap.add_argument('--match-forge-place-at', metavar='X,Y[:X,Y...][/B]', help='with --match-forge-place: the cells to '
+                    'place at, in turn (default: six cells far apart); /B sends B of them in each try (a sweep: once one '
+                    'works the building is gone, so the game logs no more refusals; board test-forged-orders-effect)')
     ap.add_argument('--match-forge-leave', metavar='H@S', help='join --play: S seconds after the match has carried on '
                     'from a wait, surrender and leave in the name of house H, who is still there, as a modified client '
                     'could (board bug-orders-forged-sender: nothing may happen to that player)')
@@ -1746,8 +1781,13 @@ def main():
             match.forge_units = []
         if a.match_forge_place:
             # cells far apart on any map: our base can't be next to all of them
+            cells, burst = [(40, 120), (120, 40), (70, 70), (110, 110), (40, 40), (90, 140)], 1
+            if a.match_forge_place_at:
+                at, _, b = a.match_forge_place_at.partition('/')
+                cells = [tuple(int(v) for v in c.split(',')) for c in at.split(':')]
+                burst = int(b) if b else 1
             match.forge_place = dict(step='wait', numbers=[int(n) for n in a.match_forge_place.split(',')],
-                                     cells=[(40, 120), (120, 40), (70, 70), (110, 110), (40, 40), (90, 140)])
+                                     cells=cells, burst=burst)
         if a.match_forge_leave:
             out, _, at = a.match_forge_leave.partition('@')
             match.forge_leave = (int(out), float(at))

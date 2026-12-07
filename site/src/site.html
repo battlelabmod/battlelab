@@ -1317,7 +1317,10 @@ const SUB = [
   ] },
 ];
 SUB.forEach(c => { c.p = CH.find(x => x.id === c.parent); c.p.subs = (c.p.subs || []).concat(c); c.n = c.p.n; c.entries.forEach((e, j) => { e.id = "e" + (j + 1); e.num = c.n + "." + c.tag + (j + 1); }); });
-const pathOf = c => c.p ? `/manual/${c.p.id}/${c.id}/` : `/manual/${c.id}/`;
+// Paths are joined, not written as template strings that start with a slash: Googlebot reads path-like text in scripts and
+// crawled the template itself, which 404s (Search Console, 2026-12-06).
+const MANUAL = "/manual/", MEDIA = "/media/";
+const pathOf = c => MANUAL + (c.p ? c.p.id + "/" : "") + c.id + "/";
 
 const CREDITS_SHIPS = [
   ["Phobos", "https://github.com/Phobos-developers/Phobos", "The engine extension most features build on, including the superweapon bar, the tab progress bars, the crash dialog and several hotkeys. Changed by Battle Lab.", "GPL-3.0"],
@@ -1376,8 +1379,8 @@ const combo = c => `<span class="combo">${c.k.map(k => `<kbd>${k}</kbd>`).join('
 // WebP copies (site/make-webp.py): NAME-640.webp for 1x screens and loop posters, NAME.webp for 2x; the JPEG is
 // the fallback and what the full-size viewer opens.
 const realMedia = m => m.kind === "loop"
-  ? `<video muted loop playsinline preload="none" poster="/media/${m.src}-640.webp" aria-label="${m.what}"><source src="/media/${m.src}.webm" type="video/webm"><source src="/media/${m.src}.mp4" type="video/mp4"></video><button class="media-play" type="button" aria-label="Play: ${m.what}"></button>`
-  : `<a class="media-zoom${m.src === "manual-crash.jpg" ? " zoom-top" : ""}" href="/media/${m.full || m.src}" aria-label="Open full size: ${m.what}"><picture><source type="image/webp" srcset="/media/${m.src.replace(/\.jpg$/, "")}-640.webp 1x, /media/${m.src.replace(/\.jpg$/, "")}.webp 2x"><img src="/media/${m.src}" alt="${m.what}" loading="lazy" decoding="async"></picture></a>`;
+  ? `<video muted loop playsinline preload="none" poster="${MEDIA}${m.src}-640.webp" aria-label="${m.what}"><source src="${MEDIA}${m.src}.webm" type="video/webm"><source src="${MEDIA}${m.src}.mp4" type="video/mp4"></video><button class="media-play" type="button" aria-label="Play: ${m.what}"></button>`
+  : `<a class="media-zoom${m.src === "manual-crash.jpg" ? " zoom-top" : ""}" href="${MEDIA}${m.full || m.src}" aria-label="Open full size: ${m.what}"><picture><source type="image/webp" srcset="${MEDIA}${m.src.replace(/\.jpg$/, "")}-640.webp 1x, ${MEDIA}${m.src.replace(/\.jpg$/, "")}.webp 2x"><img src="${MEDIA}${m.src}" alt="${m.what}" loading="lazy" decoding="async"></picture></a>`;
 const media = m => m.src ? `<figure class="media" data-kind="${m.kind}"><div class="media-frame"><div class="media-screen real"${m.ar ? ` style="aspect-ratio: ${m.ar}"` : ""}>${realMedia(m)}</div></div><figcaption>${m.what}</figcaption></figure>` : `<figure class="media" data-kind="${m.kind}"><div class="media-frame"><div class="media-screen"><span class="media-icon"></span><span class="media-tag">${m.kind === "loop" ? "Loop placeholder · plays on hover" : "Screenshot placeholder"}</span><span class="media-what">${m.what}</span></div></div></figure>`;
 
 function entryHtml(e) {
@@ -1402,7 +1405,7 @@ function renderChapter(c) {
        ${c.steps ? `<ol class="steps in-sheet">${c.steps.map(s => `<li><h2>${s[0]}</h2><p>${s[1]}</p></li>`).join("")}</ol>` : ""}
        ${c.entries.map(entryHtml).join("")}
      </div>
-     <div class="sheet-foot"><span>${prev ? `<a href="${pathOf(prev)}">‹ ${prev.n} ${prev.title}</a>` : `<a href="/manual/">‹ Contents</a>`}</span><span>${c.subs ? `<a href="${pathOf(c.subs[0])}">${c.subs[0].short} ›</a>` : next ? `<a href="/manual/${next.id}/">${next.n} ${next.title} ›</a>` : `<a href="/manual/">Contents ›</a>`}</span></div>
+     <div class="sheet-foot"><span>${prev ? `<a href="${pathOf(prev)}">‹ ${prev.n} ${prev.title}</a>` : `<a href="/manual/">‹ Contents</a>`}</span><span>${c.subs ? `<a href="${pathOf(c.subs[0])}">${c.subs[0].short} ›</a>` : next ? `<a href="${pathOf(next)}">${next.n} ${next.title} ›</a>` : `<a href="/manual/">Contents ›</a>`}</span></div>
      <div class="sheet-page">Battle Lab Field Manual · ${c.n}${c.p ? " · " + c.short : ""}</div>`;
   const navItem = (x, sub) => `<li${sub ? ' class="sub"' : ""}><a class="ch" href="${pathOf(x)}"${x === c ? ' aria-current="page"' : ""}><span class="n">${sub ? x.n + "." + x.tag : x.n}</span>${sub ? x.short : x.title}</a></li>`;
   $("chapNav").innerHTML = CH.map(x => navItem(x) + (x.subs || []).map(y => navItem(y, true)).join("")).join("");
@@ -1411,8 +1414,8 @@ function renderChapter(c) {
   $("onPage").innerHTML = c.entries.map(e => `<li><button type="button" data-to="${e.id}">${e.t}</button></li>`).join("");
 }
 
-$("homeChapters").innerHTML = CH.map(c => `<a href="/manual/${c.id}/"><span class="n">${c.n}</span><b>${c.title}</b><span>${c.sum}</span></a>`).join("");
-$("tocList").innerHTML = CH.map(c => `<li><span class="n">${c.n}</span><a class="t" href="/manual/${c.id}/">${c.title}</a><p>${c.sum}</p><p class="ents">${c.entries.map(e => e.t).join(" · ")}</p>${(c.subs || []).map(x => `<p class="ents">Page: <a href="${pathOf(x)}">${x.title}</a></p>`).join("")}</li>`).join("");
+$("homeChapters").innerHTML = CH.map(c => `<a href="${pathOf(c)}"><span class="n">${c.n}</span><b>${c.title}</b><span>${c.sum}</span></a>`).join("");
+$("tocList").innerHTML = CH.map(c => `<li><span class="n">${c.n}</span><a class="t" href="${pathOf(c)}">${c.title}</a><p>${c.sum}</p><p class="ents">${c.entries.map(e => e.t).join(" · ")}</p>${(c.subs || []).map(x => `<p class="ents">Page: <a href="${pathOf(x)}">${x.title}</a></p>`).join("")}</li>`).join("");
 const creditRow = r => `<li>${r[1] ? `<a href="${r[1]}" target="_blank" rel="noopener">${r[0]}</a>` : `<b>${r[0]}</b>`}<span>${r[2]}</span>${r[3] ? `<span class="lic">${r[3]}</span>` : ""}</li>`;
 $("creditsShips").innerHTML = CREDITS_SHIPS.map(creditRow).join("");
 $("creditsTools").innerHTML = CREDITS_TOOLS.map(creditRow).join("");
@@ -1436,7 +1439,7 @@ function currentRoute() {
 (() => {
   const h = location.hash.slice(1);
   if (currentRoute() === "home" && (VIEWS.includes(h) || /^manual-[\w-]+$/.test(h)))
-    location.replace(h === "home" ? "/" : h.startsWith("manual-") ? `/manual/${h.slice(7)}/` : `/${h}/`);
+    location.replace(h === "home" ? "/" : h.startsWith("manual-") ? MANUAL + h.slice(7) + "/" : "/" + h + "/");
 })();
 function route() {
   const h = currentRoute();

@@ -225,6 +225,72 @@ def game_text_fixes() -> list[tuple[int, str, str]]:
     return [(int(m[1]), m[2], m[3].encode('ascii').decode('unicode_escape')) for m in FIX_LINE.finditer(table[1])]
 
 
+# GameSpeedLabel.cpp's SpeedWords: short words for the Game Speed slider's value box where the game's own word
+# is too wide (board bug-room-labels-cut-translated). The box holds about 43 px of text.
+SPEED_BOX = 43
+SPEED_LINE = re.compile(r'\{\s*(\d+),\s*(\d),\s*L"((?:[^"\\]|\\.)*)"\s*\}')
+SPEED_NAMES = ['TXT_SLOWEST', 'TXT_SLOWER', 'TXT_SLOW', 'TXT_MEDIUM', 'TXT_FAST', 'TXT_FASTER', 'TXT_FASTEST']
+# The other languages' game files (tests/README "Game languages"): csf number -> folder. Not there: only ours are measured.
+GAME_LANGS = {2: 'german', 3: 'french', 8: 'koreana', 9: 'tchinese'}
+LANG_GAMES = pathlib.Path('C:/BattleLab-lang')
+
+
+def speed_words() -> dict[tuple[int, int], str]:
+    code = (SRC / 'QoL' / 'GameSpeedLabel.cpp').read_text(encoding='utf-8')
+    table = re.search(r'SpeedWords\[\] = \{(.*?)\n\t\};', code, re.S)
+    if not table:
+        raise SystemExit('menu-lang: SpeedWords not found in GameSpeedLabel.cpp')
+    return {(int(m[1]), int(m[2])): m[3].encode('ascii').decode('unicode_escape') for m in SPEED_LINE.finditer(table[1])}
+
+
+def csf_strings(path: pathlib.Path, labels: list[str]) -> dict[str, str]:
+    """These labels' texts from a ra2md.csf inside a game folder's langmd.mix."""
+    with tempfile.TemporaryDirectory() as tmp:
+        dst = pathlib.Path(tmp) / 'ra2md.csf'
+        subprocess.run([sys.executable, '-I', str(ROOT / 'scripts/mix.py'), 'extract', str(path), str(dst)],
+                       check=True, capture_output=True)
+        data = dst.read_bytes()
+    count = struct.unpack_from('<I', data, 8)[0]
+    pos, out = 24, {}
+    for _ in range(count):
+        strings, size = struct.unpack_from('<2I', data, pos + 4)
+        name = data[pos + 12:pos + 12 + size].decode('latin-1').upper()
+        pos += 12 + size
+        for n in range(strings):
+            extra = data[pos:pos + 4] == b'WRTS'
+            size = struct.unpack_from('<I', data, pos + 4)[0]
+            if n == 0 and name in labels:
+                out[name] = bytes(b ^ 0xFF for b in data[pos + 8:pos + 8 + size * 2]).decode('utf-16-le')
+            pos += 8 + size * 2
+            if extra:
+                pos += 4 + struct.unpack_from('<I', data, pos)[0]
+    return out
+
+
+def check_speed_words(measure) -> int:
+    """Every word the Game Speed slider can show fits its box: ours, and the game's own where we have none."""
+    words, bad, games = speed_words(), 0, 0
+    for (csf, value), text in words.items():
+        size = measure(text)
+        if isinstance(size, str) or size > SPEED_BOX:
+            print(f'FAIL speed word {csf} {value}: {size} px, has {SPEED_BOX}: {text!r}')
+            bad += 1
+    for csf, folder in GAME_LANGS.items():
+        src = LANG_GAMES / folder / 'langmd.mix'
+        if not src.exists():
+            continue
+        games += 1
+        own = csf_strings(src / 'ra2md.csf', SPEED_NAMES)
+        for value, label in enumerate(SPEED_NAMES):
+            size = measure(own[label])
+            if (csf, value) not in words and (isinstance(size, str) or size > SPEED_BOX):
+                print(f'FAIL speed word {csf} {value}: the game\'s {own[label]!r} has {size} px, box {SPEED_BOX}: '
+                      'needs a short word in GameSpeedLabel.cpp')
+                bad += 1
+    print(f'speed words: {len(words)} short words measured, the game\'s own in {games} language(s)')
+    return bad
+
+
 def check(only: list[str]) -> int:
     found = texts(only)
     wanted = {t for lines in found.values() for t in lines}
@@ -257,6 +323,7 @@ def check(only: list[str]) -> int:
             bad += 1
     if measure:
         print(f'game texts: {len(fixes)} replacements measured')
+        bad += check_speed_words(measure)
     print(f'{"FAIL" if bad else "PASS"} {len(wanted)} texts, {len(languages())} languages, {bad} problems')
     return 1 if bad else 0
 

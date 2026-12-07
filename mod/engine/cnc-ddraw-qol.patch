@@ -26,7 +26,7 @@ index fe175f7..8c624a6 100644
  #define RESLIST_NORMAL 0
  #define RESLIST_MINI 1
 diff --git a/inc/hook.h b/inc/hook.h
-index 089f668..eeb2b5b 100644
+index 089f668..3f78946 100644
 --- a/inc/hook.h
 +++ b/inc/hook.h
 @@ -18,7 +18,7 @@ typedef struct HOOKLISTDATA {
@@ -34,7 +34,7 @@ index 089f668..eeb2b5b 100644
  } HOOKLISTDATA;
  
 -typedef struct HOOKLIST { char module_name[32]; HOOKLISTDATA data[38]; } HOOKLIST;
-+typedef struct HOOKLIST { char module_name[32]; HOOKLISTDATA data[44]; } HOOKLIST;
++typedef struct HOOKLIST { char module_name[32]; HOOKLISTDATA data[48]; } HOOKLIST;
  
  typedef BOOL(WINAPI* GETCURSORPOSPROC)(LPPOINT);
  typedef BOOL(WINAPI* CLIPCURSORPROC)(const RECT*);
@@ -51,7 +51,15 @@ index 089f668..eeb2b5b 100644
  typedef HHOOK(WINAPI* SETWINDOWSHOOKEXAPROC)(int, HOOKPROC, HINSTANCE, DWORD);
  typedef BOOL(WINAPI* PEEKMESSAGEAPROC)(LPMSG, HWND, UINT, UINT, UINT);
  typedef BOOL(WINAPI* GETMESSAGEAPROC)(LPMSG, HWND, UINT, UINT);
-@@ -119,6 +125,12 @@ extern BITBLTPROC real_BitBlt;
+@@ -66,6 +72,7 @@ typedef LRESULT(WINAPI* DEFWINDOWPROCAPROC)(HWND, UINT, WPARAM, LPARAM);
+ typedef HWND(WINAPI* SETPARENTPROC)(HWND, HWND);
+ typedef SHORT(WINAPI* GETKEYSTATEPROC)(int);
+ typedef SHORT(WINAPI* GETASYNCKEYSTATEPROC)(int);
++typedef int(WINAPI* TOASCIIPROC)(UINT, UINT, const BYTE*, LPWORD, UINT);
+ 
+ typedef int (WINAPI* GETDEVICECAPSPROC)(HDC, int);
+ typedef HFONT(WINAPI* CREATEFONTINDIRECTAPROC)(CONST LOGFONT*);
+@@ -119,6 +126,12 @@ extern BITBLTPROC real_BitBlt;
  extern SETDIBITSTODEVICEPROC real_SetDIBitsToDevice;
  extern STRETCHDIBITSPROC real_StretchDIBits;
  extern SETFOREGROUNDWINDOWPROC real_SetForegroundWindow;
@@ -64,6 +72,14 @@ index 089f668..eeb2b5b 100644
  extern SETWINDOWSHOOKEXAPROC real_SetWindowsHookExA;
  extern PEEKMESSAGEAPROC real_PeekMessageA;
  extern GETMESSAGEAPROC real_GetMessageA;
+@@ -129,6 +142,7 @@ extern DEFWINDOWPROCAPROC real_DefWindowProcA;
+ extern SETPARENTPROC real_SetParent;
+ extern GETKEYSTATEPROC real_GetKeyState;
+ extern GETASYNCKEYSTATEPROC real_GetAsyncKeyState;
++extern TOASCIIPROC real_ToAscii;
+ extern GETDEVICECAPSPROC real_GetDeviceCaps;
+ extern CREATEFONTINDIRECTAPROC real_CreateFontIndirectA;
+ extern CREATEFONTAPROC real_CreateFontA;
 diff --git a/inc/mouse.h b/inc/mouse.h
 index 1181ac2..153b52b 100644
 --- a/inc/mouse.h
@@ -149,7 +165,7 @@ index 9f7f0ee..5149b44 100644
 +
  #endif
 diff --git a/inc/winapi_hooks.h b/inc/winapi_hooks.h
-index cab3ab6..22e18c9 100644
+index cab3ab6..fd82403 100644
 --- a/inc/winapi_hooks.h
 +++ b/inc/winapi_hooks.h
 @@ -31,6 +31,12 @@ BOOL WINAPI fake_ShowWindow(HWND hWnd, int nCmdShow);
@@ -165,6 +181,14 @@ index cab3ab6..22e18c9 100644
  HHOOK WINAPI fake_SetWindowsHookExA(int idHook, HOOKPROC lpfn, HINSTANCE hmod, DWORD dwThreadId);
  BOOL WINAPI fake_PeekMessageA(LPMSG lpMsg, HWND hWnd, UINT wMsgFilterMin, UINT wMsgFilterMax, UINT wRemoveMsg);
  BOOL WINAPI fake_GetMessageA(LPMSG lpMsg, HWND hWnd, UINT wMsgFilterMin, UINT wMsgFilterMax);
+@@ -41,6 +47,7 @@ LRESULT WINAPI fake_DefWindowProcA(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lP
+ HWND WINAPI fake_SetParent(HWND hWndChild, HWND hWndNewParent);
+ SHORT WINAPI fake_GetKeyState(int nVirtKey);
+ SHORT WINAPI fake_GetAsyncKeyState(int vKey);
++int WINAPI fake_ToAscii(UINT uVirtKey, UINT uScanCode, const BYTE* lpKeyState, LPWORD lpChar, UINT uFlags);
+ int WINAPI fake_GetDeviceCaps(HDC hdc, int index);
+ int WINAPI fake_GetDeviceCaps_system(HDC hdc, int index);
+ 
 diff --git a/inc/wndproc.h b/inc/wndproc.h
 index 4af4f7e..94d22f0 100644
 --- a/inc/wndproc.h
@@ -387,7 +411,7 @@ index 97d675f..9a13065 100644
              (void*)real_GetProcAddress(GetModuleHandleA("Kernel32.dll"), "RemoveVectoredExceptionHandler");
  
 diff --git a/src/hook.c b/src/hook.c
-index 1e536fb..26c3744 100644
+index 1e536fb..63f0a72 100644
 --- a/src/hook.c
 +++ b/src/hook.c
 @@ -47,6 +47,12 @@ BITBLTPROC real_BitBlt = BitBlt;
@@ -403,9 +427,19 @@ index 1e536fb..26c3744 100644
  SETWINDOWSHOOKEXAPROC real_SetWindowsHookExA = SetWindowsHookExA;
  PEEKMESSAGEAPROC real_PeekMessageA = PeekMessageA;
  GETMESSAGEAPROC real_GetMessageA = GetMessageA;
-@@ -122,6 +128,12 @@ HOOKLIST g_hook_hooklist[] =
+@@ -57,6 +63,7 @@ DEFWINDOWPROCAPROC real_DefWindowProcA = DefWindowProcA;
+ SETPARENTPROC real_SetParent = SetParent;
+ GETKEYSTATEPROC real_GetKeyState = GetKeyState;
+ GETASYNCKEYSTATEPROC real_GetAsyncKeyState = GetAsyncKeyState;
++TOASCIIPROC real_ToAscii = ToAscii;
+ GETDEVICECAPSPROC real_GetDeviceCaps = GetDeviceCaps;
+ CREATEFONTINDIRECTAPROC real_CreateFontIndirectA = CreateFontIndirectA;
+ CREATEFONTAPROC real_CreateFontA = CreateFontA;
+@@ -121,7 +128,14 @@ HOOKLIST g_hook_hooklist[] =
+             { "SetParent", (PROC)fake_SetParent, (PROC*)&real_SetParent, 0 },
              { "GetKeyState", (PROC)fake_GetKeyState, (PROC*)&real_GetKeyState, 0 },
              { "GetAsyncKeyState", (PROC)fake_GetAsyncKeyState, (PROC*)&real_GetAsyncKeyState, 0 },
++            { "ToAscii", (PROC)fake_ToAscii, (PROC*)&real_ToAscii, 0 },
              { "SetForegroundWindow", (PROC)fake_SetForegroundWindow, (PROC*)&real_SetForegroundWindow, 0 },
 +            { "SetActiveWindow", (PROC)fake_SetActiveWindow, (PROC*)&real_SetActiveWindow, 0 },
 +            { "SetFocus", (PROC)fake_SetFocus, (PROC*)&real_SetFocus, 0 },
@@ -1394,7 +1428,7 @@ index cf85022..c022fc1 100644
      GLenum err = GL_NO_ERROR;
      BOOL made_current = FALSE;
 diff --git a/src/screenshot.c b/src/screenshot.c
-index 063955b..d8f7830 100644
+index 063955b..dacafa2 100644
 --- a/src/screenshot.c
 +++ b/src/screenshot.c
 @@ -124,6 +124,95 @@ static BOOL ss_screenshot_32bit(char* filename, IDirectDrawSurfaceImpl* src)
@@ -1493,7 +1527,7 @@ index 063955b..d8f7830 100644
  BOOL ss_take_screenshot(IDirectDrawSurfaceImpl* src)
  {
      if (!src || !dds_GetBuffer(src) || !src->width || !src->height)
-@@ -250,3 +339,180 @@ static BOOL ss_screenshot_bmp(char* filename, IDirectDrawSurfaceImpl* src)
+@@ -250,3 +339,193 @@ static BOOL ss_screenshot_bmp(char* filename, IDirectDrawSurfaceImpl* src)
  
      return result;
  }
@@ -1512,6 +1546,10 @@ index 063955b..d8f7830 100644
 +    volatile LONG stop;
 +    DWORD fps, max_frames, w, h, bpp, size;
 +    unsigned char* buf; /* allocated and freed on the window thread only */
++    /* 1 while one thread uses buf (board bug-ddraw-recording-torn-frame): a grab whose SendMessageTimeout timed out
++       is still delivered later and could copy into buf while the recorder thread writes it out. The window thread
++       never waits for it: a grab that finds buf busy is skipped (it is a late one; the recorder has moved on). */
++    volatile LONG busy;
 +} g_rec;
 +
 +BOOL ss_rec_grab(IDirectDrawSurfaceImpl* src)
@@ -1520,12 +1558,16 @@ index 063955b..d8f7830 100644
 +        src->bpp != g_rec.bpp)
 +        return FALSE;
 +
++    if (InterlockedCompareExchange(&g_rec.busy, 1, 0) != 0)
++        return FALSE;
++
 +    unsigned char* bits = (unsigned char*)dds_GetBuffer(src);
 +    DWORD row = g_rec.w * (g_rec.bpp / 8);
 +
 +    for (DWORD y = 0; y < g_rec.h; y++)
 +        memcpy(g_rec.buf + y * row, bits + y * src->pitch, row);
 +
++    InterlockedExchange(&g_rec.busy, 0);
 +    return TRUE;
 +}
 +
@@ -1595,7 +1637,12 @@ index 063955b..d8f7830 100644
 +            late++;
 +        }
 +
++        /* the window thread holds buf only for one memcpy (a late grab), so wait for it here */
++        while (InterlockedCompareExchange(&g_rec.busy, 1, 0) != 0)
++            Sleep(0);
++
 +        BOOL wrote = WriteFile(hf, g_rec.buf, g_rec.size, &tmp, NULL) && tmp == g_rec.size;
++        InterlockedExchange(&g_rec.busy, 0);
 +        QueryPerformanceCounter(&t2);
 +        DWORD write_ms = (DWORD)((t2.QuadPart - t1.QuadPart) * 1000 / freq.QuadPart);
 +
@@ -2288,7 +2335,7 @@ index d96920b..b864bdd 100644
 +    *y = *y / scale;
 +}
 diff --git a/src/winapi_hooks.c b/src/winapi_hooks.c
-index fc6fdbd..51798ff 100644
+index fc6fdbd..b276a3a 100644
 --- a/src/winapi_hooks.c
 +++ b/src/winapi_hooks.c
 @@ -30,6 +30,18 @@ BOOL WINAPI fake_GetCursorPos(LPPOINT lpPoint)
@@ -2558,7 +2605,37 @@ index fc6fdbd..51798ff 100644
      if (g_config.windowed && g_ddraw.ref && g_ddraw.hwnd && !util_in_foreground())
      {
          return 0;
-@@ -1975,6 +2142,8 @@ HWND WINAPI fake_CreateWindowExA(
+@@ -935,6 +1102,29 @@ SHORT WINAPI fake_GetAsyncKeyState(int vKey)
+     return real_GetAsyncKeyState(vKey);
+ }
+ 
++/* Background input (board bug-twopc-chat-capitals): the game's keyboard (KeyboardClass::To_ASCII 0x54F450) hands ToAscii
++   its own key state, which holds only Shift, Ctrl and Alt from the key's flags, so on Windows Caps Lock never changes what
++   is typed. Wine 9 still uses the X server's Caps Lock there: with it on at the laptop, a test's "ok" arrived as "OK".
++   A letter's case follows the Shift in that state alone, as on Windows. */
++int WINAPI fake_ToAscii(UINT uVirtKey, UINT uScanCode, const BYTE* lpKeyState, LPWORD lpChar, UINT uFlags)
++{
++    int n = real_ToAscii(uVirtKey, uScanCode, lpKeyState, lpChar, uFlags);
++
++    if (g_vin.active && n == 1 && lpChar && lpKeyState && uVirtKey >= 'A' && uVirtKey <= 'Z' &&
++        !(lpKeyState[VK_CONTROL] & 0x80) && !(lpKeyState[VK_MENU] & 0x80))
++    {
++        BOOL shift = (lpKeyState[VK_SHIFT] & 0x80) != 0;
++        BYTE c = (BYTE)(*lpChar & 0xFF);
++
++        if (c >= 'a' && c <= 'z' && shift)
++            *lpChar = (WORD)(c - 'a' + 'A');
++        else if (c >= 'A' && c <= 'Z' && !shift)
++            *lpChar = (WORD)(c - 'A' + 'a');
++    }
++
++    return n;
++}
++
+ int WINAPI fake_GetDeviceCaps(HDC hdc, int index)
+ {
+     DWORD bpp = 0;
+@@ -1975,6 +2165,8 @@ HWND WINAPI fake_CreateWindowExA(
  
      dbg_dump_wnd_styles(dwStyle, dwExStyle);
  
@@ -2567,7 +2644,7 @@ index fc6fdbd..51798ff 100644
      /* Almost all of the Learning Company Games */
      if (!dwExStyle &&
          HIWORD(lpClassName) && _strcmpi(lpClassName, "OMWindowChildClass") == 0 &&
-@@ -2167,6 +2336,8 @@ HWND WINAPI fake_CreateWindowExA(
+@@ -2167,6 +2359,8 @@ HWND WINAPI fake_CreateWindowExA(
          hInstance,
          lpParam);
  

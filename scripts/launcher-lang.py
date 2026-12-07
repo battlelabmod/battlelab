@@ -3,7 +3,8 @@
 mod/lang/launcher/<code>.json: {"csf": <language number in ra2md.csf>, "name": ..., "strings": {"English": "translation"}}
 The setup also shows what the install step says (install_apply.py's STEP and ERROR lines, written in English): those
 texts are in the same files, with %s where the line has a name or a reason. So are the launcher's "What's new" lines
-(CHANGELOG.md, the top section's Highlights): a new release's need their translations.
+(CHANGELOG.md, the top section's Highlights): a new release's need their translations, and once the next section is
+opened (no Highlights yet) the released ones' translations are left over and go (VERSIONING.md, "When it changes" step 3).
 
 python -I -X utf8 scripts/launcher-lang.py header OUT    write launcher_lang.h (called by skin-gen.ps1)
 python -I -X utf8 scripts/launcher-lang.py list          the English texts, as JSON

@@ -2,6 +2,24 @@
 
 What changed in each Battle Lab release, for players. Online play needs everyone on the same version.
 
+## 0.2.0 (2026-12-07)
+
+### Online
+- Multiplayer hub: double-click a friend who is hosting to join their game (Join Friend still works too).
+
+### Install
+- Setup: the page that asks where to install now shows the free space on each of your drives, and marks a drive with less than the 2 GB Battle Lab needs.
+
+### Fixed
+- Join with Room Code and Add Friend: a code copied from Discord or another chat app now pastes. Ctrl+V and Shift+Insert work in the code box, and Paste finds the code inside a whole copied message, even with the invisible characters chat apps add.
+- Game rooms and Skirmish: the Host, Join and Skirmish screens open without the game freezing for a few seconds (up to about 30 seconds on slower PCs), so a friend joining your online room is no longer dropped while their room screen opens.
+- Setup: Browse opens Windows' folder picker at the folder in the box (or the nearest folder above it that exists), not wherever Windows last was. The Battle Lab folder page now says that Battle Lab goes in its own folder inside the one you pick.
+- Rally Point: when it couldn't note a card down, it no longer tells the host to delete the card (only a moderator can delete Rally Point's messages); it says a moderator can.
+- Rally Point: an ended /host card is titled "Battle Lab game (ended)", not "Battle Lab game open (ended)", in every language.
+- Online matches of three or more: when a host whose game crashed takes the match back, the other players no longer lose each other for a second or two while it does.
+- Matches of three or more: when a player comes back after a crash and one of the others stops taking the match being sent (their game hangs), the rest load after about 30 seconds instead of waiting 2.5 minutes; the hung player can then be dropped.
+- Game rooms and Skirmish in German, French and Korean: the Game Speed word is no longer cut off. Where the game's word is too wide for its box, a short one shows (German Min., Langs.+, Langs., Schn.+, Max.). In German, "Neben Bauhöfen Verbündeter bauen" on the host's screen now shows in full.
+
 ## 0.1.2 (2026-12-06)
 
 ### Fixed

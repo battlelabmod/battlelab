@@ -4609,10 +4609,10 @@ index 0000000..48bb9f6
 +}
 diff --git a/src/QoL/EscapeBack.cpp b/src/QoL/EscapeBack.cpp
 new file mode 100644
-index 0000000..841ebae
+index 0000000..a4a3e87
 --- /dev/null
 +++ b/src/QoL/EscapeBack.cpp
-@@ -0,0 +1,417 @@
+@@ -0,0 +1,418 @@
 +// YR QoL: Esc is the "back" key in menus.
 +//
 +// YR's menus are Win32 dialogs; Esc presses the open screen's back-style button (see BackButtonIds). On the main
@@ -4858,6 +4858,7 @@ index 0000000..841ebae
 +			if (HWND const menu = FindMenu(pMsg->hwnd))
 +			{
 +				QoL::LayoutCustomizeBattle(menu);
++				QoL::LayoutRoomLabels(menu);
 +				QoL::LayoutSoundList(menu);   // RA2Music.cpp
 +				QoL::SkirmishTeamsPump(menu);
 +				StackDropScrollBar(menu);
@@ -5487,10 +5488,10 @@ index 0000000..7148e1c
 +}
 diff --git a/src/QoL/FriendsHub.cpp b/src/QoL/FriendsHub.cpp
 new file mode 100644
-index 0000000..ba3a500
+index 0000000..a74b8e9
 --- /dev/null
 +++ b/src/QoL/FriendsHub.cpp
-@@ -0,0 +1,4110 @@
+@@ -0,0 +1,4266 @@
 +// Battle Lab (YR QoL): the Multiplayer hub (board mp-zt-codebox, design of record docs/MULTIPLAYER-ONLINE.md).
 +//
 +// Main menu: Internet's old slot (1668, result 2) is back as Multiplayer and opens this hub; Network (1400, result 3)
@@ -5798,12 +5799,41 @@ index 0000000..ba3a500
 +		return ok;
 +	}
 +
++	// Text copied from a chat app (board vyxo3tyt01465fpry5tk: a Room Code copied from Discord didn't paste) can hold
++	// characters that only look like the ones a code has: no-break and other wide spaces, Unicode dashes, invisible
++	// zero-width marks, full-width letters from an East Asian keyboard. Read the clipboard as Unicode and turn those
++	// into plain spaces, dashes and letters (the invisible ones dropped); anything else outside ASCII becomes '?'.
++	char PlainChar(wchar_t c)
++	{
++		if (c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A) || c == 0x202F || c == 0x205F || c == 0x3000)
++			return ' ';
++		if ((c >= 0x2010 && c <= 0x2015) || c == 0x2212 || c == 0xFE58 || c == 0xFE63 || c == 0xFF0D)
++			return '-';
++		if ((c >= 0x200B && c <= 0x200D) || c == 0x2060 || c == 0xFEFF || c == 0xAD)
++			return 0;   // invisible: dropped
++		if (c >= 0xFF01 && c <= 0xFF5E)
++			return static_cast<char>(c - 0xFEE0);   // full-width ASCII
++		return c < 0x80 ? static_cast<char>(c) : '?';
++	}
++
 +	bool ReadClipboard(HWND owner, char* out, size_t size)
 +	{
 +		out[0] = 0;
 +		if (!OpenClipboard(owner))
 +			return false;
-+		if (HANDLE const h = GetClipboardData(CF_TEXT))
++		if (HANDLE const h = GetClipboardData(CF_UNICODETEXT))
++		{
++			if (auto const p = static_cast<const wchar_t*>(GlobalLock(h)))
++			{
++				size_t n = 0;
++				for (const wchar_t* w = p; *w && n + 1 < size; w++)
++					if (char const c = PlainChar(*w))
++						out[n++] = c;
++				out[n] = 0;
++				GlobalUnlock(h);
++			}
++		}
++		else if (HANDLE const h = GetClipboardData(CF_TEXT))
 +		{
 +			if (auto const p = static_cast<const char*>(GlobalLock(h)))
 +			{
@@ -5813,6 +5843,60 @@ index 0000000..ba3a500
 +		}
 +		CloseClipboard();
 +		return out[0] != 0;
++	}
++
++	// A code inside a longer text, such as a whole chat line ("Room Code: ABCD-EFGH-JKMN, join me!") or one with
++	// Discord's backticks around it. The text is cut into words at every character that is neither a letter, a digit
++	// nor a dash. A word that is a whole code wins; words with a dash are tried first, so a 12-letter word of the
++	// line can't win over the code. A code typed in groups of four ("abcd efgh jkmn") counts when exactly one run of
++	// neighbouring words makes one: with "code abcd efgh jkmn" two runs do, so nothing is picked rather than a wrong
++	// code. 0 = found (canonical `len` characters in out).
++	int FindCode(const char* text, char* out, int len)
++	{
++		char words[24][24] {};
++		int count = 0;
++		for (const char* p = text; *p && count < 24;)
++		{
++			while (*p && !isalnum(static_cast<unsigned char>(*p)) && *p != '-')
++				p++;
++			int n = 0;
++			while (*p && (isalnum(static_cast<unsigned char>(*p)) || *p == '-'))
++			{
++				if (n < 23)
++					words[count][n++] = *p;
++				p++;
++			}
++			if (n)
++				words[count++][n] = 0;
++		}
++
++		int found = -1;
++		for (int pass = 0; pass < 2 && found; pass++)
++			for (int i = 0; i < count && found; i++)
++				if ((strchr(words[i], '-') != nullptr) == (pass == 0) && ParseCode(words[i], out, len) == 0)
++					found = 0;
++
++		if (found)
++		{
++			int const groups = len == FriendIdLen ? 2 : 3;
++			int matches = 0;
++			char joined[32], canon[16];
++			for (int i = 0; i + groups <= count; i++)
++			{
++				joined[0] = 0;
++				for (int g = 0; g < groups; g++)
++					strcat_s(joined, words[i + g]);
++				if (ParseCode(joined, canon, len) == 0 && ++matches == 1)
++					memcpy(out, canon, len + 1);
++			}
++			SecureZeroMemory(joined, sizeof joined);
++			SecureZeroMemory(canon, sizeof canon);
++			found = matches == 1 ? 0 : -1;
++		}
++		SecureZeroMemory(words, sizeof words);
++		if (found)
++			out[0] = 0;
++		return found;
 +	}
 +
 +	bool MyCode(char* out, size_t size)   // XXXX-XXXX-XXXX (the Room Code)
@@ -6250,7 +6334,12 @@ index 0000000..ba3a500
 +		if (msg == WM_INITDIALOG || msg == WM_USER + 151)
 +			RefreshHub(hDlg);
 +
-+		// Board pfegw40: no double-click on the friends list (it didn't work reliably); Join Friend does it.
++		// A double-click on a hosting friend (HubButtonUp posts it, board feat-hub-dblclick-join): the hub's loop joins.
++		if (msg == WM_COMMAND && LOWORD(wParam) == FriendsDblClickID && HIWORD(wParam) == BN_CLICKED)
++		{
++			Close(hDlg, FriendsDblClickID);
++			return TRUE;
++		}
 +
 +		if (handled)
 +			return handled;
@@ -6268,13 +6357,49 @@ index 0000000..ba3a500
 +		return FALSE;
 +	}
 +
++	// Ctrl+V and Shift+Insert in the code box (board vyxo3tyt01465fpry5tk). The box is the game's own edit, which keeps
++	// its own text; in a background run Ctrl+V typed a lone "v" (tests/out/20261207-000337; that mode posts the key
++	// without the real Ctrl state, so a real Ctrl+V is not proven either way). The keys now do what the Paste button
++	// does, whatever the edit would have done, and the character the key press would type is swallowed.
++	WNDPROC CodeEditProcOld = nullptr;
++	bool CodeEditSwallowChar = false;
++	LRESULT CALLBACK CodeEditProc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
++	{
++		bool const ctrl = GetKeyState(VK_CONTROL) < 0;
++		bool const paste = msg == WM_PASTE
++			|| (msg == WM_KEYDOWN && ((wp == 'V' && ctrl) || (wp == VK_INSERT && GetKeyState(VK_SHIFT) < 0)));
++		if (paste)
++		{
++			CodeEditSwallowChar = msg == WM_KEYDOWN && wp == 'V';
++			QoL::TestLog("UI_Hub_PasteKey");
++			Close(GetParent(w), PasteID);
++			return 0;
++		}
++		if (msg == WM_CHAR && CodeEditSwallowChar)
++		{
++			CodeEditSwallowChar = false;
++			if (wp == 0x16 || wp == 'v' || wp == 'V')
++				return 0;
++		}
++		return CallWindowProcA(CodeEditProcOld, w, msg, wp, lp);
++	}
++
 +	// ---------------------------------------------------------------- Join with Code pop-up
 +	INT_PTR CALLBACK PopupProc(HWND hDlg, UINT msg, WPARAM wParam, LPARAM lParam)
 +	{
 +		int const handled = SharedDialogHandler(hDlg, msg, wParam, lParam);
 +
 +		if (msg == WM_INITDIALOG)
++		{
 +			SendDlgItemMessageA(hDlg, PopEditID, EM_LIMITTEXT, 24, 0);
++			HWND const edit = GetDlgItem(hDlg, PopEditID);
++			if (edit && GetWindowLongPtrA(edit, GWLP_WNDPROC) != reinterpret_cast<LONG_PTR>(CodeEditProc))
++			{
++				CodeEditSwallowChar = false;
++				CodeEditProcOld = reinterpret_cast<WNDPROC>(
++					SetWindowLongPtrA(edit, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(CodeEditProc)));
++			}
++		}
 +
 +		if (handled)
 +			return handled;
@@ -6504,8 +6629,11 @@ index 0000000..ba3a500
 +				{
 +					// Tidy what was copied (spaces, dashes, small letters); keep it as it was when it isn't a code, so
 +					// the player sees what they pasted and why it fails.
++					// A code inside a chat line counts too (FindCode); the kind this pop-up asks for is looked for first.
++					int const other = add ? CodeLen : FriendLen;
 +					if (ParseCode(clip, canon, CodeLen) == 0 || ParseCode(clip, canon, FriendLen) == 0
-+						|| ParseCode(clip, canon, FriendIdLen) == 0)
++						|| ParseCode(clip, canon, FriendIdLen) == 0 || FindCode(clip, canon, want) == 0
++						|| FindCode(clip, canon, other) == 0 || FindCode(clip, canon, FriendIdLen) == 0)
 +					{
 +						Pretty(canon, pretty, sizeof pretty);
 +						SetEditText(hDlg, PopEditID, pretty);
@@ -6535,7 +6663,9 @@ index 0000000..ba3a500
 +
 +			char typed[64] {}, canon[16] {};
 +			GetEditText(hDlg, PopEditID, typed, sizeof typed);
-+			int const parsed = ParseCode(typed, canon, want);
++			int parsed = ParseCode(typed, canon, want);
++			if (parsed != 0 && FindCode(typed, canon, want) == 0)
++				parsed = 0;   // the code inside a line pasted with Ctrl+V or typed around it
 +			char line[48];
 +			sprintf_s(line, "UI_Hub_CodeLength_%d", static_cast<int>(strlen(typed)));   // the length only, never the code
 +			QoL::TestLog(line);
@@ -7646,23 +7776,28 @@ index 0000000..ba3a500
 +		else if (mode && mode[0])
 +			_snwprintf_s(wide, _TRUNCATE, L" - %ls", mode);
 +		size_t n = 0;
++		bool foreign = false;
 +		for (size_t i = 0; wide[i] && n + 1 < size; i++)
 +		{
 +			wchar_t const c = wide[i];
 +			if (c >= 127)
 +			{
 +				n = 0;
++				foreign = true;
 +				break;
 +			}
 +			out[n++] = c < 32 ? ' ' : static_cast<char>(c);
 +		}
 +		out[n] = 0;
++		// Board bug-presence-game-missing-ko: a Korean or Chinese game's mode and map names are left out on purpose
++		// (above); their own test line tells that apart from a room that has no game text yet.
 +		static std::string logged = "-";
-+		if (logged != out)
++		std::string const key = foreign ? std::string("\x01") : std::string(out);
++		if (logged != key)
 +		{
-+			logged = out;
-+			QoL::TestLog(out[0] ? "UI_Hub_PresenceGame" : "UI_Hub_PresenceGame_none");
-+			Debug::Log("[QoL] presence: room game text '%s'\n", out);
++			logged = key;
++			QoL::TestLog(out[0] ? "UI_Hub_PresenceGame" : foreign ? "UI_Hub_PresenceGame_foreign" : "UI_Hub_PresenceGame_none");
++			Debug::Log("[QoL] presence: room game text '%s'%s\n", out, foreign ? " (left out: not ASCII)" : "");
 +		}
 +	}
 +
@@ -8284,7 +8419,9 @@ index 0000000..ba3a500
 +			Friend* const fr = SelectedFriend(hDlg);
 +			if (fr && fr->State == 'r')
 +			{
-+				AnswerRequest(*fr);
++				// A double-click never answers a request (board feat-hub-dblclick-join): only Join Friend does.
++				if (result == JoinFriendID)
++					AnswerRequest(*fr);
 +			}
 +			else if (fr && fr->State == 'f' && fr->Code[0] && HostingFull(fr->Status))
 +			{
@@ -8739,7 +8876,7 @@ index 0000000..ba3a500
 +					if (!fr->Online)
 +						return QoL::WideLabel(QoL::Fill(L"{0} is offline.", { HelpName(FriendName(*fr)) }));
 +					else if (fr->Code[0])
-+						return QoL::WideLabel(QoL::Fill(L"{0} is hosting: pick the row, then press Join Friend.", { HelpName(FriendName(*fr)) }));
++						return QoL::WideLabel(QoL::Fill(L"{0} is hosting: double-click the row, or pick it and press Join Friend.", { HelpName(FriendName(*fr)) }));
 +					else if (!fr->Requesting && strcmp(fr->Status, "Online") != 0)
 +						return QoL::WideLabel(QoL::Fill(L"{0} is in a game: can't be joined right now.", { HelpName(FriendName(*fr)) }));
 +					else if (fr->Rtt > 0)
@@ -8874,7 +9011,27 @@ index 0000000..ba3a500
 +// coordinates are cnc-ddraw's, so the same button for press and release is the test.)
 +void QoL::HubButtonUp(HWND hWnd, long lParam, unsigned msg)
 +{
-+	(void)lParam;
++	// Board feat-hub-dblclick-join: a double-click on a hosting friend's row in the hub's list joins their room, as Join
++	// Friend does. The game's list doesn't send its LBN_DBLCLK notice reliably (board pfegw40), so the raw message is
++	// taken here, as the Keyboard page does. Only the row under the mouse that the first click selected counts, and
++	// only a friend who is hosting: a request row is never answered by a stray double-click (Join Friend does that).
++	if (msg == WM_LBUTTONDBLCLK && HubHwnd && hWnd && hWnd == GetDlgItem(HubHwnd, FriendsListID))
++	{
++		auto const hit = static_cast<DWORD>(SendMessageA(hWnd, LB_ITEMFROMPOINT, 0, lParam));
++		int const selected = static_cast<int>(SendMessageA(hWnd, LB_GETCURSEL, 0, 0));
++		Friend const* const fr = !HIWORD(hit) && static_cast<int>(LOWORD(hit)) == selected ? SelectedFriend(HubHwnd) : nullptr;
++		if (fr && fr->State == 'f' && fr->Code[0])
++		{
++			QoL::TestLog("UI_Hub_DblClickJoin");
++			PostMessageA(HubHwnd, WM_COMMAND, MAKEWPARAM(FriendsDblClickID, BN_CLICKED), 0);
++		}
++		else
++		{
++			QoL::TestLog(fr && fr->State == 'r' ? "UI_Hub_DblClickRequestIgnored" : "UI_Hub_DblClickIgnored");
++		}
++		return;
++	}
++
 +	static HWND pressed = nullptr;
 +	int id = hWnd ? GetDlgCtrlID(hWnd) : 0;
 +	// The room's "+" marks are statics (board k428vw4e2e6v3cu5s35c) that hit-testing passes over, so the press lands on
@@ -9603,10 +9760,10 @@ index 0000000..ba3a500
 +}
 diff --git a/src/QoL/GameSpeedLabel.cpp b/src/QoL/GameSpeedLabel.cpp
 new file mode 100644
-index 0000000..e99948d
+index 0000000..2c7babb
 --- /dev/null
 +++ b/src/QoL/GameSpeedLabel.cpp
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,101 @@
 +// YR QoL: the Skirmish screen's Game Speed slider shows a word (Slowest ... Fastest) instead of a bare number.
 +//
 +// The game's sliders draw their own value box (SliderData::ShowValueLabel) with swprintf(buf, L"%d", value) in the
@@ -9622,12 +9779,47 @@ index 0000000..e99948d
 +#include <StringTable.h>
 +
 +#include <cwchar>
++#include <cstdio>
 +#include <windows.h>
++
++#include "QoL.h"
 +
 +namespace
 +{
 +	constexpr int GameSpeedSliderID = 1321;   // Skirmish "Game Speed" (msctls_trackbar32)
 +	const char* const SpeedNames[] = { "TXT_SLOWEST", "TXT_SLOWER", "TXT_SLOW", "TXT_MEDIUM", "TXT_FAST", "TXT_FASTER", "TXT_FASTEST" };
++
++	// The value box is the last 49 px of the slider and holds about 43 px of text ("Slowest" fits; German
++	// "Schneller", 50 px, wrapped and was cut: board bug-room-labels-cut-translated). Where the game's word is wider,
++	// a short one of ours, by ra2md.csf's language like Lang.cpp's GameTextFixes. Korean swaps its whole slow and
++	// fast groups, so the short and the long forms don't stand side by side. Value 0 = Slowest ... 6 = Fastest.
++	// scripts/menu-lang.py check measures every line here, and the game's own words that stay.
++	struct SpeedWord { int Csf; int Value; const wchar_t* Text; };
++	constexpr SpeedWord SpeedWords[] = {
++		{ 2, 0, L"Min." },            // Sehr langsam
++		{ 2, 1, L"Langs.+" },         // Langsamer
++		{ 2, 2, L"Langs." },          // Langsam
++		{ 2, 5, L"Schn.+" },          // Schneller
++		{ 2, 6, L"Max." },            // Sehr schnell
++		{ 3, 0, L"Min." },            // Tres lent
++		{ 3, 1, L"Lent+" },           // Plus lent
++		{ 3, 5, L"Rapide+" },         // Plus rapide
++		{ 3, 6, L"Max." },            // Tres rapide
++		{ 8, 0, L"\uCD5C\uC800" },    // "lowest"
++		{ 8, 1, L"\uB290\uB9BC+" },   // "slow+"
++		{ 8, 2, L"\uB290\uB9BC" },    // "slow"
++		{ 8, 4, L"\uBE60\uB984" },    // "fast"
++		{ 8, 5, L"\uBE60\uB984+" },   // "fast+"
++		{ 8, 6, L"\uCD5C\uACE0" },    // "highest"
++	};
++
++	const wchar_t* SpeedText(int value)
++	{
++		for (auto const& w : SpeedWords)
++			if (static_cast<int>(StringTable::Language) == w.Csf && value == w.Value)
++				return w.Text;
++		return StringTable::LoadString(SpeedNames[value]);
++	}
 +}
 +
 +// Stack at the call: [esp] = wchar_t buffer, [esp+4] = L"%d", [esp+8] = value; the slider's HWND is the paint
@@ -9639,11 +9831,39 @@ index 0000000..e99948d
 +	GET_STACK(HWND, hSlider, 0x160);
 +
 +	if (IsWindow(hSlider) && GetDlgCtrlID(hSlider) == GameSpeedSliderID && value >= 0 && value < 7)
-+		wcsncpy_s(buffer, 24, StringTable::LoadString(SpeedNames[value]), _TRUNCATE);
++		wcsncpy_s(buffer, 24, SpeedText(value), _TRUNCATE);
 +	else
 +		swprintf_s(buffer, 24, L"%d", value);
 +
 +	return 0x61E2A1;
++}
++
++// The room screens give the "Build Off Ally ConYards" checkbox (1693) 224 px, Skirmish 249. German "Neben Bauhoefen
++// Verbuendeter bauen" is 200 px after the 25 px box, one pixel too many: it wrapped onto two lines in a control one
++// line high, and half a line showed (board bug-room-labels-cut-translated). Nothing stands right of it up to the
++// screen's frame at x 620 (800x600 menu pixels), so the control gets 300 px wherever it has less. Called from
++// EscapeBack.cpp's message hook; the game may lay the screen out again, so it is re-checked, not done once.
++void QoL::LayoutRoomLabels(HWND hDlg)
++{
++	constexpr int BuildOffAllyID = 1693, Width = 300;
++
++	HWND const h = GetDlgItem(hDlg, BuildOffAllyID);
++	if (!h)
++		return;
++
++	RECT rc {};
++	GetWindowRect(h, &rc);
++	if (rc.right - rc.left >= Width)
++		return;
++
++	SetWindowPos(h, nullptr, 0, 0, Width, rc.bottom - rc.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
++	InvalidateRect(h, nullptr, TRUE);
++	if (QoL::TestLogOn())
++	{
++		char line[48];
++		sprintf_s(line, "UI_RoomLabelWide_%d", static_cast<int>(rc.right - rc.left));
++		QoL::TestLog(line);
++	}
 +}
 diff --git a/src/QoL/GroupBar.cpp b/src/QoL/GroupBar.cpp
 new file mode 100644
@@ -13415,10 +13635,10 @@ index 0000000..659471b
 +}
 diff --git a/src/QoL/ModVersion.cpp b/src/QoL/ModVersion.cpp
 new file mode 100644
-index 0000000..d3f57c6
+index 0000000..b1899ae
 --- /dev/null
 +++ b/src/QoL/ModVersion.cpp
-@@ -0,0 +1,327 @@
+@@ -0,0 +1,340 @@
 +// Battle Lab (YR QoL): mod version and content fingerprint (board mp-version-check, docs/MULTIPLAYER.md).
 +//
 +// Everyone in a network match must run the same mod build and the same rules, or the lockstep games drift apart.
@@ -13602,6 +13822,10 @@ index 0000000..d3f57c6
 +	// keeps that hidden list's scroll bar up to date on every added item: ~25 ms an item on a 4K screen, so the
 +	// ~280 items of a room's first fill froze the game for 7-8 s (test 16's joins). The side lists never had the
 +	// style and open the same way.
++	// Without CBS_NOINTEGRALHEIGHT Windows also resizes each hidden list to whole rows after every added item
++	// (SetWindowPos per CB_ADDSTRING): ~4.5 s of a room's open here, likely ~30 s on a slow PC or under Wine (board
++	// bug-room-open-combo-resize-stall; standalone bench 0.87 -> 0.014 ms an add). ComboDropWin sizes its own list,
++	// so every owner-drawn drop-down list of these screens (side lists too) gets the style.
 +	void DropComboScrollBars(std::vector<BYTE>& data)
 +	{
 +		auto const t = data.data();
@@ -13611,20 +13835,29 @@ index 0000000..d3f57c6
 +			rows = rows || item.ID == 1901;
 +		if (!rows)
 +			return;
-+		int changed = 0;
++		int changed = 0, integral = 0;
 +		for (auto const& item : layout.Items)
 +		{
 +			auto const style = reinterpret_cast<DWORD*>(t + item.Begin + (layout.Extended ? 8 : 0));
 +			auto const cls = reinterpret_cast<const WORD*>(t + item.Begin + (layout.Extended ? 24 : 18));
 +			bool const combo = cls[0] == 0xFFFF && cls[1] == 0x85;
-+			if (combo && (*style & WS_VSCROLL) && (*style & CBS_OWNERDRAWFIXED) && (*style & 3) == CBS_DROPDOWNLIST)
++			if (!combo || !(*style & CBS_OWNERDRAWFIXED) || (*style & 3) != CBS_DROPDOWNLIST)
++				continue;
++			if (*style & WS_VSCROLL)
 +			{
 +				*style &= ~WS_VSCROLL;
 +				changed++;
 +			}
++			if (!(*style & CBS_NOINTEGRALHEIGHT))
++			{
++				*style |= CBS_NOINTEGRALHEIGHT;
++				integral++;
++			}
 +		}
-+		char line[40];
++		char line[48];
 +		sprintf_s(line, "UI_RowCombosNoScroll_%d", changed);
++		QoL::TestLog(line);
++		sprintf_s(line, "UI_RowCombosNoIntegral_%d", integral);
 +		QoL::TestLog(line);
 +	}
 +
@@ -21966,10 +22199,10 @@ index 0000000..46c78e2
 +}
 diff --git a/src/QoL/QoL.h b/src/QoL/QoL.h
 new file mode 100644
-index 0000000..2f77c49
+index 0000000..7bdb5fe
 --- /dev/null
 +++ b/src/QoL/QoL.h
-@@ -0,0 +1,316 @@
+@@ -0,0 +1,317 @@
 +#pragma once
 +
 +// YR QoL mod: Tier 2 features layered on Phobos v0.5-alpha2.
@@ -22226,6 +22459,7 @@ index 0000000..2f77c49
 +
 +	// CustomizeBattle.cpp: wider map list and a big map preview on the Select Engagement screen (from EscapeBack.cpp).
 +	void LayoutCustomizeBattle(HWND__* hDlg);
++	void LayoutRoomLabels(HWND__* hDlg);      // GameSpeedLabel.cpp: the "Build Off Ally ConYards" checkbox, wide enough for its text
 +	void LayoutSoundList(HWND__* hDlg);   // RA2Music.cpp: the Sound page list's scroll bar
 +	// SkirmishObserver.cpp: the remembered Team picks go in once the Skirmish screen has filled its Team lists.
 +	void SkirmishTeamsPump(HWND__* hMenu);
@@ -22725,10 +22959,10 @@ index 0000000..c9cacd7
 +}
 diff --git a/src/QoL/Reconnect.cpp b/src/QoL/Reconnect.cpp
 new file mode 100644
-index 0000000..584cacb
+index 0000000..493a9cd
 --- /dev/null
 +++ b/src/QoL/Reconnect.cpp
-@@ -0,0 +1,2756 @@
+@@ -0,0 +1,2777 @@
 +// Battle Lab (YR QoL): a drop pauses the match, the player gets back in by themselves; Drop after 30 s (2 min when
 +// the dropped player has no teammate), their base goes to a teammate (board z3tfuhu9z4m38c9282la, design of record
 +// docs/MULTIPLAYER-ONLINE.md "Leaving a game").
@@ -25127,6 +25361,19 @@ index 0000000..584cacb
 +		}();
 +		return logOnly;
 +	}
++
++	// YRQOL_TEST_FORGED_LOGONLY=1: an order for another player's unit or building (OrderForOthers) and a building placed away
++	// from its player's base (Reconnect_PlaceNextToBase) are logged and then run, so a test can show that each refusal stops
++	// something real (board test-forged-orders-effect). Unlike YRQOL_TEST_ORDERCHECK_LOGONLY none of these crash a game.
++	bool ForgedLogOnly()
++	{
++		static bool const logOnly = []
++		{
++			char const* env = std::getenv("YRQOL_TEST_FORGED_LOGONLY");
++			return env && *env == '1';
++		}();
++		return logOnly;
++	}
 +}
 +
 +// EventClass::Execute ("mov al,[esi]; mov edi,[...]", 5 bytes; ESI = the event): orders that do nothing. A type or value no
@@ -25154,7 +25401,15 @@ index 0000000..584cacb
 +		order->HouseIndex, static_cast<int>(order->Type));
 +	QoL::TestLog(line);   // not Log: its numbers would shift the ones tests wait for
 +	if (!refused)
-+		return Ignore;
++	{
++		if (outOfRange || !ForgedLogOnly())
++			return Ignore;
++		auto& whom = order->MegaMission.Whom;
++		auto const techno = whom.As_Techno();
++		Debug::Log("[QoL] order %02X from house %d for %08X/%02X (house %d) runs (test: log only)\n", static_cast<int>(order->Type),
++			order->HouseIndex, whom.m_ID, static_cast<int>(whom.m_RTTI), techno ? techno->Owner->ArrayIndex : -1);
++		return 0;
++	}
 +	bool const logOnly = OrderCheckLogOnly();
 +	Debug::Log("[QoL] order %02X from house %d for frame %u refused%s\n", static_cast<int>(order->Type), order->HouseIndex,
 +		order->Frame, logOnly ? " (log only: it runs)" : "");
@@ -25231,7 +25486,7 @@ index 0000000..584cacb
 +	char line[48];
 +	_snprintf_s(line, _TRUNCATE, "UI_Reconnect_Place%s_%d", building ? "Far" : "NotBuilding", house->ArrayIndex);
 +	QoL::TestLog(line);
-+	bool const logOnly = OrderCheckLogOnly();
++	bool const logOnly = OrderCheckLogOnly() || ForgedLogOnly();
 +	Debug::Log("[QoL] place at %d,%d from house %d refused (%s)%s\n", cell.X, cell.Y, house->ArrayIndex,
 +		building ? "not next to its base" : "not a building", logOnly ? " (log only: it runs)" : "");
 +	return logOnly ? 0 : CannotPlace;
@@ -28422,10 +28677,10 @@ index 0000000..55e5f6a
 +}
 diff --git a/src/QoL/SkirmishObserver.cpp b/src/QoL/SkirmishObserver.cpp
 new file mode 100644
-index 0000000..3688c47
+index 0000000..95b3feb
 --- /dev/null
 +++ b/src/QoL/SkirmishObserver.cpp
-@@ -0,0 +1,650 @@
+@@ -0,0 +1,652 @@
 +// YR QoL: "Observer" in the local player's Side drop-down on the Skirmish setup screen.
 +//
 +// Pick Observer, add AI opponents and start: you watch an AI-only match as a spectator (the observer sidebar lists the
@@ -28862,8 +29117,10 @@ index 0000000..3688c47
 +			SelectObserverLater(hCombo);
 +
 +		if (HWND const hDlg = GetParent(hCombo); IsSkirmishScreen(hDlg))
++		{
 +			PendingTeams = hDlg;   // the team picks, once the screen has set itself up (SkirmishTeamsPump)
 +			QoL::TestLog("UI_SkirmishTeamsPending");
++		}
 +	}
 +	return 0;
 +}

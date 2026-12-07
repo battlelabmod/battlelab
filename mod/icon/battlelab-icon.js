@@ -8,6 +8,8 @@
 // BattlelabIcon.svg(px) -> SVG text for that pixel size, BattlelabIcon.SIZES -> the sizes in the .ico.
 // window.ONLY_SPANNER = true before loading this file draws the spanner alone (the Patch Notes avatar and the Patreon
 // release thumbnail, mod/patreon/thumb.html).
+// window.ICON_WORD = { box, cont, fit, px, pxAt } before loading this file draws another word in place of BL: outlines in
+// BL's form, their fit, and for the tiny drawing its pixels ([column, row, width, height] from pxAt, 16 units each).
 // Four drawings: full (40 px and up: every detail), mid (28-39: no cracks, dust or tool detail, plain grime), small
 // (20-27: the mid drawing with no grime) and tiny (below 20: flat shapes and a pixel-grid BL, no lens or side walls).
 // scripts/build-icon.py renders it with headless Chrome (SVG filters do the rust, wear, grime and glow) into
@@ -359,11 +361,11 @@ const BattlelabIcon = (() => {
   ] };
   // The picks (board launcher-logo, rounds 14-32): letters a fifth taller with cut corners; the faint lens with a loose shard;
   // grime in the crevices; the single-ended spanner with a hanging hole, forged detail and a side wall three quarters of the cog's.
-  const FIT = { cut: .24, tall: 1.2 }, SPANNER_DEPTH = 6.8;
+  const FIT = { cut: .24, tall: 1.2 }, SPANNER_DEPTH = 6.8, WORD = window.ICON_WORD;
   const svg = px => {
     const k0 = kind(px), k = k0 === 'sm' ? 'mid' : k0, p = 's' + (++n) + '_'; sm = k0 === 'sm';
     HOLE = null;
-    const o = G.base(k), body = (window.ONLY_SPANNER ? '' : chunkyCog(k, p, o.c) + grime(k, p, o.c, 'crev') + (o.px ? pxLetters(...o.px, '#ffc62a') : fitStraight(k, p, o.c, BL, FIT)) + lens(k, p, o.c, 1) + glass(k, p, o.c, 'shard'))
+    const o = G.base(k), body = (window.ONLY_SPANNER ? '' : chunkyCog(k, p, o.c) + grime(k, p, o.c, 'crev') + (o.px ? (WORD ? `<path d="${WORD.px.map(([c, r, w, h]) => d2(rect(WORD.pxAt[0] + c * 16, WORD.pxAt[1] + r * 16, w * 16, h * 16))).join(' ')}" fill="#ffc62a"/>` : pxLetters(...o.px, '#ffc62a')) : fitStraight(k, p, o.c, WORD || BL, (WORD && WORD.fit) || FIT)) + lens(k, p, o.c, 1) + glass(k, p, o.c, 'shard'))
       + o.wr.map(w0 => lift(k, w0, SPANNER_DEPTH)).map(w => spannerOpen(k, p, w, 'hole') + spannerDetail(k, p, w, 1) + spannerGrime3(k, p, w, 'hole')).join('');
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="${px}" height="${px}" role="img" aria-label="Battle Lab icon, ${px} pixels"><defs>${defs(p, k)}</defs>${pierce(p, body)}</svg>`;
   };

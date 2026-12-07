@@ -69,7 +69,9 @@ enum {
 	ID_BACK = 100, ID_NEXT, ID_CANCEL, ID_HEAD, ID_TEXT, ID_GAMEPATH, ID_GAMEBROWSE, ID_GAMESTATUS, ID_DESTPATH,
 	ID_DESTBROWSE, ID_DESTNOTE, ID_CLASSIC, ID_BOTH, ID_MODERN, ID_CLASSICT, ID_BOTHT, ID_MODERNT, ID_DESKTOP, ID_STARTMENU,
 	ID_PROGRESS, ID_STEP, ID_PLAYNOW, ID_REPAIR, ID_REPAIRT, ID_UNINSTALL, ID_UNINSTALLT, ID_WIPE,
-	ID_WEB, ID_GIT, ID_MIN, ID_XCLOSE, ID_DISCORD, ID_FWNOTE   // the window's own: website, GitHub, minimise, close, Discord; the firewall's result (last page)
+	ID_WEB, ID_GIT, ID_MIN, ID_XCLOSE, ID_DISCORD, ID_FWNOTE,  // the window's own: website, GitHub, minimise, close, Discord; the firewall's result (last page)
+	ID_DESTDRIVES,  // the folder page: free space on each drive (board s5mdmdwx1vdwwx6a0m2u)
+	ID_DESTHINT     // the folder page: Browse makes a folder of its own inside the one picked (board bug-setup-browse-opens-elsewhere)
 };
 #define REG_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\BattleLab"
 #define MAINT_EXE L"Repair or Uninstall.exe"
@@ -1349,7 +1351,30 @@ static BOOL FindGame(wchar_t* out)
 	return FALSE;
 }
 
-static BOOL BrowseFolder(const wchar_t* title, wchar_t* path)
+// Where Windows' folder picker opens for a folder box's text (board bug-setup-browse-opens-elsewhere): that folder, or
+// the nearest folder above it that exists, so it doesn't open wherever Windows last was. With `up`, a last part
+// "Battle Lab" is left out first: Browse on the Battle Lab box adds that again to the folder picked. FALSE (out empty)
+// when nothing on the way exists, a drive that isn't there say: then Windows chooses.
+static BOOL BrowseStart(const wchar_t* start, BOOL up, wchar_t* out)
+{
+	wchar_t at[MAX_PATH];
+	out[0] = 0;
+	if (!start || !start[0] || !PathCopy(at, MAX_PATH, start)) return FALSE;
+	for (BOOL first = TRUE; at[0]; first = FALSE) {
+		size_t n = wcslen(at);
+		while (n > 3 && at[n - 1] == L'\\') at[--n] = 0;   // "C:\" keeps its backslash
+		BOOL skip = first && up && n > 11 && _wcsicmp(at + n - 11, L"\\Battle Lab") == 0;
+		DWORD a = skip ? INVALID_FILE_ATTRIBUTES : GetFileAttributesW(at);
+		if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY)) return PathCopy(out, MAX_PATH, at);
+		wchar_t* cut = wcsrchr(at, L'\\');
+		if (!cut || n <= 3) return FALSE;
+		cut[cut - at == 2 ? 1 : 0] = 0;   // "C:\Games" -> "C:\"
+	}
+	return FALSE;
+}
+
+// Windows' folder picker, opened at BrowseStart's folder for the box's text `start`.
+static BOOL BrowseFolder(const wchar_t* title, const wchar_t* start, BOOL up, wchar_t* path)
 {
 	IFileOpenDialog* d;
 	if (FAILED(CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileOpenDialog, (void**)&d))) return FALSE;
@@ -1357,6 +1382,12 @@ static BOOL BrowseFolder(const wchar_t* title, wchar_t* path)
 	d->lpVtbl->GetOptions(d, &opt);
 	d->lpVtbl->SetOptions(d, opt | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
 	d->lpVtbl->SetTitle(d, title);
+	wchar_t at[MAX_PATH];
+	IShellItem* folder;
+	if (BrowseStart(start, up, at) && SUCCEEDED(SHCreateItemFromParsingName(at, NULL, &IID_IShellItem, (void**)&folder))) {
+		d->lpVtbl->SetFolder(d, folder);
+		folder->lpVtbl->Release(folder);
+	}
 	BOOL ok = FALSE;
 	if (SUCCEEDED(d->lpVtbl->Show(d, g_wnd))) {
 		IShellItem* it;
@@ -1368,6 +1399,48 @@ static BOOL BrowseFolder(const wchar_t* title, wchar_t* path)
 	}
 	d->lpVtbl->Release(d);
 	return ok;
+}
+
+// The folder page's "Free space: C: 120 GB, D: 850 GB" line (board s5mdmdwx1vdwwx6a0m2u): every fixed or removable drive
+// that answers, in whole GB rounded down, "(not enough)" under the 2 GB the copy needs. --render shows made-up drives,
+// so the pictures are the same on every PC and show no one's disks.
+#define DEST_NEED_GB 2
+static BOOL g_fakeDrives;
+
+static void DriveSpaceText(wchar_t* out, size_t size)
+{
+	static const struct { const wchar_t* root; unsigned gb; } fake[] = { { L"C:\\", 120 }, { L"D:\\", 850 }, { L"E:\\", 1 } };
+	wchar_t list[600] = L"";
+	DWORD const mask = g_fakeDrives ? 0 : GetLogicalDrives();
+	for (int i = 0; i < 26 + (g_fakeDrives ? 3 : 0); i++) {
+		wchar_t root[4] = { (wchar_t)(L'A' + i % 26), L':', L'\\', 0 };
+		ULONGLONG gb;
+		if (g_fakeDrives) {
+			if (i < 26) continue;
+			wcscpy_s(root, 4, fake[i - 26].root);
+			gb = fake[i - 26].gb;
+		}
+		else {
+			ULARGE_INTEGER freeToUs;
+			UINT const type = (mask >> i) & 1 ? GetDriveTypeW(root) : DRIVE_NO_ROOT_DIR;
+			if (type != DRIVE_FIXED && type != DRIVE_REMOVABLE) continue;
+			UINT const oldMode = SetErrorMode(SEM_FAILCRITICALERRORS);   // an empty card reader: no "insert a disk" box
+			BOOL const ok = GetDiskFreeSpaceExW(root, &freeToUs, NULL, NULL);
+			SetErrorMode(oldMode);
+			if (!ok) continue;
+			gb = freeToUs.QuadPart >> 30;
+		}
+		wchar_t letter[3] = { root[0], L':', 0 }, num[24], item[80], marked[120];
+		swprintf_s(num, 24, L"%llu", gb);
+		TrF(item, 80, L"%s %s GB", letter, num);
+		if (gb < DEST_NEED_GB) TrF(marked, 120, L"%s (not enough)", item);
+		else wcscpy_s(marked, 120, item);
+		if (list[0]) wcscat_s(list, 600, L", ");
+		if (wcslen(list) + wcslen(marked) >= 599) break;
+		wcscat_s(list, 600, marked);
+	}
+	if (list[0]) TrF(out, size, L"Free space: %s", list);
+	else out[0] = 0;
 }
 
 static void MakeShortcut(REFKNOWNFOLDERID where, const wchar_t* dest)
@@ -1393,7 +1466,7 @@ static void MakeShortcut(REFKNOWNFOLDERID where, const wchar_t* dest)
 typedef struct { int id, page; } member_t;
 static const member_t k_members[] = {
 	{ ID_GAMEPATH, P_GAME }, { ID_GAMEBROWSE, P_GAME }, { ID_GAMESTATUS, P_GAME },
-	{ ID_DESTPATH, P_DEST }, { ID_DESTBROWSE, P_DEST }, { ID_DESTNOTE, P_DEST },
+	{ ID_DESTPATH, P_DEST }, { ID_DESTBROWSE, P_DEST }, { ID_DESTNOTE, P_DEST }, { ID_DESTDRIVES, P_DEST }, { ID_DESTHINT, P_DEST },
 	{ ID_CLASSIC, P_CONTROLS }, { ID_BOTH, P_CONTROLS }, { ID_MODERN, P_CONTROLS },
 	{ ID_CLASSICT, P_CONTROLS }, { ID_BOTHT, P_CONTROLS }, { ID_MODERNT, P_CONTROLS },
 	{ ID_DESKTOP, P_SHORTCUTS }, { ID_STARTMENU, P_SHORTCUTS },
@@ -1480,6 +1553,11 @@ static void ShowPage(int page)
 		else
 			TrF(t, 900, L"Battle Lab and everything it kept are gone. Your own Yuri's Revenge is as it was.");
 		SetWindowTextW(Ctl(ID_TEXT), t);
+	}
+	if (page == P_DEST) {   // read again each time: the player may have freed space on the way
+		wchar_t drives[700];
+		DriveSpaceText(drives, 700);
+		SetWindowTextW(Ctl(ID_DESTDRIVES), drives);
 	}
 	BOOL const gone = g_mode == M_UNINSTALL;
 	SetWindowTextW(Ctl(ID_FWNOTE), page != P_DONE || g_error[0] || g_fwResult == FWR_NONE ? L""
@@ -1654,6 +1732,8 @@ static void Build(void)
 	Add(L"EDIT", L"", ES_AUTOHSCROLL, SCR_X + 10, FIELD_Y + 9, FIELD_W - 20, 22, ID_DESTPATH);
 	Add(L"BUTTON", L"Browse...", BS_PUSHBUTTON, SCR_X + SCR_W - 130, FIELD_Y - 2, 130, 44, ID_DESTBROWSE);
 	Add(L"STATIC", L"Needs about 2 GB of free space.", 0, 0, 0, 0, 0, ID_DESTNOTE);
+	Add(L"STATIC", L"", 0, 0, 0, 0, 0, ID_DESTDRIVES);
+	Add(L"STATIC", L"Battle Lab goes in its own folder inside the one you pick.", 0, 0, 0, 0, 0, ID_DESTHINT);
 	Add(L"BUTTON", L"Classic", BS_AUTORADIOBUTTON | WS_GROUP, OPT_X, 190, OPT_W, 38, ID_CLASSIC);
 	Add(L"STATIC", L"The original game's controls: no new mouse or keyboard behaviour (scrolling is smoother).", 0, 0, 0, 0, 0, ID_CLASSICT);
 	Add(L"BUTTON", L"Hybrid (recommended)", BS_AUTORADIOBUTTON, OPT_X, 286, OPT_W, 38, ID_BOTH);
@@ -1737,7 +1817,9 @@ static void PaintMain(HDC dc)
 	if (Shown(ID_GAMEPATH) || Shown(ID_DESTPATH)) Field(dc, S(SCR_X), S(FIELD_Y), S(FIELD_W), S(40));
 	PageText(dc, ID_GAMESTATUS, g_fBody, g_gameOk ? C_GOLD : C_TEXT, SCR_X, FIELD_Y + 58, SCR_W, SCR_BOT + 18 - FIELD_Y - 58);
 
-	PageText(dc, ID_DESTNOTE, g_fBody, C_MUTED, SCR_X, FIELD_Y + 58, SCR_W, 0);
+	PageText(dc, ID_DESTHINT, g_fSmall, C_MUTED, SCR_X, FIELD_Y + 46, FIELD_W, 0);   // one line under the box
+	PageText(dc, ID_DESTNOTE, g_fBody, C_MUTED, SCR_X, FIELD_Y + 72, SCR_W, 0);
+	PageText(dc, ID_DESTDRIVES, g_fBody, C_MUTED, SCR_X, FIELD_Y + 154, SCR_W, 0);   // below a note of up to three lines
 	PageText(dc, ID_FWNOTE, g_fBody, C_MUTED, SCR_X, 264, SCR_W, 0);
 	PageText(dc, ID_CLASSICT, g_fSmall, C_MUTED, OPT_X + 32, 228, OPT_W - 32, 44);
 	PageText(dc, ID_BOTHT, g_fSmall, C_MUTED, OPT_X + 32, 324, OPT_W - 32, 44);
@@ -1838,6 +1920,7 @@ static void RenderAll(const wchar_t* dir)
 		{ L"setup-removed-settings", P_DONE, M_UNINSTALL, V_SETTINGS },
 	};
 	SkinLintStart(dir);
+	g_fakeDrives = TRUE;
 	wcscpy_s(g_inst, MAX_PATH, L"C:\\Users\\Player\\Games\\Battle Lab");
 	for (int i = 0; i < (int)(sizeof k / sizeof k[0]); i++) {
 		wchar_t path[MAX_PATH], buf[600];
@@ -2008,13 +2091,15 @@ static LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		case ID_DISCORD: ShellExecuteW(hwnd, L"open", GEN_DISCORD_URL, NULL, NULL, SW_SHOWNORMAL); break;
 		case ID_PLAYNOW: InvalidateRect(Ctl(ID_NEXT), NULL, FALSE); break;   // the big button reads PLAY or FINISH
 		case ID_GAMEBROWSE: {
-			wchar_t p[MAX_PATH];
-			if (BrowseFolder(Tr(L"Pick your Yuri's Revenge folder (the one with gamemd.exe)"), p)) { SetWindowTextW(Ctl(ID_GAMEPATH), p); ValidateGame(); }
+			wchar_t p[MAX_PATH], box[MAX_PATH];
+			FieldPath(ID_GAMEPATH, box);
+			if (BrowseFolder(Tr(L"Pick your Yuri's Revenge folder (the one with gamemd.exe)"), box, FALSE, p)) { SetWindowTextW(Ctl(ID_GAMEPATH), p); ValidateGame(); }
 			break;
 		}
 		case ID_DESTBROWSE: {
-			wchar_t p[MAX_PATH];
-			if (BrowseFolder(Tr(L"Pick a folder for Battle Lab"), p)) {
+			wchar_t p[MAX_PATH], box[MAX_PATH];
+			FieldPath(ID_DESTPATH, box);
+			if (BrowseFolder(Tr(L"Pick a folder for Battle Lab"), box, TRUE, p)) {
 				wchar_t full[MAX_PATH];
 				if (PathPrintf(full, MAX_PATH, L"%s\\Battle Lab", p)) SetWindowTextW(Ctl(ID_DESTPATH), full);
 				else SetWindowTextW(Ctl(ID_DESTNOTE), DEST_TOO_LONG);
@@ -2172,12 +2257,30 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdLine, int show)
 			Say(DestNeedsOwnFolder(argv[i + 1]) ? L"DEST own=1" : L"DEST own=0", MB_ICONINFORMATION);
 			return 0;
 		}
+		// --selftest-drives real|fake (test mode): "DRIVES <the folder page's free-space line>", this PC's drives or
+		// --render's made-up ones (board s5mdmdwx1vdwwx6a0m2u).
+		if (i + 1 < argc && wcscmp(argv[i], L"--selftest-drives") == 0 && TestMode()) {
+			wchar_t drives[700], line[720];
+			g_fakeDrives = wcscmp(argv[i + 1], L"fake") == 0;
+			DriveSpaceText(drives, 700);
+			swprintf_s(line, 720, L"DRIVES %s", drives);
+			Say(line, MB_ICONINFORMATION);
+			return 0;
+		}
 		// --selftest-firewall EXE (test mode): "FIREWALL allow=0|1 block=0|1 ours=0|1", the rules Setup sees for EXE (only looks).
 		if (i + 1 < argc && wcscmp(argv[i], L"--selftest-firewall") == 0 && TestMode()) {
 			wchar_t line[64];
 			int f = FirewallLook(argv[i + 1]);
 			if (f < 0) wcscpy_s(line, 64, L"FIREWALL unknown");
 			else swprintf_s(line, 64, L"FIREWALL allow=%d block=%d ours=%d", !!(f & FW_ALLOW), !!(f & FW_BLOCK), !!(f & FW_OURS));
+			Say(line, MB_ICONINFORMATION);
+			return 0;
+		}
+		// --selftest-browse TEXT [up] (board bug-setup-browse-opens-elsewhere): "BROWSE [<the folder the picker opens at>]".
+		if (i + 1 < argc && wcscmp(argv[i], L"--selftest-browse") == 0 && GetEnvironmentVariableW(L"YRQOL_TEST_OFFSCREEN", off, 4)) {
+			wchar_t at[MAX_PATH], line[MAX_PATH + 16];
+			BrowseStart(argv[i + 1], i + 2 < argc && wcscmp(argv[i + 2], L"up") == 0, at);
+			swprintf_s(line, MAX_PATH + 16, L"BROWSE [%s]", at);
 			Say(line, MB_ICONINFORMATION);
 			return 0;
 		}

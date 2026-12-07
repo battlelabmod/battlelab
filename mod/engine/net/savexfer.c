@@ -123,6 +123,10 @@ enum { ST_RECEIVING = 0, ST_OK = 1, ST_FAILED = 2, ST_BUSY = 3 };
 enum { V_DROPPED = 1, V_ENDED = 2, V_HEARD = 3 };
 #define SX_ASK_MS 1000         /* a restarted game asks again */
 #define SX_JOIN_MS 5000        /* a receiver besides the asker that has not answered the offer by then is left out */
+#define SX_STALL_MS 30000      /* ... and one that answered but has taken the save no further for this long (board
+                                  bug-rejoin-saves-modified-left: a hung game, or a modified one that stalls on purpose,
+                                  kept everyone waiting SX_GIVE_UP_MS, then the honest save was given up). Longer than
+                                  SX_HOLD_ASK_MS: an honest receiver that holds a whole save back says FAILED by then. */
 #define SX_EXPECT_MAX 8
 #define SX_TURN_MS 6000        /* the savers' turns, as our Phobos takes its own (NetRejoin.cpp, AskPoll) */
 #define SX_GAP_MS 15000        /* after a save that did not arrive, Drop stays open this long (its RetryGapMs) */
@@ -189,6 +193,8 @@ typedef struct {
 	DWORD lastOffer, lastProgress, lastGo;
 	DWORD lastHeard;        /* its last answer (on_ack) */
 	DWORD joinAt;           /* optional: SX_JOIN_MS counts from here */
+	uint32_t best;          /* optional: the most it ever said it has (base goes back to 0 when it goes quiet) ... */
+	DWORD advancedAt;       /* ... and when that last grew, or it first answered: SX_STALL_MS counts from here */
 } sx_peer;
 
 static struct {
@@ -660,17 +666,22 @@ static void on_ack(uint32_t from, const uint8_t* b, int len)   /* caller holds g
 	if (p->optional && p->status == ST_RECEIVING && b[8] == ST_BUSY) {   /* busy with another save: offered again until SX_JOIN_MS */
 		if (p->started) {   /* ... which took the place of ours */
 			p->started = 0;
-			p->base = p->next = 0;
+			p->base = p->next = p->best = 0;
 			p->joinAt = GetTickCount();
 		}
 		return;
 	}
+	if (!p->started) p->advancedAt = GetTickCount();
 	p->started = 1;
 	p->lastHeard = GetTickCount();
 	p->said = next;
 	if (next > p->base && next <= g_tx.chunks) {
 		p->base = next;
 		p->lastProgress = GetTickCount();
+	}
+	if (next > p->best && next <= g_tx.chunks) {
+		p->best = next;
+		p->advancedAt = GetTickCount();
 	}
 	if (b[8] != ST_RECEIVING && p->status == ST_RECEIVING) {
 		p->status = b[8];
@@ -902,6 +913,13 @@ static DWORD WINAPI tx_worker(LPVOID unused)
 					   load's first wait then waits for them like any silent player, and Drop is the way past */
 					p->left = 1;
 					LOG("save: a player did not answer the offer within %d s: the save goes on without them", SX_JOIN_MS / 1000);
+					continue;
+				}
+				if (p->optional && p->started && p->status == ST_RECEIVING && !g_tx.go && now - p->advancedAt > SX_STALL_MS) {
+					/* answered, then stopped taking it (a hung game, or a modified one stalling on purpose): the others
+					   load without them, and the load's first wait treats them like any silent player (Drop) */
+					p->left = 1;
+					LOG("save: a player took the save no further for %d s: it goes on without them", SX_STALL_MS / 1000);
 					continue;
 				}
 				if (p->status == ST_RECEIVING) {

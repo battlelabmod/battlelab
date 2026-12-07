@@ -125,10 +125,20 @@ assert.equal(dc.calls[0].url, "https://discord.com/api/v10/channels/c1/messages/
 const ended = dc.calls[0].body;
 assert.equal(ended.flags, 1 << 15);
 assert.equal(ended.components[0].accent_color, 0xc4210f);
-assert.match(text(ended), /^## Battle Lab game open \(ended\)\nHost: <@42>$/);
+assert.match(text(ended), /^## Battle Lab game \(ended\)\nHost: <@42>$/, "an ended /host card isn't 'game open (ended)'");
 assert.equal(parts(ended).find((c) => c.type === 1), undefined, "no Join button");
 assert.doesNotMatch(JSON.stringify(ended), /7K3Q|join\.battlelab\.games\/[0-9A-Z]/, "no Room Code, no join link");
 assert.match(JSON.stringify(ended), /Room Code removed after 60 minutes/);
+// In every language an ended /host card drops "open" (its "game" title + "ended"); a Join-button card keeps its title.
+for (const lang of Object.keys(TEXTS)) {
+  const lkv = fakeKV(), ldc = fakeDiscord(), g = lang === "en" ? {} : { g: lang };
+  await lkv.put(cardKey(T0, "c1", "1"), "", { metadata: { t: TEXTS[lang].gameOpen, l: ["Host: <@42>"], ...g } });
+  await lkv.put(cardKey(T0 + 1, "c1", "2"), "", { metadata: { t: "Custom title", l: [], ...g } });
+  await expireCards({ ...env, CARDS: lkv }, ldc, T0 + 61 * 60000);
+  const want = TEXTS[lang].ended.replace("{title}", TEXTS[lang].game);
+  assert.equal(text(ldc.calls[0].body).split("\n")[0], `## ${want}`, `${lang}: ended /host card title`);
+  assert.equal(text(ldc.calls[1].body).split("\n")[0], `## ${TEXTS[lang].ended.replace("{title}", "Custom title")}`, `${lang}: other title kept`);
+}
 assert.equal(kv.m.size, 1, "edited card forgotten, the newer one kept");
 // The newer card: Discord rate limit -> kept for the next run; then a deleted message (404) -> forgotten.
 out = await expireCards(env, fakeDiscord(429), T0 + 95 * 60000);
@@ -316,7 +326,7 @@ assert.equal(await linkState(C, q(buttons(dc.calls[0].body)[0].url), lenv), "ope
 const kvFull = { ...fakeKV(), async put() { throw new Error("KV put() limit exceeded for the day"); } };
 r = await body(await postCard(hostI, cardFor(hostI, links), { ...lenv, CARDS: kvFull }, fakeDiscord(), T0));
 assert.equal(r.data.flags, 64);
-assert.match(r.data.content, /^Posted, but Rally Point couldn't note the card down, so the Room Code stays on it: delete the card when your game is over\. The Join button stops working after 60 minutes\.$/);
+assert.match(r.data.content, /^Posted, but Rally Point couldn't note the card down, so the Room Code stays on it\. When your game is over, a moderator can delete the card\. The Join button stops working after 60 minutes\.$/);
 r = await body(await postCard(hostI, cardFor(hostI), { DISCORD_BOT_TOKEN: "tok" }, fakeDiscord(), T0));
 assert.match(r.data.content, /^Posted, but/, "no KV binding: same honest reply");
 
@@ -482,7 +492,7 @@ assert.equal(parseCode(undefined), null);
   assert.equal(rr.data.content, tr("pl", "posted", { min: 60 }));
   assert.equal(buttons(ldc.calls[0].body)[0].label, TEXTS.ru.join);
   await expireCards(lenv, ldc, T0 + 61 * 60000);
-  assert.match(text(ldc.calls[1].body), new RegExp(`^## ${TEXTS.ru.gameOpen} \\(завершена\\)\nХост: <@42>$`));
+  assert.match(text(ldc.calls[1].body), new RegExp(`^## ${TEXTS.ru.game} \\(завершена\\)\nХост: <@42>$`));
   const bad = await body(handleInteraction({ type: 2, locale: "fr", data: { name: "host", options: [] } }));
   assert.equal(bad.data.content, TEXTS.fr.badCode);
   const page = await worker.fetch(new Request("https://join.battlelab.games/ABCD-EFGH-JKMN", { headers: { "Accept-Language": "ru" } }), {});
