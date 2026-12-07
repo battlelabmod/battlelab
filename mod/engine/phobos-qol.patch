@@ -2193,7 +2193,7 @@ index 49595a0..30e8801 100644
  
 diff --git a/src/QoL/BuildMode.cpp b/src/QoL/BuildMode.cpp
 new file mode 100644
-index 0000000..90780d6
+index 0000000..43bfbff
 --- /dev/null
 +++ b/src/QoL/BuildMode.cpp
 @@ -0,0 +1,970 @@
@@ -9647,7 +9647,7 @@ index 0000000..e99948d
 +}
 diff --git a/src/QoL/GroupBar.cpp b/src/QoL/GroupBar.cpp
 new file mode 100644
-index 0000000..29ac0c9
+index 0000000..bb7f091
 --- /dev/null
 +++ b/src/QoL/GroupBar.cpp
 @@ -0,0 +1,792 @@
@@ -20251,7 +20251,7 @@ index 0000000..b753f93
 +}
 diff --git a/src/QoL/QoL.cpp b/src/QoL/QoL.cpp
 new file mode 100644
-index 0000000..0e5f1da
+index 0000000..46c78e2
 --- /dev/null
 +++ b/src/QoL/QoL.cpp
 @@ -0,0 +1,1709 @@

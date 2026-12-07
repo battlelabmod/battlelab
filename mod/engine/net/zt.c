@@ -528,6 +528,20 @@ int zt_member_ping(uint32_t vaddr, int* rttMs, int* path)
 	return found;
 }
 
+/* Milliseconds since this member's last frame of any kind (pings every 2 s, keepalives every 3 s), -1 = not a member.
+   Board bug-online-joiner-no-host-packets: a member whose PC we still hear but whose game sends nothing has a stalled
+   game, not a lost connection. */
+long zt_member_heard_ms(uint32_t vaddr)
+{
+	long ms = -1;
+	if (!g_state) return -1;
+	EnterCriticalSection(&g_mlock);
+	for (int i = 0; i < g_nmembers; i++)
+		if (g_members[i].vaddr == vaddr) { ms = (long)(GetTickCount() - g_members[i].lastSeen); break; }
+	LeaveCriticalSection(&g_mlock);
+	return ms;
+}
+
 uint64_t zt_member_node(uint32_t vaddr)
 {
 	uint64_t node = 0;

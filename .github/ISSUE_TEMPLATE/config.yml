@@ -1,1 +1,8 @@
 blank_issues_enabled: false
+contact_links:
+  - name: Questions and finding players
+    url: https://discord.gg/TG6HVXkEpw
+    about: Not a bug? Ask in the Battle Lab Discord.
+  - name: Security problem
+    url: https://github.com/battlelabmod/battlelab/security/advisories/new
+    about: Report it privately, not as a public issue.

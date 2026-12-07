@@ -324,15 +324,21 @@ static void kick_follow_recv(uint32_t src, uint16_t port, const char* buf, int l
    after our accept (2-3 s on our PCs, over 6 s on a friend's): it acks cmd 7, then sends nothing, and was dropped.
    So a joiner that hasn't sent a room packet yet (a lobby packet; its acks don't count) is never dropped in the first
    JOINER_GRACE_MS after the accept. Once it sends one, or the grace is over, the JOINER_SILENT_MS rule applies: a
-   joiner whose game hangs or dies while it loads is dropped after 30 s. */
+   joiner whose game hangs or dies while it loads is dropped after 30 s.
+   Board bug-online-joiner-no-host-packets: a friend's game stalled for ~30 s after the accept, sent one room packet,
+   and stalled again; dropped 6 s later although ZeroTier still heard its PC every few seconds. Online, a joiner whose
+   PC zt.c heard within MEMBER_ALIVE_MS has a stalled game, not a lost connection: it is kept until its game has been
+   quiet for JOINER_STALLED_MS. One whose ZeroTier frames stopped too still goes after JOINER_SILENT_MS. */
 #define JOINER_DROPPED_MSG "YQDROP"
 #define JOINER_GRACE_MS 30000
 #define JOINER_SILENT_MS 6000
+#define JOINER_STALLED_MS 30000
+#define MEMBER_ALIVE_MS 5000
 static void lobby_build(unsigned char* p, unsigned cmd, const char* name, const wchar_t* text);
 static unsigned chat_room_id(void);
 static void put_lobby(uint32_t from, unsigned cmd, const char* name, const wchar_t* text);
 #define MAX_JOINERS 8
-static struct { uint32_t addr; uint16_t port; char name[16]; DWORD heard; DWORD accepted; int inRoom; } g_joiners[MAX_JOINERS];
+static struct { uint32_t addr; uint16_t port; char name[16]; DWORD heard; DWORD accepted; int inRoom; int stallSaid; } g_joiners[MAX_JOINERS];
 static int g_njoiners;
 static struct { uint32_t addr; char name[16]; } g_asking[MAX_JOINERS];   /* asked to join (cmd 6), not answered yet */
 static int g_nasking;
@@ -366,6 +372,7 @@ static void joiners_send(uint32_t dst, const char* buf, int len)
 			if (g_asking[a].addr == dst) { memcpy(g_joiners[k].name, g_asking[a].name, 16); break; }
 		g_joiners[k].heard = g_joiners[k].accepted = GetTickCount();
 		g_joiners[k].inRoom = 0;
+		g_joiners[k].stallSaid = 0;
 	}
 	else if (cmd == 8 && lobby_removed(buf, len)) {
 		int i = joiner_find(dst);
@@ -407,6 +414,10 @@ static void joiners_recv(SOCKET s, uint32_t src, uint16_t port, const char* buf,
 		g_joiners[i].inRoom = 1;
 		DWORD const t = GetTickCount() - g_joiners[i].accepted;
 		if (t > JOINER_SILENT_MS) logf_("lobby: a joiner's first room packet came %lu ms after the accept (kept by the grace)", (unsigned long)t);
+	}
+	if (g_joiners[i].stallSaid) {
+		g_joiners[i].stallSaid = 0;
+		logf_("lobby: the joiner's game is back after %lu ms without a packet", (unsigned long)(GetTickCount() - g_joiners[i].heard));
 	}
 	g_joiners[i].heard = GetTickCount();
 	g_joiners[i].port = port;
@@ -464,8 +475,13 @@ static void host_silent_check(DWORD now, DWORD gap)
 static void joiners_check(void)
 {
 	DWORD const now = GetTickCount();
-	DWORD const gap = now - g_lastNetCall;
+	DWORD const prev = g_lastNetCall;
+	DWORD const gap = now - prev;
 	g_lastNetCall = now;
+	/* Board bug-online-joiner-no-host-packets: always logged (no YRQOL_NETLOG needed), while we host or are in a room,
+	   so a player's log tells a stalled game from lost packets. */
+	if (prev && gap > 3000 && (g_njoiners || g_kickHost || g_roomHost))
+		logf_("net: our game didn't call the network for %lu ms", (unsigned long)gap);
 	host_silent_check(now, gap);
 	if (!g_njoiners) return;
 	if (gap > 1500) {   /* the game wasn't listening: nobody's silence counts from that gap */
@@ -475,15 +491,28 @@ static void joiners_check(void)
 	char env[16];
 	DWORD limit = JOINER_SILENT_MS;
 	if (GetEnvironmentVariableA("YRQOL_TEST_JOINER_SILENT_MS", env, sizeof env) > 0) limit = (DWORD)atoi(env);
+	DWORD stalled = JOINER_STALLED_MS;
+	if (GetEnvironmentVariableA("YRQOL_TEST_JOINER_STALLED_MS", env, sizeof env) > 0) stalled = (DWORD)atoi(env);
 	for (int i = g_njoiners - 1; i >= 0; i--) {
-		if (now - g_joiners[i].heard <= limit) continue;
+		DWORD const quiet = now - g_joiners[i].heard;
+		if (quiet <= limit) continue;
 		if (!g_joiners[i].inRoom && now - g_joiners[i].accepted <= JOINER_GRACE_MS) continue;   /* still building its Join screen */
+		long const pcHeard = g_zt ? zt_member_heard_ms(ntohl(g_joiners[i].addr)) : -1;
+		if (pcHeard >= 0 && pcHeard <= MEMBER_ALIVE_MS && quiet <= stalled) {   /* its PC is there: its game stalls */
+			if (!g_joiners[i].stallSaid) {
+				g_joiners[i].stallSaid = 1;
+				logf_("lobby: a joiner's game has sent nothing for %lu ms, but ZeroTier still hears its PC: kept up to %lu ms",
+					(unsigned long)quiet, (unsigned long)stalled);
+			}
+			continue;
+		}
 		uint32_t const addr = g_joiners[i].addr;
 		uint16_t const port = g_joiners[i].port;
 		char name[16];
 		memcpy(name, g_joiners[i].name, 16);
 		joiner_drop(i);
-		logf_("lobby: a joiner went silent: dropped from our room");
+		logf_("lobby: a joiner went silent: dropped from our room (its game quiet %lu ms, its PC %s)", (unsigned long)quiet,
+			pcHeard < 0 ? "not a ZeroTier member" : pcHeard <= MEMBER_ALIVE_MS ? "still heard" : "quiet too");
 		int k = 0;
 		for (int j = 1; j < 4; j++) if (g_lostAt[j] < g_lostAt[k]) k = j;
 		memcpy(g_lostNames[k], name, 16);

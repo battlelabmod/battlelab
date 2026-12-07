@@ -2,6 +2,11 @@
 
 What changed in each Battle Lab release, for players. Online play needs everyone on the same version.
 
+## 0.1.2 (2026-12-06)
+
+### Fixed
+- Online rooms: a friend whose game stalls for a while in the room (a slow PC) is no longer dropped after 6 seconds while their PC is still connected; the host now waits up to 30 seconds for their game to answer again.
+
 ## 0.1.1 (2026-12-06)
 
 ### Fixed

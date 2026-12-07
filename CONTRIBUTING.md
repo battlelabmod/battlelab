@@ -4,7 +4,7 @@ Thanks for your interest. Battle Lab is a small project with one maintainer. The
 
 ## Bug reports and ideas: always welcome
 
-Open an [issue](../../issues/new/choose) using the bug report or idea form. For a crash, attach the zip from **Save Report** in the crash dialog. Never post a Room Code.
+Open an [issue](../../issues/new/choose) using the bug report or idea form. For a crash, attach the zip from **Save Report** in the crash dialog. Never post your Friend Code. A security problem goes in a private report instead: see [SECURITY.md](SECURITY.md).
 
 ## What fits the mod
 
@@ -23,7 +23,7 @@ Collaborators:
 
 - Follow [docs/DEVELOPING.md](docs/DEVELOPING.md) to build and run the mod from a dev copy.
 - Engine changes go in through `src/phobos` and `scripts/build-phobos.ps1 -ExportPatch` (`mod/engine/phobos-qol.patch`), display changes through `src/cnc-ddraw`.
-- Add or update a test for what you changed and run it (`& scripts/run-tests.ps1 -Changed`). See [tests/README.md](tests/README.md).
+- Say how you tested what you changed (the automated tests are part of the development copy only).
 - Never commit game files: the repo holds no Westwood or EA assets.
 - By contributing, you agree your contribution is licensed under the [GNU GPL version 3](LICENSE), like the rest of Battle Lab.
 

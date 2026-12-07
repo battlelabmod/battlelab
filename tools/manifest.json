@@ -141,7 +141,7 @@
       "sha256": "B9BBBB3ACECE000CBEEC994F856649354E52C773807841E78908374B24D658FD",
       "size": 119467219,
       "version": "9.1-essentials_build-www.gyan.dev",
-      "localExe": "E:\\Games\\Battle Lab\\Tools\\ffmpeg\\ffmpeg-9.1-essentials_build\\bin\\ffmpeg.exe",
+      "localExe": "C:\\Games\\Battle Lab\\Tools\\ffmpeg\\ffmpeg-9.1-essentials_build\\bin\\ffmpeg.exe",
       "license": "GPL v3 build (gyan.dev essentials); a dev tool only, never shipped to players",
       "required": false,
       "why": "Turns the game's recorded frames into the website's video loops (product's download approval in chat 2026-11-30, ticket site-loop-capture; PIN.txt next to the unpacked copy). scripts/make-loop.py runs it from localExe, or from YRQOL_FFMPEG. Not fetched or installed by setup."
@@ -151,7 +151,7 @@
       "npm": "wrangler@4.169.1",
       "resolved": "https://registry.npmjs.org/wrangler/-/wrangler-4.169.1.tgz",
       "integrity": "sha512-V2XvOUONI3I8jJsH0t6euX9Y0EwnyjAJHdhvaxrA3COcg57kOQTdQcFa0rnzRbKtHlcwtUiJuXrA8Ow4c3odug==",
-      "localDir": "E:\\Games\\Battle Lab\\Tools\\wrangler",
+      "localDir": "C:\\Games\\Battle Lab\\Tools\\wrangler",
       "license": "MIT OR Apache-2.0 (Cloudflare); a dev tool only, never shipped to players",
       "required": false,
       "why": "Deploys the website (site/) to Cloudflare (product's download approval in chat 2026-11-30, ticket 7auu9f8q3lcxn6t6rnye). Installed with npm --save-exact outside the repo (package-lock.json there pins every dependency); docs/WEBSITE.md."

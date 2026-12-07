@@ -7,7 +7,7 @@
   & scripts/record-lang-loops.ps1 -Lang de,fr -Loops '9t','9i','9f','9u'   # quoted: PowerShell reads a bare 9u as the number 9
 #>
 param([string[]]$Lang = @('de', 'fr', 'ko', 'zh'), [string[]]$Loops = @('9t', '9i', '9f', '9u'),
-      [string]$Games = 'C:\BattleLab-lang', [string]$GameDir = 'E:\Games\Battle Lab\Game')
+      [string]$Games = 'C:\BattleLab-lang', [string]$GameDir = 'C:\Games\Battle Lab\Game')
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path $PSScriptRoot -Parent
 $folder = @{ de = 'german'; fr = 'french'; ko = 'koreana'; zh = 'tchinese' }

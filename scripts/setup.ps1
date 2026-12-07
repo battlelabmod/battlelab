@@ -11,7 +11,7 @@
 [CmdletBinding()]
 param(
   [string]$SteamDir = 'E:\Games\Steam\steamapps\common\Command & Conquer Red Alert II',
-  [string]$DevDir   = 'E:\Games\Battle Lab\Game',
+  [string]$DevDir   = 'C:\Games\Battle Lab\Game',
   [switch]$Fetch,
   [switch]$Install,
   [switch]$Apply,

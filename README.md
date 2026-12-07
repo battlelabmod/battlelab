@@ -43,7 +43,7 @@ Setup copies the game into a new `Battle Lab` folder (`%USERPROFILE%\Games\Battl
 - A **QoL Settings** page under Options and in the in-game menu (Game Controls) turns each feature on or off. The in-game menu also has the main menu's options, key bindings included.
 - A new **Keyboard** page to find and rebind commands.
 
-The full list, with what each change does and why, is in [docs/GAME-MECHANICS.md](docs/GAME-MECHANICS.md).
+Every change, version by version, is in the [changelog](CHANGELOG.md).
 
 ## New hotkeys
 

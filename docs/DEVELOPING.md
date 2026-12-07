@@ -2,7 +2,7 @@
 
 How to build Battle Lab from source, run it from a dev copy and test it. Players don't need any of this: see the [README](../README.md).
 
-Your Steam install is only read. The mod runs from a separate dev copy (default `E:\Games\Battle Lab\Game`; pass `-DevDir` to the scripts to use another folder).
+Your Steam install is only read. The mod runs from a separate dev copy (default `C:\Games\Battle Lab\Game`; pass `-DevDir` to the scripts to use another folder).
 
 ## Stack (pinned in `tools/manifest.json`)
 
@@ -36,20 +36,16 @@ mod/installer/        the player installer (Win32)
 scripts/skirmish.ps1  launch straight into a skirmish
 scripts/yrbot.py      test driver: mouse/keyboard input; screenshots come from the game's own frame buffer
 scripts/run-tests.ps1 runs tests/*.yrt, one fresh game each -> tests/out/<time>/report.md
-docs/QOL-PLAN.md      feature roadmap
-docs/GAME-MECHANICS.md how the game works, what the mod changes, hotkeys
-docs/ENGINE-NOTES.md  engine, display, installer and performance notes
-docs/MULTIPLAYER-ONLINE.md  online play: design of record and implementation notes
 ```
 
 ## Build and run
 
 ```powershell
-pwsh scripts/setup.ps1 -Fetch -Install    # once: downloads tools, builds the dev copy (E:\Games\Battle Lab\Game)
+pwsh scripts/setup.ps1 -Fetch -Install    # once: downloads tools, builds the dev copy (C:\Games\Battle Lab\Game)
 pwsh scripts/build-phobos.ps1             # our Phobos build (needs VS 2022 Build Tools)
 pwsh scripts/build-cnc-ddraw.ps1          # our cnc-ddraw build
 pwsh scripts/setup.ps1 -Apply             # after building or editing anything in mod/
-& "E:\Games\Battle Lab\Game\Battle Lab.exe"     # launch to the main menu (Play.cmd works too, with a console window)
+& "C:\Games\Battle Lab\Game\Battle Lab.exe"     # launch to the main menu (Play.cmd works too, with a console window)
 pwsh scripts/skirmish.ps1                 # skip the menus: straight into the test skirmish
 ```
 
@@ -70,7 +66,7 @@ pwsh scripts/package-release.ps1          # -> dist/BattleLab-Setup.exe (~27 MB)
 
 The installer holds only Battle Lab's files, the third-party tools it runs on and a private Python for the install step: no game file, test, doc or yrbot. It finds Yuri's Revenge (Steam libraries, EA app / Origin, CD registry keys and folders) or asks for the folder, copies the game into a new `Battle Lab` folder, builds the INIs and art from the player's own MIX files (`scripts/install_apply.py` with mix.py / makeart.py), applies the chosen controls preset (`mod/files/QoLPresets.ini`) and makes shortcuts. It needs no admin rights; the setup itself then adds one Windows Firewall rule behind one admin confirmation (ENGINE-NOTES "Installer and icon"). Check the install step alone: `python -I scripts/install_apply.py selftest`, `... check --game DIR`.
 
-**Before a public release:** set `release.sourceUrl` in `tools/manifest.json` (the GPL needs the source address in the shipped licences file), add the version's entry to [CHANGELOG.md](../CHANGELOG.md), bump `mod/VERSION`, then tag the release `v` + `mod/VERSION` and upload `BattleLab-Setup.exe`, its `.sha256` and its `.sig` under those exact names. The `.sig` can only be made on the PC that holds the release key (`pwsh scripts/release-key.ps1 -Check`; [ENGINE-NOTES.md](ENGINE-NOTES.md) "Launcher", Release signing); launchers refuse an update without it.
+**Before a public release:** set `release.sourceUrl` in `tools/manifest.json` (the GPL needs the source address in the shipped licences file), add the version's entry to [CHANGELOG.md](../CHANGELOG.md), bump `mod/VERSION`, then tag the release `v` + `mod/VERSION` and upload `BattleLab-Setup.exe`, its `.sha256` and its `.sig` under those exact names. The `.sig` can only be made on the PC that holds the release key (`pwsh scripts/release-key.ps1 -Check`); launchers refuse an update without it.
 
 ## GitHub repository settings (once, when the repo is created)
 
@@ -89,7 +85,7 @@ pwsh scripts/run-tests.ps1                # all tests (takes over mouse + keyboa
 & scripts/run-tests.ps1 -Only '08'        # one test; -Smoke, -Area scroll
 ```
 
-Everything about tests is in [tests/README.md](../tests/README.md). Read [GAME-MECHANICS.md](GAME-MECHANICS.md) before writing one.
+The tests and their driver are part of the development copy only; the public copy leaves them out.
 
 ## Working on the project
 

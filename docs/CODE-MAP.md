@@ -1,6 +1,6 @@
 # Code map: a reviewer's guide to Battle Lab
 
-Where each part of Battle Lab lives, how the parts fit together, and how to read the code that is stored as patches. For building and running, see [DEVELOPING.md](DEVELOPING.md); for what the game does, [GAME-MECHANICS.md](GAME-MECHANICS.md).
+Where each part of Battle Lab lives, how the parts fit together, and how to read the code that is stored as patches. For building and running, see [DEVELOPING.md](DEVELOPING.md).
 
 ## Things to know before reading
 
@@ -33,7 +33,7 @@ The shared declarations are in `QoL.h`; `QoL.cpp` holds the idle-factory readout
 | Area | Files |
 |---|---|
 | Camera and scrolling | `SmoothScroll.cpp`, `ScrollSpeed.cpp` (edge-scroll speed independent of game speed), `Zoom.cpp`, `ScrollDiag.cpp` (developer log) |
-| Controls and selection | `BuildMode.cpp` ("Modern" grid controls), `ShiftQueue.cpp` (Shift+click queues orders; design in [SHIFTQUEUE-DESIGN.md](SHIFTQUEUE-DESIGN.md)), `GroupDoubleClick.cpp`, `src/Commands/CycleTypeSelection.cpp` and `CycleSelection.cpp` (backported from a newer Phobos), `src/Commands/SelectCaptured.cpp` |
+| Controls and selection | `BuildMode.cpp` ("Modern" grid controls), `ShiftQueue.cpp` (Shift+click queues orders), `GroupDoubleClick.cpp`, `src/Commands/CycleTypeSelection.cpp` and `CycleSelection.cpp` (backported from a newer Phobos), `src/Commands/SelectCaptured.cpp` |
 | HUD | `GroupBar.cpp` (control-group bar), `HudScale.cpp`, `MessageHistory.cpp`, `DefenseRange.cpp`, `UiAnimSpeed.cpp`, `BuildingAnimSpeed.cpp` |
 | Menus | `SettingsMenu.cpp` (QoL Settings page), `KeyboardMenu.cpp` (Keyboard page), `MenuKit.h` (the pieces both pages share), `MainMenu.cpp`, `EscapeBack.cpp` (Esc = back), `MenuDpi.cpp`, `FactionTheme.cpp`, `CustomizeBattle.cpp`, `GameSpeedLabel.cpp`, `Lang.cpp` (our menu texts in the game's language; the table is `Lang.g.h`, made by `scripts/menu-lang.py` from `mod/lang/*.json`) |
 | Skirmish setup | `SkirmishObserver.cpp`, `SkirmishStartSpots.cpp` |
@@ -43,8 +43,6 @@ The shared declarations are in `QoL.h`; `QoL.cpp` holds the idle-factory readout
 | Multiplayer match | `Reconnect.cpp` (a drop pauses the match; Drop after a wait), `NetRejoin.cpp` (rejoin after a crash), `NetTiming.cpp` (input delay), `NetNotice.cpp` (messages from the network layer), `ModVersion.cpp` (version check between players; the version is `Version.g.h`, made from `mod/VERSION`), `NetMapBlock.cpp` (a joiner never takes a map file from the host) |
 | Crash reports | `CrashReport.cpp`, plus changes to `src/Misc/ExceptionHandler.*` (the crash dialog's Save Report) |
 | Developer and test support | `EvaLog.cpp` (test log of EVA lines), `PerfDiag.cpp` (frame-time log). Both are off unless a test switch is set |
-
-Design of record for everything multiplayer: [MULTIPLAYER-ONLINE.md](MULTIPLAYER-ONLINE.md); one line per feature on how it behaves in a network match: [MULTIPLAYER.md](MULTIPLAYER.md). Engine techniques (hooks, menus, display, performance): [ENGINE-NOTES.md](ENGINE-NOTES.md).
 
 ## Network layer (`mod/engine/net/`)
 
@@ -60,7 +58,7 @@ The game talks to other PCs through Windows sockets; our `wsock32.dll` sits in b
 
 ## Display layer (cnc-ddraw patch)
 
-Borderless fullscreen by default, Alt+Enter for a resizable window, menus kept scaled with clicks landing on the right controls, plus the frame capture the tests use. The changes are spread over cnc-ddraw's own files (`src/dd.c`, `src/wndproc.c`, `src/mouse.c`, `src/screenshot.c`, ...); settings are in [`mod/overlays/ddraw.ini`](../mod/overlays/ddraw.ini). Background: [ENGINE-NOTES.md](ENGINE-NOTES.md) "Menus and dialogs".
+Borderless fullscreen by default, Alt+Enter for a resizable window, menus kept scaled with clicks landing on the right controls, plus the frame capture the tests use. The changes are spread over cnc-ddraw's own files (`src/dd.c`, `src/wndproc.c`, `src/mouse.c`, `src/screenshot.c`, ...); settings are in [`mod/overlays/ddraw.ini`](../mod/overlays/ddraw.ini).
 
 ## Installer and launcher
 
@@ -83,14 +81,13 @@ Borderless fullscreen by default, Alt+Enter for a resizable window, menus kept s
 | Set up a dev copy | `setup.ps1` (fetch, install, apply), `mix.py` (reads the game's MIX archives), `makeart.py` (our sidebar art), `pick-resolution.ps1` |
 | Build | `build-phobos.ps1`, `build-cnc-ddraw.ps1`, `build-net.ps1`, `build-gamerec.ps1`, `chatfilter-words.py`, `menu-lang.py`, `skin-gen.ps1`, `neutral-drive.ps1` (builds run from a spare drive letter, so this PC's folder names stay out of the DLLs) |
 | Run | `skirmish.ps1` (straight into a skirmish from `mod/spawn/*.ini`) |
-| Release | `bump-version.py` ([VERSIONING.md](VERSIONING.md)), `package-release.ps1`, `package-linux.ps1`, `discord-release.py`, `patreon-release.py`, `public-snapshot.py` |
-| Diagnostics | `perfsample.py`, `perf-summary.py`, `threaddump.py`, `syhooks.py`, `dlgdump.py`, `wavscan.py`, `imgshift.py`, `check-removed-checks.py` (commit hook: a commit that drops test checks must say why; its offline check is `check-removed-checks-check.py`) |
-| Player reports | `report-form.py`, `report-reader-guard.py` (a player's report is read by a locked-down reader that can only fill in a form) |
+| Release | `bump-version.py`, `package-release.ps1`, `package-linux.ps1`, `public-snapshot.py` |
+| Diagnostics | `perfsample.py`, `perf-summary.py`, `threaddump.py`, `syhooks.py`, `dlgdump.py`, `wavscan.py`, `imgshift.py` |
 | Website media | `make-loop.py`, `make-window-loop.py`, `make-rallypoint-loop.py`, `make-colors-pair.py`, `make-launcher-pictures.py`, `record-lang-loops.ps1` and `game-language.ps1` (the game in another language for the pictures and loops) |
 
 ## Website and Discord app (`site/`)
 
-- `site/build.py` turns `site/src/site.html` into the pages in `public/` ([WEBSITE.md](WEBSITE.md)); `src/i18n/translate.js` swaps in a language's texts while a translated page is built. Around a deploy: `deploy_check.py` (no preview build goes live), `stamp.py` (the commit a deploy was made from), `indexnow.py` (tells search engines), `make-webp.py` (the WebP copies of the pictures).
+- `site/build.py` turns `site/src/site.html` into the pages in `public/`; `src/i18n/translate.js` swaps in a language's texts while a translated page is built. Around a deploy: `deploy_check.py` (no preview build goes live), `stamp.py` (the commit a deploy was made from), `indexnow.py` (tells search engines), `make-webp.py` (the WebP copies of the pictures).
 - `site/rallypoint/` is the Rally Point Discord app: `src/index.js` (a Cloudflare Worker: Join buttons for Room Codes and the join page), `test.mjs` (its offline checks), `register-commands.py`.
 
 ## Test tools
@@ -102,7 +99,7 @@ Borderless fullscreen by default, Alt+Enter for a resizable window, menus kept s
 
 ## Where to start a review
 
-1. A feature as the player sees it: find its INI key or menu text in [GAME-MECHANICS.md](GAME-MECHANICS.md) or [QOL-PLAN.md](QOL-PLAN.md), then its file in the table above.
+1. A feature as the player sees it: find its INI key or menu text in [`mod/files/uimd.ini`](../mod/files/uimd.ini) or the [changelog](../CHANGELOG.md), then its file in the table above.
 2. The engine code: build `src/phobos` once, open `src/QoL/QoL.h` (the shared declarations), then the feature's file. Each `DEFINE_HOOK` is a point where the game's code calls ours.
-3. Online play end to end: [MULTIPLAYER-ONLINE.md](MULTIPLAYER-ONLINE.md), then `FriendsHub.cpp` (the menus), `mod/engine/net/yrqolnet.c` and `zt.c` (the wire), then `Reconnect.cpp` and `NetRejoin.cpp` (drops and rejoins).
+3. Online play end to end: `FriendsHub.cpp` (the menus), `mod/engine/net/yrqolnet.c` and `zt.c` (the wire), then `Reconnect.cpp` and `NetRejoin.cpp` (drops and rejoins).
 4. What reaches a player's PC: `installer.c`, `install_apply.py`, `launcher.c`, and the update check in `launcher.c`.

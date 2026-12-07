@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate the mod's original sidebar art. Stdlib only, writes nothing outside --out.
 
-  python -I scripts/makeart.py --out "E:/Games/Battle Lab/Game"     # writes tab00pp.shp .. tab03pp.shp
+  python -I scripts/makeart.py --out "C:/Games/Battle Lab/Game"     # writes tab00pp.shp .. tab03pp.shp
   python -I scripts/makeart.py selftest
 
 tab0Xpp.shp: Phobos `ProducingProgress` bars, one per sidebar tab (0 Buildings, 1 Armory, 2 Infantry,

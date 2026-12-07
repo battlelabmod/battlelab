@@ -1,7 +1,7 @@
 # Dot-sourced by run-tests.ps1: the dev copy's game in another language for one run (ticket test-regression-language-rotation).
 # The language files (text, voices, pictures, films) of a game in that language are put in the Game folder; the English
 # ones wait in Game\lang-english and go back afterwards. A run that was killed leaves them there: the next run puts them back first.
-$GameLangDir = 'E:\Games\Battle Lab\Game'
+$GameLangDir = 'C:\Games\Battle Lab\Game'
 $GameLangStore = Join-Path $GameLangDir 'lang-english'
 $GameLangFiles = 'langmd.mix', 'language.mix', 'MOVIES01.MIX', 'MOVIES02.MIX', 'movmd03.mix'
 $GameLangs = @{ de = @('german', 2); fr = @('french', 3); ko = @('koreana', 8); zh = @('tchinese', 9) }   # folder, number in ra2md.csf

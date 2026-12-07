@@ -7,7 +7,7 @@
   pwsh scripts/skirmish.ps1 -NoSpawn -GameArgs '-LOG'   # no SPAWN.INI: the game starts at the main menu
 #>
 param(
-  [string]$DevDir   = 'E:\Games\Battle Lab\Game',
+  [string]$DevDir   = 'C:\Games\Battle Lab\Game',
   [string]$SteamDir = 'E:\Games\Steam\steamapps\common\Command & Conquer Red Alert II',
   [string]$Spawn    = (Join-Path (Split-Path $PSScriptRoot -Parent) 'mod/spawn/skirmish.ini'),
   [string]$GameArgs = '-SPAWN',   # add -LOG for the Ares/Phobos debug log in <game>\debug\

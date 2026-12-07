@@ -1,6 +1,6 @@
 name: Idea or request
 description: A convenience you'd like in Battle Lab.
-labels: [idea]
+labels: [enhancement]
 body:
   - type: markdown
     attributes:

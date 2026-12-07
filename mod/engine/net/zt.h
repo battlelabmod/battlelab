@@ -143,6 +143,8 @@ unsigned long zt_heard_ms(void);
    virtual address: its smoothed round trip in ms (0 = not measured yet) and path (0 unknown, 1 relayed, 2 direct).
    Returns 0 when it is a member, -1 otherwise. */
 int zt_member_ping(uint32_t vaddr, int* rttMs, int* path);
+/* Milliseconds since that member's last frame of any kind; -1 = not a member. */
+long zt_member_heard_ms(uint32_t vaddr);
 /* The node ID of the session member at this virtual address (0 = not a member we know). */
 uint64_t zt_member_node(uint32_t vaddr);
 uint64_t zt_real_node(uint64_t node);   /* the friend behind an Open room's node, or node itself */

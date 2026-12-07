@@ -307,7 +307,7 @@ def not_found_page(home, lang):
 
 def find_repo():
     """The mod's repo: the site's parent once it lives in site/, else the dev checkout (staging, 2026-11-30)."""
-    for r in (HERE.parent, pathlib.Path(r"E:\Games\Battle Lab\Mod")):
+    for r in (HERE.parent, pathlib.Path(r"C:\Games\Battle Lab\Mod")):
         if (r / "mod" / "VERSION").exists():
             return r
     raise SystemExit("can't find mod/VERSION")

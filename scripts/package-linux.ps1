@@ -13,7 +13,7 @@
   On the Linux PC, set RA2MD.INI [Video] to the screen size, ddraw.ini [gamemd] renderer=opengl (old GPUs without
   Vulkan), and a different [MultiPlayer] Handle (hex character codes with a trailing comma: 4C,69,6E,75,78, = Linux).
 #>
-param([string]$DevDir = 'E:\Games\Battle Lab\Game')
+param([string]$DevDir = 'C:\Games\Battle Lab\Game')
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 $out = Join-Path $repo 'tests\out\linux-pkg'

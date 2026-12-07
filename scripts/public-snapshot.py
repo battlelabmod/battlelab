@@ -5,6 +5,10 @@ The dev history is not published: its commits carry the personal account as auth
 lines. This writes a NEW repository with a single commit instead. It never pushes; pushing is product's step.
 
     python -I scripts/public-snapshot.py OUT_DIR [--branch dev] [--terms private/scrub-terms.txt]
+    python -I scripts/public-snapshot.py OUT_DIR --branch main --on-top https://github.com/battlelabmod/battlelab.git
+                                          (every push after the first: the commit's parent is the public main)
+    python -I scripts/public-snapshot.py OUT_DIR --branch v0.1.1 --on-top PREV_OUT --rewrite FILE --date ISO
+                                          (rebuild an old release on a local parent, with reworded text)
     python -I scripts/public-snapshot.py --check-staged      (the pre-commit hook's guard)
     python -I scripts/public-snapshot.py --check-msg FILE    (the commit-msg hook's guard)
     python -I scripts/public-snapshot.py --scan-dir DIR      (package-release: the release payload)
@@ -249,7 +253,30 @@ def scan_dir(root, game):
     return 0
 
 
-def snapshot(out, branch, game):
+def load_rewrites(path):
+    """[(file, old, new)] from a tab-separated list (# comments): text to change in the published files. Used to
+    rebuild an old release's public commit with today's wording (product 2026-12-06, the public history reset)."""
+    out = []
+    for line in read_list(path):
+        parts = line.split("\t")
+        if len(parts) != 3:
+            sys.exit(f"STOP {path}: a line needs FILE<tab>OLD<tab>NEW: {line[:60]!r}")
+        out.append(tuple(parts))
+    return out
+
+
+def apply_rewrites(files, rewrites):
+    for path, old, new in rewrites:
+        if path not in files:
+            continue
+        data = files[path]
+        n = data.count(old.encode("utf-8"))
+        if n != 1:
+            sys.exit(f"STOP rewrite in {path}: the old text is there {n} times, not once: {old[:60]!r}")
+        files[path] = data.replace(old.encode("utf-8"), new.encode("utf-8"))
+
+
+def snapshot(out, branch, game, on_top=None, rewrites=(), date=None):
     if os.path.exists(out) and os.listdir(out):
         sys.exit(f"STOP {out} is not empty")
     terms = need_terms()
@@ -269,6 +296,7 @@ def snapshot(out, branch, game):
             files[m.name] = t.extractfile(m).read()
     if links:
         sys.exit("STOP links in the tree (not published by this script): " + ", ".join(links))
+    apply_rewrites(files, rewrites)
     hits = []
     for path, data in sorted(files.items()):
         hits += [f"{path}: {x}" for x in scan(path, data, terms, True, b"\x00" not in data[:8000])]
@@ -284,9 +312,17 @@ def snapshot(out, branch, game):
             f.write(data)
     version = files.get("mod/VERSION", b"").decode().strip() or "snapshot"
     env = dict(os.environ, GIT_AUTHOR_NAME=NAME, GIT_AUTHOR_EMAIL=EMAIL, GIT_COMMITTER_NAME=NAME, GIT_COMMITTER_EMAIL=EMAIL)
+    if date:    # a rebuilt release keeps the date it was first published
+        env.update(GIT_AUTHOR_DATE=date, GIT_COMMITTER_DATE=date)
     git(out, "init", "-q", "-b", "main")
     git(out, "config", "user.name", NAME)
     git(out, "config", "user.email", EMAIL)
+    if on_top:
+        # A later push (ticket bug-online-joiner-dropped-room-open-freeze, 0.1.1): the public main may not be
+        # force-pushed (ruleset "Protect main"), so the snapshot's one commit gets the public main as its parent.
+        # Only the public history is fetched; the index starts empty, so the tree is exactly the files above.
+        git(out, "fetch", "-q", "--depth", "1", on_top, "main")
+        git(out, "reset", "-q", "--soft", "FETCH_HEAD")
     git(out, "add", "-A")
     git(out, "commit", "-q", "-m", f"Battle Lab {version}", env=env)
     who = git(out, "log", "-1", "--format=%an <%ae> | %cn <%ce>", capture_output=True, text=True).stdout.strip()
@@ -300,6 +336,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("out", nargs="?", help="new, empty folder for the snapshot repository")
     ap.add_argument("--branch", default="dev")
+    ap.add_argument("--on-top", metavar="URL", help="put the commit on top of URL's main (every push after the first)")
+    ap.add_argument("--rewrite", metavar="FILE", help="FILE<tab>OLD<tab>NEW lines: text to change in the published files")
+    ap.add_argument("--date", help="author and commit date (ISO 8601), for a rebuilt release")
     ap.add_argument("--check-staged", action="store_true")
     ap.add_argument("--check-msg", metavar="FILE")
     ap.add_argument("--scan-dir", metavar="DIR")
@@ -313,7 +352,7 @@ def main():
         sys.exit(scan_dir(a.scan_dir, a.game))
     if not a.out:
         ap.error("OUT_DIR is needed")
-    snapshot(a.out, a.branch, a.game)
+    snapshot(a.out, a.branch, a.game, a.on_top, load_rewrites(a.rewrite) if a.rewrite else (), a.date)
 
 
 if __name__ == "__main__":

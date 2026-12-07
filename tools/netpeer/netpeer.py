@@ -1473,7 +1473,9 @@ def main():
     ap.add_argument('--vanish-after', type=float, help='host --room: vanish this many seconds after a player joined '
                                                        '(no sign off; online: the bridge is killed, so no goodbye '
                                                        'either, like a crash or a pulled cable). host without --room: '
-                                                       'vanish this many seconds after starting (a listed game crashes)')
+                                                       'vanish this many seconds after starting (a listed game crashes). '
+                                                       'join: vanish this many seconds after joining (online: '
+                                                       'the bridge is killed too, so the host hears nothing more)')
     ap.add_argument('--stop-file', help='end now, as if the seconds were up, once this file exists (yrbot peerstop)')
     a = ap.parse_args()
     globals()['STOP_FILE'] = a.stop_file or ''
@@ -1497,7 +1499,7 @@ def main():
             version = open(ROOT + 'mod/VERSION').read().strip()
         except OSError:
             version = 'dev'
-        ident = {'gamedir': a.zt_game_dir or r'E:\Games\Battle Lab\Game', 'version': a.fake_version or version,
+        ident = {'gamedir': a.zt_game_dir or r'C:\Games\Battle Lab\Game', 'version': a.fake_version or version,
                  'name': a.name or (a.args[0] if a.args and a.mode != 'listen' else 'peer'), 'tamper': a.fake_files, 'pong_delay': a.ping_delay,
                  'presence': a.presence.replace('_', ' ') if a.presence else None, 'friend_dir': a.friend_dir,
                  'friend_token': '-' if a.no_token else a.friend_token,
@@ -2014,6 +2016,15 @@ def main():
                 print('left (sign off)', flush=True)
                 peer.pump(time.time() + 1.0, on_packet)
                 return
+            if state['joined'] and a.vanish_after is not None and time.time() - state['joined'] >= a.vanish_after:
+                # board bug-online-joiner-no-host-packets: the joiner's PC is gone (crash, pulled cable): no sign off,
+                # and online no ZeroTier frames either, unlike --silent-after (its bridge keeps the PC heard)
+                print('vanished (no sign off, no goodbye)', flush=True)
+                for b in BRIDGES:
+                    b.kill()
+                BRIDGES.clear()
+                print('netpeer done', flush=True)
+                os._exit(0)
             if state['joined'] and a.silent_after is not None and time.time() - state['joined'] >= a.silent_after:
                 print('going silent (no acks, no replies)', flush=True)
                 # still read, never answer: a Battle Lab host that drops us for silence says so with a 6-byte
