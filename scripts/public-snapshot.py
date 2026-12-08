@@ -2,7 +2,8 @@
 authored by the mod's public GitHub account (ticket push-clean-snapshot, product 2026-12-01).
 
 The dev history is not published: its commits carry the personal account as author and Claude's co-author
-lines. This writes a NEW repository with a single commit instead. It never pushes; pushing is product's step.
+lines. This writes a NEW repository with a single commit instead; that commit carries one generic Claude
+co-author line (CO_AUTHOR), so Claude is credited on the public repo without the dev history. It never pushes; pushing is product's step.
 
     python -I scripts/public-snapshot.py OUT_DIR [--branch dev] [--terms private/scrub-terms.txt]
     python -I scripts/public-snapshot.py OUT_DIR --branch main --on-top https://github.com/battlelabmod/battlelab.git
@@ -39,6 +40,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SAFE = ["-c", "safe.directory=*"]
 NAME = "battlelabmod"
 EMAIL = "363159276+battlelabmod@users.noreply.github.com"
+CO_AUTHOR = "Co-Authored-By: Claude <noreply@anthropic.com>"
 # One exact text a file may hold on purpose: a third-party author's credit in the licences we must ship.
 ALLOW = {"mod/files/Battle Lab third-party licenses.txt": ["sergiogdb" + "@" + "gmail.com"],
          # libzt's UPnP code (the network layer, payload bin/) carries a home-router address prefix of its own.
@@ -324,7 +326,9 @@ def snapshot(out, branch, game, on_top=None, rewrites=(), date=None):
         git(out, "fetch", "-q", "--depth", "1", on_top, "main")
         git(out, "reset", "-q", "--soft", "FETCH_HEAD")
     git(out, "add", "-A")
-    git(out, "commit", "-q", "-m", f"Battle Lab {version}", env=env)
+    # Claude wrote most of the code (README "Built with AI"): the co-author line puts it in the public repo's
+    # contributors list (product 2026-12-08). Generic name: one snapshot spans work by several models.
+    git(out, "commit", "-q", "-m", f"Battle Lab {version}\n\n{CO_AUTHOR}", env=env)
     who = git(out, "log", "-1", "--format=%an <%ae> | %cn <%ce>", capture_output=True, text=True).stdout.strip()
     if who != f"{NAME} <{EMAIL}> | {NAME} <{EMAIL}>":
         sys.exit(f"STOP the commit's identity is {who}")

@@ -500,7 +500,7 @@ index 2ca9fbb..42b07d8 100644
              if (key_down)
                  return 1;
 diff --git a/src/mouse.c b/src/mouse.c
-index 46aca13..18dadd8 100644
+index 46aca13..a2d6e15 100644
 --- a/src/mouse.c
 +++ b/src/mouse.c
 @@ -1,18 +1,27 @@
@@ -687,7 +687,7 @@ index 46aca13..18dadd8 100644
  
          real_ClipCursor(NULL);
          ReleaseCapture();
-@@ -95,3 +238,528 @@ LRESULT CALLBACK mouse_hook_proc(int Code, WPARAM wParam, LPARAM lParam)
+@@ -95,3 +238,532 @@ LRESULT CALLBACK mouse_hook_proc(int Code, WPARAM wParam, LPARAM lParam)
  
      return g_mouse_proc(Code, wParam, lParam);
  }
@@ -1120,7 +1120,11 @@ index 46aca13..18dadd8 100644
 +        {
 +            HWND target = cap ? cap : vin_target(hwnd, x, y);
 +
-+            if (target && (GetClassLongA(target, GCL_STYLE) & CS_DBLCLKS))
++            /* A press that fake_WndProc forwards to a dialog control gets its double-click there, as a real
++             * press does (util_child_dblclk, board m89pm7jzbge1p60tjcyr): leave it plain here. */
++            BOOL forwarded = !cap && target && target != g_ddraw.hwnd && g_config.fixchilds == FIX_CHILDS_REMAP_INPUT;
++
++            if (target && !forwarded && (GetClassLongA(target, GCL_STYLE) & CS_DBLCLKS))
 +                msg += WM_LBUTTONDBLCLK - WM_LBUTTONDOWN;
 +
 +            last_msg = 0;
@@ -1722,7 +1726,7 @@ index 063955b..dacafa2 100644
 +    InterlockedExchange(&g_rec.stop, 1);
 +}
 diff --git a/src/utils.c b/src/utils.c
-index d96920b..b864bdd 100644
+index d96920b..6c96588 100644
 --- a/src/utils.c
 +++ b/src/utils.c
 @@ -10,6 +10,7 @@
@@ -1733,7 +1737,7 @@ index d96920b..b864bdd 100644
  #include "config.h"
  #include "versionhelpers.h"
  
-@@ -879,6 +880,515 @@ BOOL CALLBACK util_enum_thread_wnd_proc(HWND hwnd, LPARAM lParam)
+@@ -879,6 +880,559 @@ BOOL CALLBACK util_enum_thread_wnd_proc(HWND hwnd, LPARAM lParam)
      return TRUE;
  }
  
@@ -2141,6 +2145,48 @@ index d96920b..b864bdd 100644
 +    return TRUE;
 +}
 +
++/* YR QoL (board m89pm7jzbge1p60tjcyr): a double-click on a forwarded control. Real presses reach the game window,
++ * whose class doesn't ask for double-clicks, so Windows sends it two plain presses and never WM_LBUTTONDBLCLK; the
++ * control under them then never saw a double-click either (the friends list's double-click join made its click
++ * sound and nothing else). Make it here as Windows would have for the control itself: a second press of the same
++ * button on the same control, within the double-click time and close to the first, is a double-click when the
++ * control's class asks for them (list boxes do). x, y: game pixels. Background input (vin_mouse) leaves forwarded
++ * presses to this too, so the tests' double-clicks take the same path as a player's. */
++static UINT util_child_dblclk(UINT msg, HWND target, int x, int y)
++{
++    static UINT last_msg;
++    static HWND last_target;
++    static DWORD last_tick;
++    static int last_x, last_y;
++
++    if (msg == WM_LBUTTONDBLCLK || msg == WM_RBUTTONDBLCLK || msg == WM_MBUTTONDBLCLK)
++    {
++        last_msg = 0;
++        return msg;
++    }
++
++    if (msg != WM_LBUTTONDOWN && msg != WM_RBUTTONDOWN && msg != WM_MBUTTONDOWN)
++        return msg;
++
++    DWORD now = GetTickCount();
++    int tol_x = max(2, GetSystemMetrics(SM_CXDOUBLECLK) / 2);
++    int tol_y = max(2, GetSystemMetrics(SM_CYDOUBLECLK) / 2);
++
++    if (msg == last_msg && target == last_target && now - last_tick <= GetDoubleClickTime() &&
++        abs(x - last_x) <= tol_x && abs(y - last_y) <= tol_y && (GetClassLongA(target, GCL_STYLE) & CS_DBLCLKS))
++    {
++        last_msg = 0;
++        return msg + (WM_LBUTTONDBLCLK - WM_LBUTTONDOWN);
++    }
++
++    last_msg = msg;
++    last_target = target;
++    last_tick = now;
++    last_x = x;
++    last_y = y;
++    return msg;
++}
++
 +/* x, y: the cursor in game pixels. Returns TRUE when the message went to a dialog control instead of the game. */
 +BOOL util_forward_child_input(UINT msg, WPARAM wparam, int x, int y)
 +{
@@ -2212,6 +2258,8 @@ index d96920b..b864bdd 100644
 +        }
 +    }
 +
++    msg = util_child_dblclk(msg, target, x, y);
++
 +    /* Plain mouse messages, as Windows would have sent them. A control that captures the mouse on button-down
 +     * (buttons, checkboxes, sliders) then gets the rest of the gesture straight from Windows, and
 +     * util_remap_proc converts those messages, so press, drag and release all behave natively. */
@@ -2249,7 +2297,7 @@ index d96920b..b864bdd 100644
  BOOL CALLBACK util_enum_child_proc(HWND hwnd, LPARAM lparam)
  {
      IDirectDrawSurfaceImpl* this = (IDirectDrawSurfaceImpl*)lparam;
-@@ -906,8 +1416,50 @@ BOOL CALLBACK util_enum_child_proc(HWND hwnd, LPARAM lparam)
+@@ -906,8 +1460,50 @@ BOOL CALLBACK util_enum_child_proc(HWND hwnd, LPARAM lparam)
          if (parent != g_ddraw.hwnd || size.right <= 1 || size.bottom <= 1 || _strcmpi(class_name, "Edit") == 0)
              return TRUE;
  
@@ -2300,7 +2348,7 @@ index d96920b..b864bdd 100644
              strcmp(class_name, "Cc2EditClassTh") == 0 ||
              strcmp(class_name, "msctls_statusbar32") == 0 ||
              strcmp(class_name, "VideoRenderer") == 0 ||
-@@ -1043,3 +1595,33 @@ BOOL util_detect_low_res_screen()
+@@ -1043,3 +1639,33 @@ BOOL util_detect_low_res_screen()
  
      return FALSE;
  }

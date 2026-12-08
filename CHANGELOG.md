@@ -2,6 +2,11 @@
 
 What changed in each Battle Lab release, for players. Online play needs everyone on the same version.
 
+## 0.2.1 (2026-12-08)
+
+### Fixed
+- Multiplayer hub: double-clicking a friend who is hosting now joins their game with a real mouse too. Before, it only made the click sound.
+
 ## 0.2.0 (2026-12-07)
 
 ### Online
