@@ -1,4 +1,4 @@
-/* The test stand-in's late ping answers (netpeer --ping-delay) must not queue behind each other (board bug-net-start-ahead-again):
+/* The test stand-in's late ping answers (netpeer --ping-delay) must not queue behind each other:
  * two members that ping at the same moment each get their answer one delay later. The real zt.c; no game. scripts/test-net-layer.ps1 */
 #define WIN32_LEAN_AND_MEAN
 #define _CRT_SECURE_NO_WARNINGS
@@ -31,9 +31,20 @@ static void ping(uint64_t node)
 	memset(&from, 0, sizeof from);
 	for (int i = 0; i < 5; i++) ip[5 + i] = (uint8_t)(node >> (32 - 8 * i));
 	g_self = node;
-	int const n = build(f, T_PING, 0, 0, 0, &sent, 4);
+	int const n = frame_head(f, T_PING, 0, 0, 0, &sent, 4);
+	skey_tag(node, f, n);   /* the pair's session key (key_for): the same on both sides */
 	g_self = HOST;
-	on_frame(f, n, &from);
+	on_frame(f, n + F_TAG, &from);
+}
+
+/* A session key with this node, as the T_SKEY exchange would have made it (no identities here). */
+static void key_for(uint64_t node)
+{
+	EnterCriticalSection(&g_mlock);
+	skey_t* e = skey_find(node, 1);
+	memset(e->key, (int)(node & 0xFF), sizeof e->key);
+	e->ok = 1;
+	LeaveCriticalSection(&g_mlock);
 }
 
 int main(void)
@@ -53,8 +64,11 @@ int main(void)
 	zt_session(1, "", 1);
 	apply_session();
 	g_active = 1;
+	g_frameGen = g_sessGen;   /* as on_frame does: zt_session closed a session */
 	touch(A);
 	touch(B);
+	key_for(A);
+	key_for(B);
 
 	DWORD const start = GetTickCount();
 	ping(A);

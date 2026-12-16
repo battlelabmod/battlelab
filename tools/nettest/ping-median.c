@@ -1,5 +1,6 @@
-/* One late ping must not change a member's round trip (board bug-net-start-ahead-one-ping): a match starts with an order delay
- * sized from it. The real zt.c with its clock faked; no sockets, no game. scripts/test-net-layer.ps1 */
+/* One late ping must not change a member's round trip: a match starts with an order delay
+ * sized from it. And only an answer to a ping we sent counts (a made-up or repeated pong changes nothing).
+ * The real zt.c with its clock faked; no sockets, no game. scripts/test-net-layer.ps1 */
 #define WIN32_LEAN_AND_MEAN
 #define _CRT_SECURE_NO_WARNINGS
 #include <winsock2.h>
@@ -27,19 +28,39 @@ static ssize_t t_sendto(int fd, const void* f, size_t n, int fl, const struct zt
 enum { HOST = 0x1111, FRIEND = 0x2222 };
 static int failed;
 
-static void pong(int ms)
+static void send_pong(uint32_t echo)
 {
 	uint8_t f[F_MAX];
 	struct zts_sockaddr_in6 from;
 	uint8_t* ip = (uint8_t*)&from.sin6_addr;
-	DWORD sent = tick;
 	memset(&from, 0, sizeof from);
 	for (int i = 0; i < 5; i++) ip[5 + i] = (uint8_t)((uint64_t)FRIEND >> (32 - 8 * i));
-	tick += ms;
 	g_self = FRIEND;
-	int const n = build(f, T_PONG, 0, 0, 0, &sent, 4);
+	int const n = frame_head(f, T_PONG, 0, 0, 0, &echo, 4);
+	skey_tag(FRIEND, f, n);   /* the pair's session key (main): the same on both sides */
 	g_self = HOST;
-	on_frame(f, n, &from);
+	on_frame(f, n + F_TAG, &from);
+}
+
+static uint32_t last_nonce;
+
+static void pong(int ms)   /* we ping it (ping_all), it answers ms later, echoing the ping's value */
+{
+	ping_all();
+	EnterCriticalSection(&g_mlock);
+	member_t* m = find_node(FRIEND);
+	for (int k = 0; k < 3; k++) if (m->pingAt[k] == tick) last_nonce = m->pingNonce[k];
+	LeaveCriticalSection(&g_mlock);
+	tick += ms;
+	send_pong(last_nonce);
+	tick += 2000;
+}
+
+static void fake(uint32_t echo, int ms)   /* a pong that answers no ping of ours */
+{
+	ping_all();
+	tick += ms;
+	send_pong(echo);
 	tick += 2000;
 }
 
@@ -67,12 +88,22 @@ int main(void)
 	zt_session(1, "", 1);
 	apply_session();
 	g_active = 1;
+	g_frameGen = g_sessGen;   /* as on_frame does: zt_session closed a session */
 	touch(FRIEND);
+	EnterCriticalSection(&g_mlock);   /* a session key with it, as the T_SKEY exchange would have made it */
+	skey_t* e = skey_find(FRIEND, 1);
+	memset(e->key, 0x22, sizeof e->key);
+	e->ok = 1;
+	LeaveCriticalSection(&g_mlock);
 
 	pong(297); expect("the first reading counts at once", 297);
 	pong(1500); expect("a late second reading changes nothing", 297);
 	pong(300); pong(301); pong(298); expect("still the link's ping after more readings", 300);
 	pong(1500); expect("a second late reading soon after changes next to nothing", 301);
 	pong(600); pong(600); pong(600); expect("a link that really got slower shows within a few readings", 600);
+	fake(0x12345678, 1); fake(0x12345678, 1); fake(0x12345678, 1); expect("made-up pongs (1 ms) change nothing", 600);
+	fake((uint32_t)(tick - 9000), 9000); fake((uint32_t)(tick - 9000), 9000); fake((uint32_t)(tick - 9000), 9000);
+	expect("old-style pongs carrying a clock value (9 s) change nothing", 600);
+	pong(50); send_pong(last_nonce); send_pong(last_nonce); send_pong(last_nonce); expect("a repeated answer counts once", 600);
 	return failed != 0;
 }

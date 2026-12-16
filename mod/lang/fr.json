@@ -107,8 +107,8 @@
   "Taunts": "Provocations",
   "Game": "Partie",
   "Development": "Développement",
-  "Click a command, press its new key (Esc cancels). Right-click a command to clear its key.": "Cliquez, appuyez sur la touche (Échap annule). Clic droit : effacer.",
-  "Q W E R pick a build tab; A S D F G / Z X C V B build that icon; Esc cancels the last one.": "Q W E R : onglet ; A S D F G / Z X C V B : produire l'icône ; Échap annule la dernière.",
+  "Click a command, press its new key (Esc cancels). Right-click clears its key.": "Cliquez, appuyez sur la touche (Échap annule). Clic droit : effacer.",
+  "Q W E R pick a build tab; A S D F G / Z X C V B build the icon; Esc cancels.": "Q W E R : onglet ; A S D F G / Z X C V B : produire ; Échap annule.",
   "While Build keys is on, each build icon shows its key.": "Avec les touches de production, chaque icône montre sa touche.",
   "Classic: original keys. Modern: adds Build keys. Custom: your own keys.": "Classic : d'origine. Modern : avec production. Personnalisé : les vôtres.",
   "Show all commands, one category, or only this mod's commands.": "Toutes les commandes, une catégorie ou celles de ce mod.",
@@ -137,6 +137,7 @@
   "Modern: the original keys with Build keys on. Press Save to keep it.": "Modern : touches d'origine avec production. Enregistrez pour garder.",
   "Classic: the original keys, Build keys off. Press Save to keep it.": "Classic : touches d'origine, sans production. Enregistrez pour garder.",
   "Original keys restored. Press Save to keep them.": "Touches d'origine rétablies. Enregistrez pour les garder.",
+  "Couldn't save your settings: the file is read-only or in use.": "Impossible d'enregistrer vos réglages : le fichier est en lecture seule ou utilisé.",
   "Key style": "Touches",
   "Show:": "Voir :",
   "Build keys": "Touches de production",
@@ -158,6 +159,7 @@
   "Click the cameo in this slot of the current sidebar tab (1 = top left, 2 = top right, 3 = second row left, ...).": "Clique sur l'icône de cette case de l'onglet (1 = haut gauche, 2 = haut droite, 3 = 2e rangée gauche...).",
   "No quicksave to load.": "Aucune sauvegarde rapide à charger.",
   "Load your last quicksave? Progress since then will be lost.": "Charger la dernière sauvegarde rapide ? La progression depuis sera perdue.",
+  "Your last quicksave was made with a different game setup and can't be loaded.": "Votre dernière sauvegarde rapide vient d'une autre configuration du jeu et ne peut pas être chargée.",
   "Load": "Charger",
   "Quickload": "Chargement rapide",
   "Load the last quicksave (asks first).": "Charge la dernière sauvegarde rapide (demande d'abord).",
@@ -459,6 +461,7 @@
   "ALLIED": "ALLIÉS",
   "SOVIET": "SOVIÉT.",
   "YURI": "YOURI",
-  "CONST.\nYARD": "CHANTIER"
+  "CONST.\nYARD": "CHANTIER",
+  "(not sent)": "(non envoyé)"
  }
 }

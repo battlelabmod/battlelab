@@ -208,7 +208,7 @@ def ready_star_pcx(original: bytes, blue: bool, grey: bool = False) -> bytes:
     pal = bytearray(original[-768:])
     for i in range(255):
         r, g, b = pal[i * 3:i * 3 + 3]
-        if grey:   # AI rows (board iww1pcjdar4kj7q3h7j3): the star's own shading in grey
+        if grey:   # AI rows: the star's own shading in grey
             v = max(r, g, b) * 4 // 5
             pal[i * 3:i * 3 + 3] = bytes((v, v, v))
             continue

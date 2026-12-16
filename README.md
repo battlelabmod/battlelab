@@ -97,8 +97,8 @@ If the game crashes, click **Save Report** in the crash dialog. It packs that cr
 Battle Lab is built on these community projects. Their authors did the heavy lifting.
 
 - [Phobos](https://github.com/Phobos-developers/Phobos): the engine extension most features build on, including the superweapon bar, the sidebar tab progress, cycle selection, the crash dialog and several hotkeys
-- [Ares](https://launchpad.net/ares): the base engine extension Phobos assumes. This product includes software developed by the Ares Contributors.
-- [SyringeEx](https://github.com/Phobos-developers/Syringe): loads them into the game
+- [Ares](https://launchpad.net/ares): the base engine extension Battle Lab ran on up to version 0.2.x. This product includes software developed by the Ares Contributors.
+- [SyringeEx](https://github.com/Phobos-developers/Syringe): loaded them into the game up to version 0.2.x
 - [cnc-ddraw](https://github.com/FunkyFr3sh/cnc-ddraw): the display layer
 - [libzt / ZeroTier](https://github.com/zerotier/libzt): the online network layer
 

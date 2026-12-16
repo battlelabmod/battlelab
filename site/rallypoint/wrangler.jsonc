@@ -1,5 +1,5 @@
 {
-  // Rally Point, the Battle Lab Discord app (board discord-room-join-app): Join buttons for Room Codes and the join
+  // Rally Point, the Battle Lab Discord app: Join buttons for Room Codes and the join
   // page they open. Deploy from this folder with wrangler deploy (docs/WEBSITE.md "Rally Point").
   "name": "battlelab-rallypoint",
   "main": "src/index.js",
@@ -14,7 +14,7 @@
     // From the Discord Developer Portal, app Rally Point > General Information. Public by design: it only checks
     // that a request really comes from Discord.
     "DISCORD_PUBLIC_KEY": "eaba243e5e9939d2f94f6bb007a6084e55944937eb8e8f99126667a1a37ea040",
-    // Board rallypoint-card-expiry: minutes until a card loses its Room Code and Join button.
+    // Minutes until a card loses its Room Code and Join button.
     "CARD_EXPIRE_MIN": "60"
   },
   // The cards Rally Point posted, until they expire (key = post time + channel + message; free plan: ~1,000 writes a day).

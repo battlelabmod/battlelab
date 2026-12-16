@@ -1,4 +1,4 @@
-// Battle Lab Discord app (board discord-room-join-app): a Join button for Room Codes, plus the join page it opens.
+// Battle Lab Discord app: a Join button for Room Codes, plus the join page it opens.
 // Runs as its own Worker on join.battlelab.games, free plan, no bot connection: Discord sends each command here over
 // HTTP (the app's Interactions Endpoint URL = https://join.battlelab.games/interactions).
 //   /host <code>               the host posts their room: "<@host> is hosting a Battle Lab game" + Join game button.
@@ -7,7 +7,7 @@
 //                              (registered by Setup), with the code to copy and a link to the website as fallbacks.
 // Room Codes are fine to post publicly (README "Playing online with friends"; strangers wait for the host's Allow).
 //
-// Old cards (board rallypoint-card-expiry): a Join button for a room that closed long ago only confuses people, so
+// Old cards: a Join button for a room that closed long ago only confuses people, so
 // cards lose their Room Code and button after CARD_EXPIRE_MIN minutes (default 60). Discord lets an app edit its reply
 // to a command for 15 minutes only, so the card is posted as Rally Point's OWN message (bot token, REST) and the
 // command gets a short reply only the caller sees. Each card is remembered in Workers KV (CARDS; the key sorts by post
@@ -18,7 +18,7 @@
 // Settings: DISCORD_PUBLIC_KEY and CARD_EXPIRE_MIN (wrangler.jsonc vars), DISCORD_BOT_TOKEN (a secret the user sets
 // with `wrangler secret put`; never in the repo), CARDS (KV binding).
 //
-// Languages (ticket rallypoint-translate): every text players see is in i18n.json, per language. Replies only the
+// Languages: every text players see is in i18n.json, per language. Replies only the
 // caller sees follow their Discord language, cards follow the server's (everyone reads the same card), the join page
 // follows the browser's. The /host command's own texts come from the same file (register-commands.py).
 
@@ -55,7 +55,7 @@ const MAX_BUTTONS = 5;  // one action row
 
 // Same rules as zt_parse_code (mod/engine/net/zt.c) and FriendsHub ParseCode: spaces and dashes don't count, small
 // letters are fine, I / L read as 1 and O as 0. Returns XXXX-XXXX-XXXX, or null. Only a string of plain ASCII:
-// toUpperCase would turn look-alikes such as the long s or dotless i into code letters (board sec-rally-bad-json).
+// toUpperCase would turn look-alikes such as the long s or dotless i into code letters.
 export function parseCode(text) {
   if (typeof text !== "string" || /[^\x20-\x7e\t\r\n]/.test(text)) return null;
   let out = "";
@@ -92,14 +92,14 @@ function hexBytes(hex) {
   return b;
 }
 
-// Board sec-rally-unsigned-body: everything that can be checked before the body is read is checked first, and the
+// Everything that can be checked before the body is read is checked first, and the
 // body is read with a cap, so an unsigned or oversized request costs no more than its headers. Discord's
 // interactions are a few KB; MAX_BODY leaves plenty of room.
 export const MAX_BODY = 64 * 1024;
 const SIG_RE = /^[0-9a-f]{128}$/i;
 const TS_RE = /^[0-9]{1,20}$/;
 // Discord signs the request's time (Unix seconds) with the body. One more than this far from now is refused, so a
-// captured request can't be replayed later (board sec-rally-replay-timestamp). Discord's own clock and delivery are
+// captured request can't be replayed later. Discord's own clock and delivery are
 // well inside it.
 export const MAX_SKEW_S = 300;
 
@@ -270,7 +270,7 @@ export function handleInteraction(i, links) {
   return say("unknown");
 }
 
-// ---- cards as Rally Point's own messages, and their expiry (board rallypoint-card-expiry) ----
+// ---- cards as Rally Point's own messages, and their expiry ----
 const API = "https://discord.com/api/v10";
 const KEY_PREFIX = "card:";
 const MAX_EDITS = 40;          // per cron run; the free plan allows 50 outgoing requests per run
@@ -299,8 +299,8 @@ function bot(env, fetchImpl, method, path, payload) {
   });
 }
 
-// Discord shows "The application did not respond" when the answer takes over 3 seconds (board
-// bug-rally-host-reply-after-post). The post and the KV note get these budgets; past them the command is answered
+// Discord shows "The application did not respond" when the answer takes over 3 seconds.
+// The post and the KV note get these budgets; past them the command is answered
 // at once and the work goes on in the background (ctx.waitUntil). The rest of the 3 seconds is the signature check
 // and the network.
 export const POST_MS = 2000;
@@ -318,7 +318,7 @@ async function remember(c, env, channel, msg, now) {
   if (!msg.id || !env.CARDS) return false;
   // The metadata is all a cron run needs (KV metadata: 1024 bytes at most). KV drops the note on its own an hour
   // after the expiry, so a card the cron can't end (token rejected, Discord down, delete quota) isn't kept forever
-  // (board sec-rally-kv-ttl; the site's privacy line says "never more than two hours" for the default 60 minutes).
+  // (the site's privacy line says "never more than two hours" for the default 60 minutes).
   const keep = c.keep.slice(0, 3).map((l) => l.slice(0, 200));
   try {
     await env.CARDS.put(cardKey(now, channel, msg.id), "",
@@ -376,6 +376,64 @@ export async function postCard(i, c, env, fetchImpl = fetch, now = Date.now(), s
   return say("posted", { min });
 }
 
+// ---- one member can't use up the free plan ----
+// Every card Rally Point posts costs a KV write (about 1,000 a day across every server, wrangler.jsonc), so each
+// Discord user may post a card at most once per CARD_GAP_S and CARD_LIMIT times per CARD_WINDOW_S. The record is kept
+// in this Worker's memory and in the data centre's cache (Cache API: free, no daily quota). Both are best effort (a
+// new Worker instance in another data centre starts empty), which is enough to stop one member's spam. A request
+// with no user id is not limited.
+export const CARD_GAP_S = 30;
+export const CARD_LIMIT = 6;
+export const CARD_WINDOW_S = 3600;
+const RATE_URL = `${JOIN}/__rate/`;
+const MEMORY_MAX = 5000;
+
+// { get(id) -> post times (ms), put(id, times) }. cache: a Cache API cache, or null (memory only).
+export function cacheStore(cache = globalThis.caches ? globalThis.caches.default : null, memory = new Map()) {
+  return {
+    async get(id) {
+      let times = memory.get(id) || [];
+      if (cache) {
+        try {
+          const r = await cache.match(RATE_URL + id);
+          const c = r ? await r.json() : null;
+          if (Array.isArray(c)) times = times.concat(c.filter(Number.isFinite));
+        } catch { /* the cache is best effort */ }
+      }
+      return [...new Set(times)];
+    },
+    async put(id, times) {
+      // Forget members whose newest card is over an hour old (Help > Privacy: never kept more than two hours).
+      const cut = Math.max(...times) - CARD_WINDOW_S * 1000;
+      for (const [k, v] of memory) if (!v.length || v[v.length - 1] <= cut) memory.delete(k);
+      memory.delete(id);
+      memory.set(id, times);
+      if (memory.size > MEMORY_MAX) memory.delete(memory.keys().next().value);
+      if (cache) {
+        try {
+          await cache.put(RATE_URL + id, new Response(JSON.stringify(times),
+            { headers: { "Content-Type": "application/json", "Cache-Control": `max-age=${CARD_WINDOW_S}` } }));
+        } catch { /* the cache is best effort */ }
+      }
+    },
+  };
+}
+const RATE_STORE = cacheStore();
+
+// Seconds the user must wait before their next card; 0 = go ahead, and this post is counted.
+export async function cardWait(id, store, now = Date.now()) {
+  if (!id || !store) return 0;
+  const since = now - CARD_WINDOW_S * 1000;
+  const times = (await store.get(id)).filter((t) => t > since && t <= now).sort((a, b) => a - b);
+  let wait = 0;
+  if (times.length) wait = times[times.length - 1] + CARD_GAP_S * 1000 - now;
+  if (times.length >= CARD_LIMIT) wait = Math.max(wait, times[times.length - CARD_LIMIT] + CARD_WINDOW_S * 1000 - now);
+  if (wait > 0) return Math.ceil(wait / 1000);
+  times.push(now);
+  await store.put(id, times.slice(-CARD_LIMIT));
+  return 0;
+}
+
 // Cron: edits every card older than the expiry into its ended form, oldest first, and forgets it. A card that is gone
 // (deleted, or the bot lost the channel) or that Discord refuses to edit (any other 4xx) is forgotten too; on Discord's
 // rate limit, a rejected token, a Discord error (5xx) or a network failure the rest wait for the next run.
@@ -391,7 +449,7 @@ export async function expireCards(env, fetchImpl = fetch, now = Date.now()) {
     if (Number(at) > cutoff) break;
     const meta = k.metadata || {};
     const lang = pickLang(meta.g);
-    // A /host card was titled "... game open"; ended, it reads "... game (ended)" (board bug-rally-ended-title).
+    // A /host card was titled "... game open"; ended, it reads "... game (ended)".
     const title = !meta.t || meta.t === tr(lang, "gameOpen") ? tr(lang, "game") : meta.t;
     let res;
     try {
@@ -410,8 +468,8 @@ export async function expireCards(env, fetchImpl = fetch, now = Date.now()) {
       break;
     } else {
       // Gone (404), the bot lost the channel (403), or Discord refuses this one card (400: e.g. its thread was
-      // archived): forget it and go on, so one card can't hold up every other card's expiry
-      // (ticket bug-rally-expiry-stuck-card). It keeps its Room Code; its signed Join button still stops working.
+      // archived): forget it and go on, so one card can't hold up every other card's expiry.
+      //It keeps its Room Code; its signed Join button still stops working.
       if (res.status !== 404 && res.status !== 403) console.log(`rallypoint: card ${k.name} refused (${res.status}), forgotten`);
       out.dropped++;
     }
@@ -427,7 +485,7 @@ export async function expireCards(env, fetchImpl = fetch, now = Date.now()) {
   return out;
 }
 
-// ---- signed Join links (board sec-rally-expiry-quota) ----
+// ---- signed Join links ----
 // A card's edit can fail for good (KV's free daily write quota is about 1,000 cards across every server, and a card
 // that isn't noted down is never edited), so the button's link carries its own post time, signed so it can't be
 // changed: join.battlelab.games/<code>?t=<post time, seconds>&s=<HMAC-SHA256 of "<code>.<t>", first 16 bytes,
@@ -520,26 +578,8 @@ ${noGame}`);
 ${noGame}<script src="/join.js"></script>`);
 }
 
-const JOIN_CSS = `body{margin:0;background:#15171a;color:#e8e2d0;font:16px/1.5 system-ui,Segoe UI,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center}
-main{max-width:30rem;padding:2rem;text-align:center}h1{color:#ffd83a;font-size:1.5rem;margin:0 0 1rem}h2{font-size:1rem;margin:2rem 0 .25rem}
-.code{font:700 1.75rem/1.2 Consolas,monospace;letter-spacing:.08em;margin:.5rem 0 1.25rem}
-.btn{display:inline-block;background:#c4210f;color:#fff;text-decoration:none;font-weight:700;padding:.75rem 1.75rem;border-radius:4px}
-.btn:hover,.btn:focus{background:#dc5a4d}.small{font-size:.9rem;color:#b9b3a3}a{color:#ffd83a}
-.note{background:#2a2e33;border-left:4px solid #ffd83a;padding:.6rem .8rem;text-align:left;font-size:.9rem}[hidden]{display:none}
-button{font:inherit;font-size:.85rem;background:#2a2e33;color:#e8e2d0;border:1px solid #4a4f56;border-radius:4px;padding:.15rem .6rem;cursor:pointer}`;
-
-// Opens the game once on load (the browser asks the player first), Copy puts the code on the clipboard. A browser
-// that doesn't know battlelab:// (Battle Lab not installed, or older than this feature) does nothing at all, so when
-// the page keeps focus for 2.5 s after a try, the "didn't open" help is shown.
-const JOIN_JS = `(function(){var a=document.getElementById("open");if(!a)return;
-var h=document.getElementById("help"),left=false,t;
-window.addEventListener("blur",function(){left=true});
-document.addEventListener("visibilitychange",function(){if(document.hidden)left=true});
-function tryOpen(){left=false;clearTimeout(t);location.href=a.href;t=setTimeout(function(){if(!left)h.hidden=false},2500)}
-a.addEventListener("click",function(e){e.preventDefault();tryOpen()});
-setTimeout(tryOpen,300);
-var b=document.getElementById("copy"),s=document.getElementById("copied");
-b.addEventListener("click",function(){navigator.clipboard.writeText(a.getAttribute("data-code")).then(function(){s.textContent=s.dataset.ok},function(){s.textContent=s.dataset.fail})});})();`;
+// The page's style and script are public/join.css and public/join.js: static assets, served without running the
+// Worker, so fetching them costs none of the free plan's daily requests.
 
 export default {
   async scheduled(event, env, ctx) {
@@ -558,11 +598,17 @@ export default {
       let i;
       try { i = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); } catch { return new Response("Bad request", { status: 400 }); }
       if (!i || typeof i !== "object" || Array.isArray(i)) return new Response("Bad request", { status: 400 });
-      // A signed body of an unexpected shape (board sec-rally-bad-json) gets a 400, never an uncaught exception.
+      // A signed body of an unexpected shape gets a 400, never an uncaught exception.
       try {
         const found = cardFor(i);
         const links = found ? await joinLinks(found.codes, env) : null;
         const c = found && cardFor(i, links);
+        if (c && env.DISCORD_BOT_TOKEN) {
+          // Only cards Rally Point posts itself cost KV writes and Discord requests; a reply card costs neither.
+          const wait = await cardWait(userId(i), (ctx && ctx.rateStore) || RATE_STORE);
+          if (wait > 0)
+            return reply(tr(pickLang(i.locale), "tooFast", { min: Math.ceil(wait / 60) }), { flags: EPHEMERAL });
+        }
         if (c) {
           const posted = await postCard(i, c, env, fetch, Date.now(),
             { waitUntil: ctx && ctx.waitUntil ? (p) => ctx.waitUntil(p) : null });
@@ -575,8 +621,6 @@ export default {
       }
     }
     if (request.method !== "GET" && request.method !== "HEAD") return new Response("Method not allowed", { status: 405 });
-    if (url.pathname === "/join.css") return new Response(JOIN_CSS, { headers: { "Content-Type": "text/css", "Cache-Control": "max-age=3600" } });
-    if (url.pathname === "/join.js") return new Response(JOIN_JS, { headers: { "Content-Type": "text/javascript", "Cache-Control": "max-age=3600" } });
     if (url.pathname === "/" || url.pathname === "") return Response.redirect(SITE + "/", 302);
     let raw = url.pathname.replace(/^\/(join\/)?/, "").replace(/\/$/, "");
     try { raw = decodeURIComponent(raw); } catch { raw = ""; }

@@ -1,4 +1,4 @@
-"""The website's Rally Point loop (ticket docs-rallypoint-website): four still shots of the real Discord flow, then
+"""The website's Rally Point loop: four still shots of the real Discord flow, then
 the game's own frames joining the room, cut together at 1280x720.
 
     python -I scripts/make-rallypoint-loop.py SHOTS_DIR GAME_MP4 --out site/media [--name site-rallypoint-3]

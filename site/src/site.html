@@ -53,7 +53,8 @@ h1:focus { outline: none }
 .ea-notice .wrap { padding-block: 8px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 20px }
 /* Language switch (build.py fills it in) and the one-line note on a page that is only in English. */
 .lang { position: relative; margin-left: auto }
-.lang summary { cursor: pointer; color: var(--text); list-style: none; padding: 4px 0 }
+.lang summary { cursor: pointer; color: var(--text); list-style: none; padding: 4px 0; display: inline-flex; align-items: center; gap: 6px }
+.lang .globe { flex: none; color: var(--gold-dim) }
 .lang summary::-webkit-details-marker { display: none }
 .lang summary::after { content: " ▾"; color: var(--gold-dim) }
 .lang ul { position: absolute; right: 0; top: 100%; z-index: 11; min-width: 170px; padding: 6px 0; background: var(--steel2); border: 1px solid var(--rule); box-shadow: 0 10px 24px rgb(0 0 0 / .5) }
@@ -94,6 +95,7 @@ h1:focus { outline: none }
    line heights don't suit them. */
 :root:lang(ru) { --display: "Arial Black", "Roboto Black", "Segoe UI Black", sans-serif; --body: "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif }
 :root:lang(zh) { --display: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Noto Sans SC", sans-serif; --body: var(--display) }
+:root:lang(zh-Hant) { --display: "Microsoft JhengHei", "PingFang TC", "Noto Sans CJK TC", "Noto Sans TC", sans-serif }
 :root:lang(ko) { --display: "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans CJK KR", "Noto Sans KR", sans-serif; --body: var(--display) }
 :lang(zh) :is(h1, h2, h3, .btn, .chap-grid b, .toc a.t, .chapnav-top), :lang(ko) :is(h1, h2, h3, .btn, .chap-grid b, .toc a.t, .chapnav-top) { font-weight: 700; line-height: 1.3 }
 :lang(zh) :is(.eyebrow, .btn, h3, .sheet-run, .sheet-page, th), :lang(ko) :is(.eyebrow, .btn, h3, .sheet-run, .sheet-page, th) { letter-spacing: .02em }
@@ -188,7 +190,9 @@ kbd { display: inline-block; min-width: 2em; text-align: center; font: 500 13px/
 .trust li::before { content: ""; width: 9px; height: 16px; margin: 3px 4px 0; border: solid var(--gold); border-width: 0 3px 3px 0; transform: rotate(40deg); grid-row: 1 / 3 }
 .trust b { font-weight: 600 }
 .trust span { grid-column: 2; font-size: 15px; color: var(--muted) }
-.feature-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(270px, 100%), 1fr)); gap: 36px 28px }
+/* Home's four cards: two by two, one column on phones (four across would be too narrow, three leaves one alone). */
+.feature-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 36px 28px }
+@media (min-width: 700px) { .feature-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) } }
 .feature { display: grid; gap: 12px; align-content: start; min-width: 0 }
 .feature h3 { font-size: 20px; margin-top: 6px }
 .feature p { color: var(--muted); font-size: 16px }
@@ -507,6 +511,12 @@ kbd { display: inline-block; min-width: 2em; text-align: center; font: 500 13px/
           <a href="/manual/display/">Display in the manual</a>
         </article>
         <article class="feature">
+          <figure class="media" data-kind="loop"><div class="media-frame"><div class="media-screen real"><video muted loop playsinline preload="none" poster="/media/manual-glide-640.webp" aria-label="Six tanks at a slow game speed: the original movement (left) and gliding (right)"><source src="/media/manual-glide.webm" type="video/webm"><source src="/media/manual-glide.mp4" type="video/mp4"></video><button class="media-play" type="button" aria-label="Play: Six tanks at a slow game speed: the original movement (left) and gliding (right)"></button></div></div></figure>
+          <h3>Smoother, faster battles</h3>
+          <p>More frames in busy matches and at 4K, faster battles with thousands of units, and units that glide at slow game speeds.</p>
+          <a href="/manual/display/">More frames and gliding units in the manual</a>
+        </article>
+        <article class="feature">
           <figure class="media" data-kind="loop"><div class="media-frame"><div class="media-screen real"><video style="object-fit: contain" muted loop playsinline preload="none" poster="/media/site-room-chat-2-640.webp" aria-label="Tanya waits in her room, two friends join, and the trash talk starts in the room chat"><source src="/media/site-room-chat-2.webm" type="video/webm"><source src="/media/site-room-chat-2.mp4" type="video/mp4"></video><button class="media-play" type="button" aria-label="Play: Tanya waits in her room, two friends join, and the trash talk starts in the room chat"></button></div></div></figure>
           <h3>Online with friends</h3>
           <p>Host a game and share a Room Code. No server, no account. If someone drops, they can rejoin the same match.</p>
@@ -680,15 +690,11 @@ kbd { display: inline-block; min-width: 2em; text-align: center; font: 500 13px/
   <section class="band">
     <div class="wrap cols">
       <div class="stack">
-        <h2>What's new in 0.1.0</h2>
-        <p class="muted">The first public release.</p>
+        <!-- The version and the list come from CHANGELOG.md's Highlights (build.py whats_new): nothing to edit here. -->
+        <h2>What's new in @NEWSVERSION@</h2>
+        <p class="muted">The biggest changes in this version.</p>
         <ul class="ticks">
-          <li><b>Display:</b> borderless fullscreen that scales sharply, a resizable window with Alt+Enter, resolution changes in the middle of a match</li>
-          <li><b>Controls:</b> smooth scrolling, middle-mouse panning, double-click select and new hotkeys</li>
-          <li><b>Information:</b> progress bars on the sidebar tabs, bigger pips, optional health bars, colorblind-friendly colors</li>
-          <li><b>Settings:</b> a QoL Settings page with Classic, Hybrid and Modern control styles (the original controls, modern ones, or a mix), and a new Keyboard page</li>
-          <li><b>Online:</b> play with friends using Room Codes and Friend Codes, a version check, and rejoin after a crash</li>
-          <li><b>Install:</b> a launcher with updates, repair and uninstall, and Save Report in the crash dialog</li>
+@NEWS@
         </ul>
         <p class="muted" data-gh>Every version's changes: <a href="https://github.com/battlelabmod/battlelab/blob/main/CHANGELOG.md" target="_blank" rel="noopener">changelog on GitHub</a>.</p>
       </div>
@@ -753,7 +759,7 @@ kbd { display: inline-block; min-width: 2em; text-align: center; font: 500 13px/
         </section>
         <section>
           <h2>Standing on the shoulders of giants</h2>
-          <p>Battle Lab wouldn't exist without the Command &amp; Conquer community. Westwood made the game we still play, and for more than two decades modders, toolmakers and players have kept it alive. Battle Lab is built on their work: Phobos and Ares extend the game's engine, cnc-ddraw handles the display, ZeroTier carries online play, and the community's documentation explained how it all fits together.</p>
+          <p>Battle Lab wouldn't exist without the Command &amp; Conquer community. Westwood made the game we still play, and for more than two decades modders, toolmakers and players have kept it alive. Battle Lab is built on their work: Phobos extends the game's engine, as Ares did in the first versions, cnc-ddraw handles the display, ZeroTier carries online play, and the community's documentation explained how it all fits together.</p>
           <p><a class="btn" href="/credits/">See everyone we build on</a></p>
         </section>
         <section class="vision">
@@ -1048,7 +1054,7 @@ kbd { display: inline-block; min-width: 2em; text-align: center; font: 500 13px/
         <h2>Before you install</h2>
         <div class="qa"><h3>Is Battle Lab free?</h3><p class="muted">Yes, completely. There is nothing to buy. Donations on <a href="/support/">Support</a> keep the project going but unlock nothing: everyone gets the same Battle Lab.</p></div>
         <div class="qa"><h3>Is Battle Lab safe?</h3><p class="muted">Yes. It is open source<span data-gh>, so anyone can read the code on <a data-ext='github'>GitHub</a></span><span data-soon hidden> (GPL-3.0, the code goes public with the first release)</span>, and every release has a SHA-256 checksum you can compare. The launcher only installs updates that carry Battle Lab's signature. Windows SmartScreen may still warn you, because Setup isn't code-signed yet: click More info, then Run anyway.</p></div>
-        <div class="qa"><h3>My antivirus flagged or removed a file. What now?</h3><p class="muted">Engine extensions for Yuri's Revenge, which Battle Lab is built on, load their code into the running game, and some antivirus programs mistake that for malware. First check that your download is genuine: its SHA-256 checksum must match the one on the <a href="/download/">Download</a> page. If it matches, report the file to your antivirus maker as a false positive (Microsoft Defender has a form for this), then open the launcher's Settings and click Repair to restore the removed file. Tell us on <a data-ext='discord'>Discord</a> or at <a href="mailto:support@battlelab.games">support@battlelab.games</a> too, so we can report it as well.</p></div>
+        <div class="qa"><h3>My antivirus flagged or removed a file. What now?</h3><p class="muted">Battle Lab works by loading its own code into the game as it starts, and some antivirus programs mistake that for malware. First check that your download is genuine: its SHA-256 checksum must match the one on the <a href="/download/">Download</a> page. If it matches, report the file to your antivirus maker as a false positive (Microsoft Defender has a form for this), then open the launcher's Settings and click Repair to restore the removed file. Tell us on <a data-ext='discord'>Discord</a> or at <a href="mailto:support@battlelab.games">support@battlelab.games</a> too, so we can report it as well.</p></div>
         <div class="qa"><h3>Do I need to own the game?</h3><p class="muted">Yes. Battle Lab contains no game files. You need Command &amp; Conquer: Red Alert 2 – Yuri's Revenge, version 1.001. Steam sells it as "Command &amp; Conquer Red Alert 2 and Yuri's Revenge", and it is part of The Ultimate Collection on Steam and the EA app.</p></div>
         <div class="qa"><h3>Does it change the game's balance?</h3><p class="muted">No. Units, costs and weapons are untouched. Battle Lab changes how you control and see the game.</p></div>
         <div class="qa"><h3>Will it change the game I already have installed?</h3><p class="muted">No. Setup makes its own copy in a Battle Lab folder (about 2 GB) and only reads the original. Your original game still runs as before.</p></div>
@@ -1119,6 +1125,10 @@ kbd { display: inline-block; min-width: 2em; text-align: center; font: 500 13px/
         <div>
           <div class="sec-head" style="margin-bottom:8px"><h2>Ships with Battle Lab</h2></div>
           <ul class="credit-list" id="creditsShips"></ul>
+        </div>
+        <div>
+          <div class="sec-head" style="margin-bottom:8px"><h2>Shipped up to Battle Lab 0.2.x</h2></div>
+          <ul class="credit-list" id="creditsEarlier"></ul>
         </div>
         <div>
           <div class="sec-head" style="margin-bottom:8px"><h2>Helped build it</h2></div>
@@ -1206,7 +1216,8 @@ const CH = [
     { t: "Borderless fullscreen", p: "The game runs borderless, at a resolution picked to scale sharply to your monitor without a tiny HUD. On a 4K screen that is 1920x1080, doubled." },
     { t: "Window mode", p: "Switch to a resizable window and back. Drag the window by its top edge to move it, or drag an edge to resize. Its size and position are remembered.", keys: [K("Alt", "Enter")], media: vloop("Alt+Enter switches to a window; dragging its corner resizes it (made from game footage: the window frame is drawn)", "display-window") },
     { t: "Resolution in a match", p: "Change the screen resolution without leaving the match.", path: "QoL Settings › Screen" },
-    { t: "Sharp scaling", p: "The picture stays crisp at exact multiples and is scaled smoothly at any other size.", media: pic("The same spot enlarged 2x: smoothed (left) and sharp (right)", "manual-sharp.jpg") },
+    { t: "Sharp scaling", p: "The picture stays crisp at any size. At exact multiples every pixel is simply enlarged; at other sizes only a thin seam between pixels is blended.", media: pic("The same spot enlarged 2x: smoothed (left) and sharp (right)", "manual-sharp.jpg") },
+    { t: "Smoother, faster battles", p: "Busy matches and 4K get more frames, and battles with thousands of units run faster. At slow game speeds, units glide instead of moving in small jumps. Game speed, the units' routes and online play stay the same.", note: { k: "Note", t: "To turn the gliding off, set <code>SmoothUnits=no</code> under <code>[QoL]</code> in RA2MD.INI." }, media: vloop("Six tanks at a slow game speed: the original movement (left) and gliding (right)", "manual-glide") },
     { t: "Windows display scaling", p: "The game and its menus keep their size and stay clickable at Windows display scaling from 100% to 200%, which matters on high-resolution laptops." },
     { t: "G-Sync", p: "Works in borderless mode once you turn on “Enable G-SYNC for windowed and full screen mode” in the NVIDIA Control Panel." },
     { t: "Without Battle Lab", p: "Setting a resolution in the plain game, and its limits: <a href='/yuris-revenge-widescreen/'>widescreen and 4K guide</a>." },
@@ -1218,7 +1229,7 @@ const CH = [
     { t: "Select your army", p: "Every combat unit you own on the map, leaving out miners, MCVs, engineers and spies.", keys: [K("Ctrl", "A")], media: vloop("Ctrl+A picks every fighter in three groups; the miner and the MCV stay unselected", "manual-ctrla-2") },
     { t: "Cycle your selection", by: "From Phobos's development version, brought into Battle Lab's build.", p: "Step through the unit types, or the single units, in your selection.", keys: [KL("unit types", "Tab"), KL("single units", "Shift", "Tab")] },
     { t: "Box selection skips miners", by: "From Phobos. Battle Lab sets it up for the miners.", p: "Drag a box over your base and the miners stay out of it when anything else is in the box." },
-    { t: "Attack-move", by: "The order is the game's own (Ctrl+Shift+click), and Phobos lets unarmed units join it. The V key is Battle Lab's.", p: "The cursor turns into the attack-move cursor until your next click. It works with mixed groups that include unarmed units.", keys: [K("V")], media: vloop("Ctrl+A, then V and a click: the army attack-moves into the enemy coming at the base", "manual-amove"), note: { k: "Tip", t: "Attack-move a mixed group and the unarmed units come along instead of staying behind." } },
+    { t: "Attack-move", by: "The order is the game's own (Ctrl+Shift+click), and Phobos lets unarmed units join it. The V key is Battle Lab's.", p: "The cursor turns into the attack-move cursor until your next click. It works with mixed groups that include unarmed units. The Attack Move button on the command bar at the bottom of the battlefield does the same.", keys: [K("V")], media: vloop("Ctrl+A, then V and a click: the army attack-moves into the enemy coming at the base", "manual-amove"), note: { k: "Tip", t: "Attack-move a mixed group and the unarmed units come along instead of staying behind." } },
     { t: "Queue orders", p: "Hold Shift while you give orders, such as move, attack, then move again. Your units carry them out one after another.", keys: [KL("hold while ordering", "Shift")], media: vloop("Three orders given with Shift held: to the corner, up the street, and back. The lines show the plan, then the tanks carry it out in order", "manual-queue-2") },
     { t: "Mind-controlled units", by: "A Phobos command. Battle Lab turns it on and gives it the Shift+C key.", p: "Select the units on screen that you are mind-controlling.", keys: [K("Shift", "C")] },
   ] },
@@ -1299,7 +1310,7 @@ const CH = [
 ];
 CH.forEach((c, i) => { c.n = i + 1; c.entries.forEach((e, j) => { e.id = e.id || "e" + (j + 1); e.num = c.n + "." + (j + 1); }); });
 
-// Pages under a chapter (/manual/<parent>/<id>/), e.g. Rally Point under Multiplayer (product, 2026-12-01). They use the
+// Pages under a chapter (/manual/<parent>/<id>/), e.g. Rally Point under Multiplayer. They use the
 // chapter template; the chapter list shows them under their parent, and their entries number 7.R1, 7.R2...
 const SUB = [
   { id: "rally-point", parent: "multiplayer", tag: "R", title: "Rally Point: Join buttons on Discord", short: "Rally Point", sum: "Join game buttons for Room Codes on Discord.", lede: "Rally Point is Battle Lab's free Discord app. It turns a Room Code into a Join game button: one click opens Battle Lab and takes you to the room.", steps: [
@@ -1324,8 +1335,6 @@ const pathOf = c => MANUAL + (c.p ? c.p.id + "/" : "") + c.id + "/";
 
 const CREDITS_SHIPS = [
   ["Phobos", "https://github.com/Phobos-developers/Phobos", "The engine extension most features build on, including the superweapon bar, the tab progress bars, the crash dialog and several hotkeys. Changed by Battle Lab.", "GPL-3.0"],
-  ["Ares", "https://launchpad.net/ares", "The base engine extension Phobos assumes. This product includes software developed by the Ares Contributors.", "BSD, 4 clauses"],
-  ["SyringeEx", "https://github.com/Phobos-developers/Syringe", "Loads the extensions into the game.", "LGPL-3.0"],
   ["cnc-ddraw", "https://github.com/FunkyFr3sh/cnc-ddraw", "The display layer. Changed by Battle Lab.", "MIT"],
   ["Microsoft Detours", "https://github.com/microsoft/Detours", "Inside the display layer.", "MIT"],
   ["LodePNG", "", "PNG support inside the display layer.", "zlib"],
@@ -1334,6 +1343,11 @@ const CREDITS_SHIPS = [
   ["libzt / ZeroTier", "https://github.com/zerotier/libzt", "The online network layer.", "Apache 2.0"],
   ["Python 3.12", "https://www.python.org", "Runs the install step inside Setup.", "PSF license"],
   ["Russo One", "", "The launcher's and Setup's display typeface.", "SIL OFL 1.1"],
+];
+// Shipped up to Battle Lab 0.2.x, no longer included.
+const CREDITS_EARLIER = [
+  ["Ares", "https://launchpad.net/ares", "The base engine extension Battle Lab ran on. This product includes software developed by the Ares Contributors.", "BSD, 4 clauses"],
+  ["SyringeEx", "https://github.com/Phobos-developers/Syringe", "Loaded the extensions into the game.", "LGPL-3.0"],
 ];
 const CREDITS_TOOLS = [
   ["World-Altering Editor", "https://github.com/Rampastring/WorldAlteringEditor", "The map editor."],
@@ -1418,6 +1432,7 @@ $("homeChapters").innerHTML = CH.map(c => `<a href="${pathOf(c)}"><span class="n
 $("tocList").innerHTML = CH.map(c => `<li><span class="n">${c.n}</span><a class="t" href="${pathOf(c)}">${c.title}</a><p>${c.sum}</p><p class="ents">${c.entries.map(e => e.t).join(" · ")}</p>${(c.subs || []).map(x => `<p class="ents">Page: <a href="${pathOf(x)}">${x.title}</a></p>`).join("")}</li>`).join("");
 const creditRow = r => `<li>${r[1] ? `<a href="${r[1]}" target="_blank" rel="noopener">${r[0]}</a>` : `<b>${r[0]}</b>`}<span>${r[2]}</span>${r[3] ? `<span class="lic">${r[3]}</span>` : ""}</li>`;
 $("creditsShips").innerHTML = CREDITS_SHIPS.map(creditRow).join("");
+$("creditsEarlier").innerHTML = CREDITS_EARLIER.map(creditRow).join("");
 $("creditsTools").innerHTML = CREDITS_TOOLS.map(creditRow).join("");
 $("creditsSite").innerHTML = CREDITS_SITE.map(creditRow).join("");
 $("creditsThanks").innerHTML = CREDITS_THANKS.map(creditRow).join("");
@@ -1457,7 +1472,7 @@ function route() {
 }
 route();
 //#keep
-// Loops: play while hovered, focused or tapped; the hero alone starts by itself (product, 2026-11-29), and nothing moves
+// Loops: play while hovered, focused or tapped; the hero alone starts by itself, and nothing moves
 // by itself under prefers-reduced-motion. Runs again after a chapter render (renderChapter calls it).
 function wireMedia(root) {
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -1517,7 +1532,7 @@ $("copySha").onclick = async e => {
 // Language: the one picked in the list is remembered in this browser (localStorage, never sent anywhere).
 // - An English page that exists in that language opens in it.
 // - A page that is only in English stays open, says so in that language, and its links lead to the translated pages.
-// - Nothing picked yet: the same with the browser's language (ticket site-auto-language). Pages in another language stay
+// - Nothing picked yet: the same with the browser's language. Pages in another language stay
 //   as they are, and search engines are never sent on.
 (() => {
   const box = document.querySelector(".lang"), KEY = "bl-lang", here = document.documentElement.lang;
@@ -1537,7 +1552,8 @@ $("copySha").onclick = async e => {
   const show = a => {
     const pages = box.dataset.pages.split(" "), base = a.lang === "en" ? "" : new URL(a.href).pathname.slice(0, -1);
     items.forEach(i => i === a ? i.setAttribute("aria-current", "true") : i.removeAttribute("aria-current"));
-    box.querySelector("summary").textContent = a.textContent;
+    const sum = box.querySelector("summary");  // the name only: the globe stays
+    sum.querySelector("span").textContent = a.textContent; sum.setAttribute("aria-label", a.dataset.label);
     note(a, a.dataset.only);
     document.querySelectorAll('a[href^="/"]').forEach(l => {
       if (box.contains(l)) return;
@@ -1556,7 +1572,9 @@ $("copySha").onclick = async e => {
   const browser = () => {
     if (/bot|crawl|spider|slurp|yeti|inspectiontool|lighthouse/i.test(navigator.userAgent)) return;
     const main = l => l.split("-")[0].toLowerCase();
-    return navigator.languages.map(l => items.find(i => main(i.lang) === main(l))).find(Boolean);
+    // Chinese: Traditional for Taiwan, Hong Kong, Macau and zh-Hant, Simplified for the rest
+    const zh = l => /^zh-(hant|tw|hk|mo)\b/i.test(l) ? "zh-Hant" : /^zh\b/i.test(l) ? "zh-Hans" : null;
+    return navigator.languages.map(l => items.find(i => i.lang === zh(l)) || items.find(i => main(i.lang) === main(l))).find(Boolean);
   };
   const a = item(saved()) || browser();
   if (a && a.lang !== "en") box.dataset.pages ? show(a) : location.replace(a.href + location.hash);

@@ -1,4 +1,4 @@
-"""perf-summary.py: a table of frame time over match time from a stress run's perf.csv (board research-late-game-perf).
+"""perf-summary.py: a table of frame time over match time from a stress run's perf.csv.
 
   python -I scripts/perf-summary.py tests/out/stress-<ts>/perf.csv [--minutes 2] [--budget-ms 16.67]
 

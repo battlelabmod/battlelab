@@ -10,15 +10,16 @@ param(
   [string]$DevDir   = 'C:\Games\Battle Lab\Game',
   [string]$SteamDir = 'E:\Games\Steam\steamapps\common\Command & Conquer Red Alert II',
   [string]$Spawn    = (Join-Path (Split-Path $PSScriptRoot -Parent) 'mod/spawn/skirmish.ini'),
-  [string]$GameArgs = '-SPAWN',   # add -LOG for the Ares/Phobos debug log in <game>\debug\
-  [switch]$NoSpawn                # main menu instead of a skirmish: skips the map and SPAWN.INI (leave -SPAWN out)
+  [string]$GameArgs = '-SPAWN',   # add -LOG for the Phobos debug log in <game>\debug\
+  [switch]$NoSpawn,               # main menu instead of a skirmish: skips the map and SPAWN.INI (leave -SPAWN out)
+  [string]$PlayCmd  = 'Play.cmd'  # run-tests -Syringe passes Play-classic.cmd
 )
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path $PSScriptRoot -Parent
 . (Join-Path $PSScriptRoot 'steam-guard.ps1')
 Assert-SeparateFromSteam $SteamDir $DevDir   # never copy into the read-only Steam install
 
-# Spawner DLL (Syringe loads it alongside Ares + Phobos)
+# Spawner DLL (loaded alongside Phobos)
 $sp = Join-Path $Root 'downloads/spawner/v0.0.0.17'
 $spx = Join-Path $sp 'extracted'
 if (-not (Test-Path (Join-Path $spx 'CnCNet-Spawner.dll'))) { Expand-Archive (Join-Path $sp 'CnCNet-Spawner-v0.0.0.17.zip') $spx -Force }
@@ -26,7 +27,7 @@ Copy-Item (Join-Path $spx 'CnCNet-Spawner.dll'), (Join-Path $spx 'CnCNet-Spawner
 
 if ($NoSpawn) {
   if ($GameArgs -match '(^|\s)-SPAWN(\s|$)') { throw '-NoSpawn: leave -SPAWN out of -GameArgs' }
-  Start-Process cmd.exe -ArgumentList '/c', "`"$DevDir\Play.cmd`" $GameArgs" -WorkingDirectory $DevDir -WindowStyle Hidden
+  Start-Process cmd.exe -ArgumentList '/c', "`"$DevDir\$PlayCmd`" $GameArgs" -WorkingDirectory $DevDir -WindowStyle Hidden
   Write-Host '==> launching to the main menu'
   return
 }
@@ -45,5 +46,5 @@ if (-not $campaign -and -not (Test-Path (Join-Path $DevDir $map))) {
 
 Copy-Item $Spawn (Join-Path $DevDir 'SPAWN.INI') -Force
 # Hidden console: a visible cmd window steals focus from the game right after launch.
-Start-Process cmd.exe -ArgumentList '/c', "`"$DevDir\Play.cmd`" $GameArgs" -WorkingDirectory $DevDir -WindowStyle Hidden
+Start-Process cmd.exe -ArgumentList '/c', "`"$DevDir\$PlayCmd`" $GameArgs" -WorkingDirectory $DevDir -WindowStyle Hidden
 Write-Host "==> skirmish launching: $map"

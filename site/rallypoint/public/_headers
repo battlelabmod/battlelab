@@ -1,0 +1,7 @@
+# Headers for the static assets (Workers Static Assets reads this file; it isn't served).
+/join.css
+  Cache-Control: max-age=3600
+  X-Content-Type-Options: nosniff
+/join.js
+  Cache-Control: max-age=3600
+  X-Content-Type-Options: nosniff

@@ -1,4 +1,4 @@
-# Dot-sourced by run-tests.ps1: the dev copy's game in another language for one run (ticket test-regression-language-rotation).
+# Dot-sourced by run-tests.ps1: the dev copy's game in another language for one run.
 # The language files (text, voices, pictures, films) of a game in that language are put in the Game folder; the English
 # ones wait in Game\lang-english and go back afterwards. A run that was killed leaves them there: the next run puts them back first.
 $GameLangDir = 'C:\Games\Battle Lab\Game'

@@ -1,5 +1,5 @@
-/* The online identity's folder when the Windows account name has letters Windows' own language doesn't use (board
- * bug-online-identity-foreign-letters): files written there must be found again by the next start. The real yrqolnet.c;
+/* The online identity's folder when the Windows account name has letters Windows' own language doesn't use:
+ * files written there must be found again by the next start. The real yrqolnet.c;
  * no sockets, no game. Works in a folder of its own in TEMP. scripts/test-net-layer.ps1 */
 #define WIN32_LEAN_AND_MEAN
 #define _CRT_SECURE_NO_WARNINGS

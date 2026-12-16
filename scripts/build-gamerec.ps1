@@ -2,7 +2,7 @@
 .SYNOPSIS
   Builds the test sound recorder tools/gamerec/gamerec.cpp -> tools/bin/gamerec/gamerec.exe (x86, VS 2022 Build Tools).
   It records only gamemd.exe's own sound (Windows process loopback, Windows 10 2004+); yrbot `recstart` / `recstop`
-  use it (board lxzdq0nlp84fxpav6sh5). run-tests builds it when missing.
+  use it. run-tests builds it when missing.
 #>
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path $PSScriptRoot -Parent

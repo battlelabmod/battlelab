@@ -1,4 +1,4 @@
-"""Our menu texts in the game's languages (board feat-menu-translations; src/phobos/src/QoL/Lang.cpp).
+"""Our menu texts in the game's languages (src/phobos/src/QoL/Lang.cpp).
 
 mod/lang/<code>.json: {"csf": <language number in ra2md.csf>, "name": ..., "strings": {"English": "translation"}}
 
@@ -86,6 +86,8 @@ MESSAGE_BOX = 1350   # the whole text of the longest message: the game's box sho
 PLACES = [
     (re.compile(rf'"NOSTR:({BODY})",\s+Store::'), lambda m: TICK_BOX),
     (re.compile(rf'\{{ \w+, "NOSTR:({BODY})" \}}'), lambda m: HELP_LINE),
+    # A help line built in code (the Keyboard page's Build keys line): the same 453 px static.
+    (re.compile(rf'return QoL::WideLabel\((?:QoL::BuildKeyText\()?QoL::Tr\(L"({BODY})"'), lambda m: HELP_LINE),
     (re.compile(rf'AddItem\(\(?(\w+)[^,"\n]*, [^,]+, [^,]+, (\d+), [^"\n]*"NOSTR:({BODY})"'),
      lambda m: int(m[2]) * 3 // 2 - MARGIN.get(m[1], 0)),
     # The Keyboard page's list: up to its key column; under it two lines of description (a little less: they wrap).
@@ -211,8 +213,8 @@ def header(dst: pathlib.Path) -> None:
     print(f'menu languages: {", ".join(languages())}')
 
 
-# Lang.cpp's GameTextFixes: the game's own texts we shorten where they run past the observer cards (board
-# 68tb23y2rfbrfh5gh3he). A card line has 107 px (x 31 to the frame at 138).
+# Lang.cpp's GameTextFixes: the game's own texts we shorten where they run past the observer cards.
+# A card line has 107 px (x 31 to the frame at 138).
 OBSERVER_CARD = 107
 FIX_LINE = re.compile(r'\{\s*(\d+),\s*"(GUI:[^"]+)",\s*L"((?:[^"\\]|\\.)*)"\s*\}')
 
@@ -226,7 +228,7 @@ def game_text_fixes() -> list[tuple[int, str, str]]:
 
 
 # GameSpeedLabel.cpp's SpeedWords: short words for the Game Speed slider's value box where the game's own word
-# is too wide (board bug-room-labels-cut-translated). The box holds about 43 px of text.
+# is too wide. The box holds about 43 px of text.
 SPEED_BOX = 43
 SPEED_LINE = re.compile(r'\{\s*(\d+),\s*(\d),\s*L"((?:[^"\\]|\\.)*)"\s*\}')
 SPEED_NAMES = ['TXT_SLOWEST', 'TXT_SLOWER', 'TXT_SLOW', 'TXT_MEDIUM', 'TXT_FAST', 'TXT_FASTER', 'TXT_FASTEST']
@@ -297,8 +299,14 @@ def check(only: list[str]) -> int:
     everything = wanted if not only else {t for lines in texts([]).values() for t in lines}
     bad = 0
     measure, room = font(), limits()
-    print('font: not checked (no dev copy of the game)' if not measure
+    print('SKIP font: not checked (no dev copy of the game)' if not measure
           else f'font: {len(wanted & set(room))} of {len(wanted)} texts with a known width')
+    # English, where the place's width is known (the other texts go in message boxes that wrap).
+    for en in sorted(wanted & set(room)) if measure else ():
+        size = measure(en)
+        if isinstance(size, int) and size > room[en]:
+            print(f'FAIL en {size} px, has {room[en]}: {en!r}')
+            bad += 1
     for code, lang in languages().items():
         have = lang['strings']
         problems = [f'missing: {t!r}' for t in sorted(wanted - set(have))]

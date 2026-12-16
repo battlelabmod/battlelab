@@ -1,4 +1,4 @@
-# Picks the game resolution for a player's monitor on the first install (tracker sug-firstrun / review-hud option A).
+# Picks the game resolution for a player's monitor on the first install.
 # The HUD and menus are drawn at a fixed pixel size, so on big screens they get tiny. cnc-ddraw scales the game picture
 # to the screen with integer_point (whole multiples stay sharp), so pick the largest whole divisor of the monitor that
 # still gives at least 1080 lines: 4K -> 1920x1080 (2x), 1440p -> 2560x1440, 1080p -> 1920x1080, 5K -> 2560x1440,

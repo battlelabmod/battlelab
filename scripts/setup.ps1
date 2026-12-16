@@ -4,7 +4,7 @@
 
 .EXAMPLE
   pwsh scripts/setup.ps1 -Fetch            # download pinned tools into downloads/ (records SHA-256 in tools/lock.json)
-  pwsh scripts/setup.ps1 -Install          # copy game -> DevDir, install Phobos + Ares, apply mod/ overlay (incl. cnc-ddraw)
+  pwsh scripts/setup.ps1 -Install          # copy game -> DevDir, install Phobos, apply mod/ overlay (incl. cnc-ddraw)
   pwsh scripts/setup.ps1 -Fetch -Install   # both
   pwsh scripts/setup.ps1 -Apply            # re-apply only the mod/ overlay (fast iteration on INI changes)
 #>
@@ -15,14 +15,14 @@ param(
   [switch]$Fetch,
   [switch]$Install,
   [switch]$Apply,
-  # Display layer. Default: cnc-ddraw with our patch (scripts/build-cnc-ddraw.ps1): borderless or a window
+  # Display layer. Default: our cnc-ddraw build from src/ddraw (scripts/build-cnc-ddraw.ps1): borderless or a window
   # (Alt+Enter), menus scaled with working clicks. -UseDDrawCompat goes back to the wrapper Steam ships
   # (borderless only, no window mode; yrbot can't take screenshots with it).
   [switch]$UseDDrawCompat,
   # Network layer. Default: our wsock32 (scripts/build-net.ps1; LAN like ipxemu, online play later).
   # -UseIpxemu goes back to the wsock32 Steam ships (ipxemu).
   [switch]$UseIpxemu,
-  # Online play (board mp-zt-package, user 2026-11-21): -Apply adds one Windows Firewall rule allowing this install's
+  # Online play: -Apply adds one Windows Firewall rule allowing this install's
   # gamemd.exe in, behind one admin (UAC) confirmation, unless such a rule exists. -NoFirewall skips that (tests).
   [switch]$NoFirewall
 )
@@ -192,36 +192,6 @@ function Add-DefaultHotkeys([string]$target, [string]$defaults, [switch]$Quiet, 
   [IO.File]::WriteAllLines($target, $lines, [Text.Encoding]::GetEncoding(1252))
 }
 
-# ---------------------------------------------------------------- Phobos binary patches
-# Each patch is verified against the exact original bytes; anything unexpected is skipped, never forced.
-$PhobosPatches = @(
-  @{
-    # v0.5-alpha2: VocClass_ReadINI_LogMissingSamples (hook 0x7504C9) reads ECX/EDX after the call to
-    # VocClass::AddSample (0x4064A0). Only Ares' replacement AddSample leaves them intact; without Ares
-    # the game crashes while loading soundmd.ini. Patch the hook body to "xor eax,eax; ret" (= no-op).
-    Name     = 'disable VocClass_ReadINI_LogMissingSamples (needs Ares)'
-    Offset   = 0xFD200
-    Expected = '8B 44 24 04 81 EC 6C 01 00 00 56 8B 70 1C 57 8B 78 20'
-    Patch    = '31 C0 C3'
-  }
-)
-
-function Invoke-PhobosPatches([string]$dll) {
-  $b = [IO.File]::ReadAllBytes($dll); $changed = $false
-  foreach ($p in $PhobosPatches) {
-    $exp = [byte[]]($p.Expected -split ' ' | ForEach-Object { [Convert]::ToByte($_, 16) })
-    $new = [byte[]]($p.Patch    -split ' ' | ForEach-Object { [Convert]::ToByte($_, 16) })
-    $cur = $b[$p.Offset..($p.Offset + $exp.Length - 1)]
-    $patched = (-join ($cur[0..($new.Length-1)] | ForEach-Object { $_.ToString('X2') })) -eq (-join ($new | ForEach-Object { $_.ToString('X2') }))
-    $orig    = (-join ($cur | ForEach-Object { $_.ToString('X2') })) -eq (-join ($exp | ForEach-Object { $_.ToString('X2') }))
-    if ($patched)  { Info "patch already applied: $($p.Name)"; continue }
-    if (-not $orig) { Warn "patch skipped (bytes differ - different Phobos build?): $($p.Name)"; continue }
-    [Array]::Copy($new, 0, $b, $p.Offset, $new.Length); $changed = $true
-    Info "patched Phobos.dll: $($p.Name)"
-  }
-  if ($changed) { [IO.File]::WriteAllBytes($dll, $b) }
-}
-
 # ---------------------------------------------------------------- install
 function Invoke-Install {
   if (-not (Test-Path (Join-Path $SteamDir 'gamemd.exe'))) { throw "No gamemd.exe in $SteamDir" }
@@ -229,19 +199,19 @@ function Invoke-Install {
   Test-GameExe (Join-Path $SteamDir 'gamemd.exe') | Out-Null
 
   Info "copy game -> $DevDir (first run copies ~2 GB)"
-  robocopy $SteamDir $DevDir /E /NFL /NDL /NJH /NJS /NP /XD SavesDir RMCache /XF steam_autocloud.vdf 'DDrawCompat-*.log' | Out-Null
+  # An existing dev copy keeps its own settings and keys: Steam's copies would drop [Phobos] and make the run
+  # below look like a first install, which resets the settings.
+  $skip = @('steam_autocloud.vdf', 'DDrawCompat-*.log')
+  foreach ($keep in 'RA2MD.INI', 'KeyboardMD.ini') {
+    if (Test-Path (Join-Path $DevDir $keep)) { $skip += $keep; Info "keeping the dev copy's $keep" }
+  }
+  robocopy $SteamDir $DevDir /E /NFL /NDL /NJH /NJS /NP /XD SavesDir RMCache /XF @skip | Out-Null
   if ($LASTEXITCODE -ge 8) { throw "robocopy failed ($LASTEXITCODE)" }
 
   $ph = Get-ToolDir 'phobos'
   foreach ($f in ($Manifest.tools | Where-Object id -eq 'phobos').install) { Copy-Item (Join-Path $ph $f) $DevDir -Force }
 
-  $ar  = Get-ToolDir 'ares'
-  $arx = Join-Path $ar 'extracted'
-  Expand-Archive (Join-Path $ar 'ares_3.0p1.zip') $arx -Force
-  foreach ($f in 'Ares.dll', 'Ares.dll.inj', 'ares.mix') { Copy-Item (Join-Path $arx $f) $DevDir -Force }
-  Info 'Ares 3.0p1 installed (its bundled Syringe.exe is not used)'
-  # Phobos.dll was just copied fresh, so it is unpatched. The patches only exist to run Phobos without Ares.
-  if (-not (Test-Path (Join-Path $DevDir 'Ares.dll'))) { Invoke-PhobosPatches (Join-Path $DevDir 'Phobos.dll') }
+  # No Ares since 0.3.0. Our own Phobos build (-Apply) replaces this upstream one.
   $sy  = Get-ToolDir 'syringe'
   $syx = Join-Path $sy 'extracted'
   Expand-Archive (Join-Path $sy 'Syringe-v0.1.0.4.zip') $syx -Force
@@ -270,40 +240,58 @@ function Set-DisplayLayer {
     Info 'display: Steam DDrawCompat (borderless only)'
     return
   }
-  # cnc-ddraw: the release zip brings ddraw.ini, the shaders and the config tool (once; ddraw.ini keeps the
-  # player's own changes and saved window position after that), then our build replaces its ddraw.dll.
+  # Our display layer, all from our own build (scripts/build-cnc-ddraw.ps1; nothing is downloaded since 0.3.0):
+  # ddraw.dll, and once the default ddraw.ini it writes from src/ddraw/src/config.c
+  # (ddraw.ini keeps the player's own changes and saved window position after that). No shaders (our ddraw.ini uses
+  # the built-in "Sharp bilinear") and no config tool: an earlier copy's "cnc-ddraw config.exe" goes, as in the install
+  # step (install_apply.py OLD_GAME_FILES).
+  $qolDir = Join-Path $Root 'tools/bin/cnc-ddraw-qol'
+  if (-not (Test-Path (Join-Path $qolDir 'ddraw.dll')) -or -not (Test-Path (Join-Path $qolDir 'ddraw.ini'))) {
+    Warn 'no tools/bin/cnc-ddraw-qol/ddraw.dll or ddraw.ini: the dev copy keeps its display layer. Run scripts/build-cnc-ddraw.ps1'
+    return
+  }
   if (-not (Test-Path (Join-Path $DevDir 'ddraw.ini'))) {
-    Expand-Archive (Join-Path (Get-ToolDir 'cnc-ddraw') 'cnc-ddraw.zip') $DevDir -Force
-    Info 'cnc-ddraw installed (replaces Steam DDrawCompat in the dev copy only)'
+    Copy-Item (Join-Path $qolDir 'ddraw.ini') $DevDir
+    Info 'display layer settings: default ddraw.ini from our build (replaces Steam DDrawCompat in the dev copy only)'
   }
-  $qol = Join-Path $Root 'tools/bin/cnc-ddraw-qol/ddraw.dll'
-  if (Test-Path $qol) {
-    Copy-Item $qol $DevDir -Force
-    Info 'installed our cnc-ddraw build (tools/bin/cnc-ddraw-qol)'
-  } else {
-    Warn 'no tools/bin/cnc-ddraw-qol/ddraw.dll: stock cnc-ddraw draws the menus unscaled. Run scripts/build-cnc-ddraw.ps1'
-  }
+  Copy-Item (Join-Path $qolDir 'ddraw.dll') $DevDir -Force
+  Info 'installed our cnc-ddraw build (tools/bin/cnc-ddraw-qol)'
+  Remove-Item (Join-Path $DevDir 'cnc-ddraw config.exe') -Force -ErrorAction SilentlyContinue
   Merge-Ini (Join-Path $DevDir 'ddraw.ini') (Join-Path $ModDir 'overlays/ddraw.ini')
 }
 
 function Invoke-Apply {
   if (-not (Test-Path $DevDir)) { throw "$DevDir missing - run with -Install first" }
-  if (Get-Process gamemd -ErrorAction SilentlyContinue) { throw 'the game is running (it locks Phobos.dll and ddraw.dll); close it first' }
-  # 0. launcher. Full path to Syringe: cmd may be configured not to search the current folder
-  # (NoDefaultCurrentDirectoryInExePath). SyringeEx only forwards game arguments given as --args="...".
+  # (yrqol-launcher-*: the launcher check's stand-in, see game-guard.ps1)
+  if (Get-Process gamemd -ErrorAction SilentlyContinue | Where-Object Path -NotMatch '\\yrqol-launcher-') { throw 'the game is running (it locks Phobos.dll and ddraw.dll); close it first' }
+  # 0. launcher. Play.cmd starts gamemd.exe itself: our ddraw.dll places the engine
+  # DLLs' hooks at the game's entry (src/ddraw/src/hookplace.c), taking the DLLs from BATTLELAB_HOOK_DLLS.
+  # Full path to the game: cmd may be configured not to search the current folder (NoDefaultCurrentDirectoryInExePath).
+  # cmd waits for the game, so the launcher's watch on Play.cmd still sees the game end.
   # $GameSwitches (e.g. Phobos's -HideVersionWarning) go in front of whatever the caller passes.
-  # The -i list names the engine DLLs in a fixed order (board bug-dll-load-order): without it Syringe takes them in
-  # the folder's own order (alphabetical on NTFS and under Wine, creation order on exFAT / FAT32), and that order
-  # decides which DLL's hook runs first where two hook one address, and so the layout of a save.
-  Set-Content (Join-Path $DevDir 'Play.cmd') "@echo off`r`ncd /d `"%~dp0`"`r`n`"%~dp0Syringe.exe`" `"gamemd.exe`" -i=Ares.dll -i=CnCNet-Spawner.dll -i=Phobos.dll --args=`"$GameSwitches %*`"`r`n" -Encoding ascii
-  # 0a. "Battle Lab.exe" (scripts/build-launcher.ps1): starts Play.cmd with no console (Syringe's console listed
-  # Syringe/Ares/Phobos versions) and shows our loading card until the game's window is up (board izndoop)
+  # The DLL list is in a fixed order: it decides which DLL's hook runs first where two hook one address, and so the
+  # layout of a save.
+  # Play-classic.cmd (dev copy only; players have no Syringe.exe since 0.3.0): the old
+  # launch through Syringe.exe with the same DLLs in the same order, for the hook parity check and run-tests -Syringe.
+  # -i= list; --detach: Syringe lets go of the game once the hooks are placed and still waits for it. install_apply.py
+  # and mod/linux/play.sh write the same Play.cmd launch.
+  # Since 0.3.0 neither launch loads Ares.dll. The dev copy drops what earlier setups put there for it, as an update does
+  # for players (install_apply.py OLD_GAME_FILES), plus the launch files the old run-tests -Ares / -NoAres wrote.
+  foreach ($old in 'Ares.dll', 'Ares.dll.inj', 'ares.mix', 'license_ares.txt', 'Play-ares.cmd', 'Play-classic-ares.cmd', 'Play-noares.cmd', 'Play-classic-noares.cmd') {
+    $p = Join-Path $DevDir $old
+    if (Test-Path -LiteralPath $p -PathType Leaf) { Remove-Item -LiteralPath $p -Force; Info "removed $old (no Ares since 0.3.0)" }
+  }
+  # The WINEDLLOVERRIDES line: under Wine our ddraw.dll and wsock32.dll must win over Wine's builtins (Windows ignores
+  # it); the same line as install_apply.py PLAY_WINE.
+  Set-Content (Join-Path $DevDir 'Play.cmd') "@echo off`r`ncd /d `"%~dp0`"`r`nset `"WINEDLLOVERRIDES=ddraw,wsock32=n,b;%WINEDLLOVERRIDES%`"`r`nset BATTLELAB_HOOK_DLLS=CnCNet-Spawner.dll,Phobos.dll`r`n`"%~dp0gamemd.exe`" $GameSwitches %*`r`n" -Encoding ascii
+  Set-Content (Join-Path $DevDir 'Play-classic.cmd') "@echo off`r`ncd /d `"%~dp0`"`r`n`"%~dp0Syringe.exe`" `"gamemd.exe`" -i=CnCNet-Spawner.dll -i=Phobos.dll --detach --args=`"$GameSwitches %*`"`r`n" -Encoding ascii
+  # 0a. "Battle Lab.exe" (scripts/build-launcher.ps1): starts Play.cmd with no console window and shows our loading card until the game's window is up
   $launcher = Join-Path $Root 'tools/bin/launcher/Battle Lab.exe'
   if (Test-Path $launcher) {
     $old = Join-Path $DevDir 'Battle Lab.exe'
     $changed = -not (Test-Path $old) -or (Get-FileHash $old).Hash -ne (Get-FileHash $launcher).Hash
     # An open launcher locks its exe: copy only when it changed, and if it is locked, skip just this file with a
-    # warning instead of stopping halfway with the rest (Phobos, INIs) not installed (board bug-setup-apply-launcher-open).
+    # warning instead of stopping halfway with the rest (Phobos, INIs) not installed.
     if (-not $changed) { Info 'Battle Lab.exe (launcher) already up to date' }
     else {
       try { Copy-Item $launcher $DevDir -Force -ErrorAction Stop; Info 'installed Battle Lab.exe (launcher)' }
@@ -318,7 +306,7 @@ function Invoke-Apply {
   $loose = Join-Path $ModDir 'files'
   if (Test-Path $loose) { Copy-Item (Join-Path $loose '*') $DevDir -Recurse -Force }
   # 1-. the copy's gamemd.exe stays exactly the game's own: its icon and name everywhere (taskbar, Task Manager,
-  # Explorer, the firewall prompt; board game-icon-original, 2026-11-28 policy). A copy an older -Apply re-branded
+  # Explorer, the firewall prompt, 2026-11-28 policy). A copy an older -Apply re-branded
   # (exe_brand.py, retired) gets the original back from the Steam install (only read), and Battlelab.ico is no
   # longer put next to the game.
   $devExe, $steamExe = (Join-Path $DevDir 'gamemd.exe'), (Join-Path $SteamDir 'gamemd.exe')
@@ -398,7 +386,7 @@ function Invoke-Apply {
     }
   }
   # Restore Defaults on the QoL Settings page reads the [Phobos] defaults from this copy of the overlay, so the page
-  # and a fresh install can't disagree (board final-review #3; SettingsMenu.cpp).
+  # and a fresh install can't disagree (SettingsMenu.cpp).
   Copy-Item (Join-Path $ModDir 'overlays/RA2MD.ini') (Join-Path $DevDir 'QoLDefaults.ini') -Force
   Add-DefaultHotkeys (Join-Path $DevDir 'KeyboardMD.ini') (Join-Path $ModDir 'overlays/KeyboardMD.ini')
   # Restore Defaults on the Keyboard page (src/QoL/KeyboardMenu.cpp): the game's own keys (KEYBOARDMD.INI from
@@ -422,7 +410,7 @@ function Invoke-Apply {
 if (-not ($Fetch -or $Install -or $Apply)) { Get-Help $MyInvocation.MyCommand.Path -Examples; return }
 if ($Fetch)   { Invoke-Fetch }
 # The Steam install is read-only: -Install and -Apply both refuse a DevDir that is it, holds it or sits in it
-# (a copy onto itself also cuts the files to 0 bytes). Board bug-setup-apply-no-steam-guard.
+# (a copy onto itself also cuts the files to 0 bytes).
 . (Join-Path $PSScriptRoot 'steam-guard.ps1')
 if ($Install -or $Apply) { Assert-SeparateFromSteam $SteamDir $DevDir }
 if ($Install) { Invoke-Install } elseif ($Apply) { Invoke-Apply }

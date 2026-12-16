@@ -2,6 +2,127 @@
 
 What changed in each Battle Lab release, for players. Online play needs everyone on the same version.
 
+## 0.3.0 (2026-12-16)
+
+Saved games from earlier versions won't load in this one: finish a match you want to keep before you update.
+
+### Highlights
+- Faster big battles, and more frames in busy matches and at 4K.
+- Units glide at slow game speeds instead of moving in small jumps.
+- Crisp scaling at any size: lower resolutions no longer look blurry.
+- The command bar has its order buttons again, plus Attack Move.
+- More reliable online play, and more reliable rejoin after a crash.
+
+### Added
+- Build keys: Q W E R now start build mode also with units selected, such as a control group, and each icon that has a key gets a thin bright edge while it is on. A selection, an order or Esc gives the letter keys back to your units.
+- Control group bar: the outline round the selected group is now bright yellow on every side (Allied pale blue was hard to see), and the group's number no longer cuts into it.
+- Slow game speeds: units now glide instead of moving in small jumps, in Campaign, Skirmish, LAN and online matches. `SmoothUnits=no` under `[QoL]` in RA2MD.INI turns it off.
+- Very big battles (thousands of units) run faster: the game finds the units' routes with less work. The routes themselves are the same, in every mode.
+- Big battles: units are always drawn back to front, so a tank no longer shows in front of one it stands behind. The original game fell behind with this when thousands of units were on the map.
+
+### Fixed
+- Online and LAN rooms: when the host is gone, the message now always comes after your game has left the room. Once in a while it came first, and the host's game kept you in the room until you closed the message.
+- Online and LAN matches: an attack dog's kill can no longer, once in a while, put the players' games out of step and end the match.
+- Observers: a click on a player's card shows that player's base also when they have only just deployed; it used to do nothing.
+- Observers: after scrolling the player cards (many players on a small screen), a click on a card goes to the player on that card; it used to show another player's base. The scroll arrows no longer move the view.
+- Menus: Esc with a drop-down list open (Skirmish Side or Color, a QoL Settings list) now closes only the list, as a click outside it does. It used to leave the whole screen, throwing away your Skirmish choices.
+- Two monitors: when a menu closes (a match loading, the pause menu left by a key) while your mouse is on the other screen, the map no longer scrolls by itself; the cursor comes back to the middle of the game screen.
+- Borderless and windowed: when the desktop changes while the game runs (a laptop docked, a monitor switched off, another resolution), the picture fills the new screen; it used to keep the old size until a restart.
+- With two games open on one PC, QoL Settings and the menus can no longer move or read the other game's window.
+- QoL Settings and the Keyboard page: when your settings file can't be written (read-only, or held by another program), Save now says so and keeps the page open with your changes, instead of looking saved and losing them.
+- Rejoin: an open "Couldn't save your settings" box no longer holds your game up while the others load the rejoin; it closes by itself, as the menus do.
+- Keyboard page: your hotkeys can be saved while RA2MD.INI is read-only; only a change to the Build keys ticks needs that file.
+- Friends: when another program holds your friends list file for a moment, the list is saved again a little later, so a friend you just accepted is no longer gone at the next start.
+- Friends: someone whose friend request you declined can no longer ask again because another program held your friends list file when the game started; an existing friend can't turn into a new request that way either.
+- With the cubic or lanczos filter set in ddraw.ini, the match is no longer drawn blurred after the menu, and exact 2x scales stay sharp.
+- Windowed: resizing the window from a menu now shows the cursor during the drag and leaves it where you let go; it used to stay hidden and then jump to the window's centre.
+- Windowed, online and LAN: the window can no longer be moved or resized while a match with other players is running; every player had to wait until you let go of the mouse button. In menus and in a skirmish it works as before.
+- Keyboard page: with Korean or Chinese typing on, a new hotkey is saved as the key you pressed; it used to be saved as a key that never works.
+- Online observer: after a player rejoins, a click on a player's card still moves the view there and AI players stay on the observer sidebar.
+- Windowed: a click or Esc in another program no longer ends Attack Move in the game behind it.
+- Windowed: with the game in the background, a click in another program can no longer jump the observer camera to a player's card or end tab-key build mode.
+- Multiplayer hub: after a Host Game that fails, "Online play couldn't start" now shows for a few seconds and then the status line shows the current state again (such as "Online: ready"), instead of keeping the old error for the rest of the visit.
+- Chat filter: a line of spaced-out letters with two listed words in it ("k y s f a g") now has both masked, not only the first.
+- Two monitors: clicking another program while a game menu is open no longer pulls the mouse cursor back to the edge of the game screen; it stays where you left it.
+- After watching a skirmish as Observer, a campaign mission or another game started in the same session can no longer, by chance, treat you as an observer too (observer sidebar, no group bar).
+- Attack Move now works with Windows' "switch primary and secondary buttons" setting (left-handed mouse): the click gives an attack move instead of a plain move, and the other button cancels it. The volume sliders' sample sound follows the setting too.
+- Setup: an install or update no longer cuts a player name or other setting with some non-English letters in two.
+- Setup: Repair, an update or a reinstall no longer replaces a saved game in Battle Lab with the original game's save of the same name.
+- Setup: your settings and keys files are written to a new file first and then swapped in, so an install or update that is stopped part way can no longer leave them cut short.
+- Setup: a backup of your settings and saved games that you put next to Battle Lab.exe no longer replaces the current ones at the next update or repair; it stays where you put it.
+- Setup: a read-only settings file (RA2MD.INI, KeyboardMD.ini or ddraw.ini) no longer stops an install, update or repair part way; the file stays read-only afterwards.
+- Setup: an install, repair or uninstall with the launcher still open now asks you to close it first; before, it stopped part way, and an uninstall could leave an entry in Windows' Apps list that no longer worked.
+- Setup: an update without the original game (removed, or its drive unplugged) keeps Battle Lab's rules files until the new ones are ready; one that stopped at that point left the game without Battle Lab's rules.
+- Setup: a folder typed without its drive ("Battle Lab") is no longer accepted; Setup asks for the whole path. On Linux, ~/Games means your home folder.
+- Rally Point: one member can post at most one Join card every 30 seconds and six an hour, so nobody can use up the day's cards for everyone else; past that, Rally Point tells them when they can post again.
+- Online rooms: someone with a modified game can no longer slip from a closed room into your next one without being asked about, keep other players from joining an open room with made-up names, put words in your chat under a friend's name or fill the network log.
+- Crash reports: a report made while you play online no longer holds the online IDs your room's code or your friends' Friend Codes could be worked out from.
+- Online: a match between players with very different pings could fall out of step in its first seconds (a player missed an order the others saw, then the reconnect box). Every player now starts with the host's order delay.
+- Online and LAN: when one player's connection stops confirming packets, your orders now wait and go out a moment later instead of vanishing for the other players.
+- Online and LAN: a chat line in a match that can't get through to a player is sent once more, and if it still can't, your own copy says "(not sent)" instead of looking delivered.
+- The game no longer closes on its own now and then right as it starts (about one start in a few hundred). Starting it again used to work; now the first start does.
+- Quitting can no longer leave the game stuck at full CPU while its window closes: after 5 seconds it carries on and closes.
+- A very long unit name (from a translation or another mod's texts) in the group bar's tooltip, or many extra hook DLLs, could close the game. The text is now cut short instead.
+- A crash while the game is closing now brings up the crash report like any other crash, instead of the game just vanishing with nothing to send.
+- Quickload (Ctrl+L) no longer tries to load a quicksave made with a different game setup: it says so, in your menu language, and the game carries on.
+- Windowed mode: a match now fills the window. The window used to keep the menus' square-ish shape, so a widescreen match showed black bars above and below; it now takes the shape of the picture each time the game changes resolution.
+- Windowed mode: going windowed during a match no longer opens a window bigger than your screen, with the sidebar out of sight. It now fits the screen beside the taskbar, also when the match's resolution is as large as the screen.
+- Windowed mode: the game no longer starts out of sight after the monitor it was on is unplugged or the resolution is lowered. It opens in the middle of the screen, or is moved back onto it.
+- Closing the game from the Windows taskbar or Task View now works, as Alt+F4 does; it was ignored, or could leave the game running without a window. In an online or LAN match it leaves the match first, so the other players see you leave at once.
+- Keyboard page: two help lines at the bottom (the command list and Build keys) were too long and ran past the help bar. They are shorter now and fit in every language.
+- Join with Room Code and Add Friend: pressing Paste with ordinary text on the clipboard, such as a Discord message link, could close the game. It now just pastes the text and says it isn't a code.
+- Online and LAN matches use less CPU while waiting for the other players: the game rests between checks for their orders instead of keeping one core busy the whole match. The input delay stays the same.
+- Online and LAN matches: a setting meant for our automated tests can no longer give a player the minimap without a radar building.
+- Friends: someone flooding your game with fake player identities can no longer make your friends look offline or hold up friend requests.
+- Online rooms: someone who is turned away (another version or other files) can no longer fill the host's chat with "couldn't join" lines in their own words: a stranger's line just says "A player", and such lines come at most once a minute.
+- Online and LAN rooms: a name with a line break in it, which only a modified game can send, no longer spills onto a second line in the player list.
+- Online rooms: someone with the Room Code can no longer pretend to be another player to throw them out of a match, close the room on the others or change who is in it.
+- Online rooms: a friend on an older Battle Lab (0.2) who tries to join your game is told that your Battle Lab versions differ and you both need the same one, instead of "Couldn't find your friend's game". The same message comes up when you try to join a friend who is still on 0.2.
+- Online rooms: a player the host removed can no longer keep reading or posting in the room's chat while waiting to be let in again; another player can no longer make the host look gone on your screen; and nobody can fake their ping to make a match start with extra delay.
+- Online and LAN matches: a player with a modified game can no longer end everyone else's match with a "Queue full" error, chronoshift units again and again without charging the Chronosphere, break locked teams, or add delay to the match with a setting only Internet games use.
+- Rejoin after a crash, in matches of three or more: when two players' games offered their save at the same moment, a game could load one save with the other's player list and leave a player out of the reload. Each game now uses the player list that came with the save it loads.
+- Rejoin after a crash: in a match that had run for more than 6 hours, a crashed game was no longer offered its match back. The 6 hours now count from when your game stopped, not from the start of the match.
+- Rejoin after a crash: in the waiting box, with four or more players slow to answer, some chat lines could go missing. Every line is now sent to every player until they answer.
+- Rejoin after a crash: after everyone pressed Ready, a player the game had no address for could keep the match counted as still loading, so a later dropped connection showed "waiting for every player" instead of who left. That player no longer holds it.
+- Rejoin after a crash: if the request to the other players can't be sent at first (your connection isn't back yet), the match is no longer forgotten. The game offers to try again, and the second try can still get you back in.
+- Friends list: a friend request sent with a Friend Code to someone offline now still arrives after you restart the game (it used to be lost without a word).
+- Online rooms: players with accented, Korean, Chinese or other non-English letters in their name now get their ping mark and the add-friend "+" on their row like everyone else.
+- Friends list: a friend whose game sends a name longer than the list holds no longer makes your game rewrite the friends file every second while they're online.
+- Friends list: your saved friends can no longer be lost when the list file is busy (another program reading it) as the game starts, or when the game closes in the middle of saving it.
+- Friend requests and players asking to join your game: pressing Esc on the question now means "not now" (you're asked again later). Before, Esc declined the friend request for good, or turned the player away.
+- Skirmish and Campaign: one stutter while the map scrolls no longer leaves Smooth scrolling off until you restart the game; it comes back within about a second.
+- Pause menu: the Game Speed slider no longer shows a second, stray knob beside its "Slow" label now and then.
+
+### Controls
+- Hotkeys work in a match while Korean or Chinese typing is on; the match chat still takes your typing as before.
+- The command bar along the bottom of the battlefield has its order buttons again.
+- Those buttons are Team I and II, Type select, Deploy, Guard, Planning mode and Beacon (online), plus an Attack Move button that works like the V key. They stay on the bar at every resolution, also after you change it mid-match. Observers watch, so their bar has no order buttons.
+
+### Display
+- Busy matches and high resolutions draw more frames: the game no longer has to take turns with the picture on one CPU core. About 20% more frames when the PC is busy, and at 4K enough to hold normal game speed where it fell behind before. The game itself still runs on one core as always, so game speed and online play are unchanged.
+- Linux: the same for Wine, which also mixes the game's sound on that core: about 15% more frames in a busy match on an old laptop.
+- Lower resolutions on a bigger screen now look crisp instead of blurry.
+- That goes for, say, 1600x900 or 1024x768 on a 1080p or 4K monitor, or a window of any size: every pixel keeps its hard edges, only a thin seam between pixels is blended. Exact multiples (1920x1080 on a 4K screen) look as before.
+- A new ddraw.ini (the display settings file) lists only what Yuri's Revenge uses: the sections and options for other games are gone (vhack, win_version, fake_mode among them). Setting one of those in an older ddraw.ini now does nothing.
+
+### Install
+- Battle Lab no longer needs Ares.
+- The game now starts without a separate loader program or a debugger attached: Battle Lab sets itself up as the game starts, so no helper program can take the game down with it. Syringe.exe is no longer included, and an update removes the old copy.
+- "cnc-ddraw config.exe" (a separate window for the display settings in ddraw.ini) is no longer included, and an update removes the old copy. QoL Settings and the Esc menu have the display options; ddraw.ini itself still lists every setting.
+- Updates and repairs leave your own files and folders in the Battle Lab folder alone. A saves backup kept there used to be moved into the game and could replace your newer saves.
+- Linux (Wine): Battle Lab installed with Setup now starts with the mod, also from Battle Lab.exe. Wine could load its own display file instead of Battle Lab's, so the game started as plain Yuri's Revenge.
+- Setup: when your game's files are missing the rules file Battle Lab builds on, the install now stops and says so, instead of finishing as "done" without Battle Lab's rules.
+- Setup: when an install or repair finishes without something (another game file missing, the game's default keys unreadable), its last page now lists what, and what to do about it, in your language.
+- Updates work after you uninstall the original Yuri's Revenge or unplug its drive: Battle Lab updates from its own copy of the game, so you can still join friends on the new version.
+- Repair and updates keep Battle Lab's display settings (window mode, size and the rest in ddraw.ini) when your original game folder has its own ddraw.ini; they used to be replaced by the original game's.
+- Repair works when Battle Lab.exe is missing (an antivirus removed it, say): it puts the launcher back, and Uninstall still removes the folder. Before, both said Battle Lab wasn't installed any more and forgot the folder.
+- Setup: a first install that stops part way (a full disk, say) into a folder you picked that was already there now takes away what it had copied and says nothing was installed, so going Back and trying again installs into the same folder.
+- Setup: when an install step fails, the error now names what went wrong and still says how to finish with Repair; it used to show a meaningless line of program output.
+- Launcher: with a very long Temp folder and Battle Lab folder, Update now starts the update instead of closing without a word after the download.
+- When Phobos.dll is missing or blocked (an antivirus quarantined it, say), the game now tells you so and how to fix it, instead of never appearing.
+- Launcher: when the game starts without Battle Lab's features (its ddraw.dll was replaced, or gamemd.exe isn't the one Battle Lab was set up for), the launcher says so and how to fix it once you close the game; it used to look like a working Battle Lab.
+- A game whose Battle Lab features can't all be set up (a modified gamemd.exe, say) now stops with the same message instead of running with some missing, which could go out of step with friends in a match.
+
 ## 0.2.1 (2026-12-08)
 
 ### Fixed

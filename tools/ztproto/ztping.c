@@ -1,5 +1,5 @@
 /*
- * ztping: prototype for board ticket mp-zerotier-proto.
+ * ztping: prototype of the ZeroTier transport.
  *
  * Joins the ZeroTier ad-hoc network ff0000ffff000000 (no controller, no account) through libzt
  * and measures UDP round trips to a peer found from its node ID alone.

@@ -4,10 +4,10 @@ Where each part of Battle Lab lives, how the parts fit together, and how to read
 
 ## Things to know before reading
 
-- **Most of the engine code is in a patch, not in a source tree.** Our C++ for the game lives in [`mod/engine/phobos-qol.patch`](../mod/engine/phobos-qol.patch) (about 30,000 lines, 76 files) on top of Phobos v0.5-alpha2. The display code is in [`mod/engine/cnc-ddraw-qol.patch`](../mod/engine/cnc-ddraw-qol.patch) on cnc-ddraw v7.1.0.0. To read them as files, run `pwsh scripts/build-phobos.ps1` (or `build-cnc-ddraw.ps1`): it clones the upstream project into `src/phobos` (or `src/cnc-ddraw`) and applies the patch. Our own files are then `src/phobos/src/QoL/*`; everything else in the patch is a small change to an existing Phobos file. In the patch itself, search for `+++ b/src/QoL/<File>.cpp` to jump to a file.
-- **The game is changed by hooks.** `DEFINE_HOOK(address, name, size)` in the engine code means: when the game reaches this code address, run our function first. The addresses are those of the game's own `gamemd.exe` (YR 1.001; the Steam exe has the same code). A reviewer can read each hook as "at this point in the game's code, also do this". Phobos and Syringe/SyringeEx make it work: [DEVELOPING.md](DEVELOPING.md) "Stack".
+- **Most of the engine code is in a patch, not in a source tree.** Our C++ for the game lives in [`mod/engine/phobos-qol.patch`](../mod/engine/phobos-qol.patch) (about 30,000 lines, 76 files) on top of Phobos v0.5-alpha2. The display code is our own source tree, [`src/ddraw`](../src/ddraw) (started from cnc-ddraw v7.1.0.0). To read them as files, run `pwsh scripts/build-phobos.ps1` (or `build-cnc-ddraw.ps1`): it clones the upstream project into `src/phobos` and applies the patch. Our own files are then `src/phobos/src/QoL/*`; everything else in the patch is a small change to an existing Phobos file. In the patch itself, search for `+++ b/src/QoL/<File>.cpp` to jump to a file.
+- **The game is changed by hooks.** `DEFINE_HOOK(address, name, size)` in the engine code means: when the game reaches this code address, run our function first. The addresses are those of the game's own `gamemd.exe` (YR 1.001; the Steam exe has the same code). A reviewer can read each hook as "at this point in the game's code, also do this". Phobos declares them, and our display DLL (`ddraw.dll`, `src/ddraw/src/hookplace.c`) writes them into the game when it starts: [DEVELOPING.md](DEVELOPING.md) "Stack".
 - **Settings are INI keys.** Most features are switched by keys in `uimd.ini [QoL]` (defaults, shipped from [`mod/files/uimd.ini`](../mod/files/uimd.ini)) and `RA2MD.INI [QoL]` (the player's choices, written by the QoL Settings page). Game data changes go in [`mod/overlays/`](../mod/overlays/), merged key by key into the game's own INIs.
-- **"board ..." in comments.** Most file headers name the ticket the code was written for (`board mp-zt-codebox`, `board 8lly67sw0493i0cah3gn`). Those tickets are on the maintainer's private board; the comment around the name says what the ticket asked for, so you can skip the id. When a design document is named (`docs/MULTIPLAYER-ONLINE.md "Input delay"`), that document is public and holds the reasoning.
+- **Design documents in comments.** When a comment names a design document (`docs/MULTIPLAYER-ONLINE.md "Input delay"`), that document holds the reasoning. Those documents are part of the development copy only; the public copy leaves them out, and the comment itself says what the code does.
 - **Every source file starts with a header comment** that says what the file is for. Read that first; this map only groups the files.
 
 ## The parts at a glance
@@ -17,11 +17,13 @@ Where each part of Battle Lab lives, how the parts fit together, and how to read
  ───────────                                   ────────
  Battle Lab Setup.exe  ── installs ──────────  mod/installer/installer.c + scripts/install_apply.py
  Battle Lab.exe        ── Play, updates ─────  mod/launcher/launcher.c (skin.h, safefile.h shared with the setup)
-   └─ Syringe/SyringeEx starts gamemd.exe and loads:
-        Ares.dll     (third party, unchanged)
+   └─ Play.cmd starts gamemd.exe, which loads, by file name:
+        ddraw.dll    ── display, window, ────  src/ddraw (our own source)
+                        hook placement          (src/hookplace.c)
+      ddraw.dll then loads, before the game's own code runs, and places their hooks:
+        CnCNet-Spawner.dll (third party; dev copy and Linux play.sh only)
         Phobos.dll   ── game features ───────  mod/engine/phobos-qol.patch  (src/QoL/*)
    gamemd.exe also loads, by file name:
-        ddraw.dll    ── display, window ─────  mod/engine/cnc-ddraw-qol.patch
         wsock32.dll  ── LAN + online ────────  mod/engine/net/*.c  (ZeroTier via libzt)
    INI files         ── settings, balance ───  mod/files/, mod/overlays/
 ```
@@ -34,15 +36,15 @@ The shared declarations are in `QoL.h`; `QoL.cpp` holds the idle-factory readout
 |---|---|
 | Camera and scrolling | `SmoothScroll.cpp`, `ScrollSpeed.cpp` (edge-scroll speed independent of game speed), `Zoom.cpp`, `ScrollDiag.cpp` (developer log) |
 | Controls and selection | `BuildMode.cpp` ("Modern" grid controls), `ShiftQueue.cpp` (Shift+click queues orders), `GroupDoubleClick.cpp`, `src/Commands/CycleTypeSelection.cpp` and `CycleSelection.cpp` (backported from a newer Phobos), `src/Commands/SelectCaptured.cpp` |
-| HUD | `GroupBar.cpp` (control-group bar), `HudScale.cpp`, `MessageHistory.cpp`, `DefenseRange.cpp`, `UiAnimSpeed.cpp`, `BuildingAnimSpeed.cpp` |
+| HUD | `GroupBar.cpp` (control-group bar), `HudScale.cpp`, `MessageHistory.cpp`, `DefenseRange.cpp`, `UiAnimSpeed.cpp`, `BuildingAnimSpeed.cpp`, `SidebarRows.cpp` (more sidebar rows without Ares) |
 | Menus | `SettingsMenu.cpp` (QoL Settings page), `KeyboardMenu.cpp` (Keyboard page), `MenuKit.h` (the pieces both pages share), `MainMenu.cpp`, `EscapeBack.cpp` (Esc = back), `MenuDpi.cpp`, `FactionTheme.cpp`, `CustomizeBattle.cpp`, `GameSpeedLabel.cpp`, `Lang.cpp` (our menu texts in the game's language; the table is `Lang.g.h`, made by `scripts/menu-lang.py` from `mod/lang/*.json`) |
 | Skirmish setup | `SkirmishObserver.cpp`, `SkirmishStartSpots.cpp` |
 | Saves | `QuickLoad.cpp` (Ctrl+L), `src/Commands/QuickSave.cpp` |
 | Sound | `RA2Music.cpp` (Red Alert 2's soundtrack) |
 | Multiplayer hub and rooms | `FriendsHub.cpp` (the Multiplayer hub: friends, Room Codes, invites), `RoomReady.cpp`, `NetObserver.cpp`, `ChatFilter.cpp` (its word list is `ChatFilterWords.g.h`, made by `scripts/chatfilter-words.py`) |
-| Multiplayer match | `Reconnect.cpp` (a drop pauses the match; Drop after a wait), `NetRejoin.cpp` (rejoin after a crash), `NetTiming.cpp` (input delay), `NetNotice.cpp` (messages from the network layer), `ModVersion.cpp` (version check between players; the version is `Version.g.h`, made from `mod/VERSION`), `NetMapBlock.cpp` (a joiner never takes a map file from the host) |
+| Multiplayer match | `Reconnect.cpp` (a drop pauses the match; Drop after a wait), `NetRejoin.cpp` (rejoin after a crash), `NetTiming.cpp` (input delay), `NetNotice.cpp` (messages from the network layer), `ModVersion.cpp` (version check between players; the version is `Version.g.h`, made from `mod/VERSION`), `NetMapBlock.cpp` (a joiner never takes a map file from the host), `NetSendHold.cpp` (a full send queue holds a frame's orders instead of losing them) |
 | Crash reports | `CrashReport.cpp`, plus changes to `src/Misc/ExceptionHandler.*` (the crash dialog's Save Report) |
-| Developer and test support | `EvaLog.cpp` (test log of EVA lines), `PerfDiag.cpp` (frame-time log). Both are off unless a test switch is set |
+| Developer and test support | `EvaLog.cpp` (test log of EVA lines), `PerfDiag.cpp` (frame-time log), `TestSuperweapons.cpp` (fires superweapons for a test). All are off unless a test switch is set |
 
 ## Network layer (`mod/engine/net/`)
 
@@ -58,7 +60,7 @@ The game talks to other PCs through Windows sockets; our `wsock32.dll` sits in b
 
 ## Display layer (cnc-ddraw patch)
 
-Borderless fullscreen by default, Alt+Enter for a resizable window, menus kept scaled with clicks landing on the right controls, plus the frame capture the tests use. The changes are spread over cnc-ddraw's own files (`src/dd.c`, `src/wndproc.c`, `src/mouse.c`, `src/screenshot.c`, ...); settings are in [`mod/overlays/ddraw.ini`](../mod/overlays/ddraw.ini).
+Borderless fullscreen by default, Alt+Enter for a resizable window, menus kept scaled with clicks landing on the right controls, plus the frame capture the tests use. The changes are spread over cnc-ddraw's own files (`src/dd.c`, `src/wndproc.c`, `src/mouse.c`, `src/screenshot.c`, ...); settings are in [`mod/overlays/ddraw.ini`](../mod/overlays/ddraw.ini). One file is ours alone: `src/hookplace.c` loads the hook DLLs (`Phobos.dll`) and places their hooks before the game starts, the default launch since 0.3.0 (`Play.cmd` sets `BATTLELAB_HOOK_DLLS`; its header comment explains how a placed hook behaves; each start writes `debug\hookplace.txt`).
 
 ## Installer and launcher
 
@@ -73,17 +75,18 @@ Borderless fullscreen by default, Alt+Enter for a resizable window, menus kept s
 | `mod/launcher/lang.h`, `scripts/launcher-lang.py` | The launcher's and the setup's texts in the game's languages (from `mod/lang/launcher/*.json`) |
 | `scripts/build-installer.ps1`, `build-launcher.ps1`, `package-release.ps1`, `release-key.ps1` | Build, package and sign a release |
 | `mod/icon/battlelab-icon.js`, `scripts/build-icon.py` | The launcher's logo, drawn in code |
+| `mod/linux/install.sh`, `mod/linux/play.sh` | Linux: a test install under Wine, and the launch that makes our `ddraw.dll` and `wsock32.dll` win over Wine's own |
 
 ## Developer scripts (`scripts/`)
 
 | Group | Files |
 |---|---|
-| Set up a dev copy | `setup.ps1` (fetch, install, apply), `mix.py` (reads the game's MIX archives), `makeart.py` (our sidebar art), `pick-resolution.ps1` |
+| Set up a dev copy | `setup.ps1` (fetch, install, apply), `mix.py` (reads the game's MIX archives), `makeart.py` (our sidebar art), `pick-resolution.ps1`, `steam-guard.ps1` (refuses any write into the Steam install) |
 | Build | `build-phobos.ps1`, `build-cnc-ddraw.ps1`, `build-net.ps1`, `build-gamerec.ps1`, `chatfilter-words.py`, `menu-lang.py`, `skin-gen.ps1`, `neutral-drive.ps1` (builds run from a spare drive letter, so this PC's folder names stay out of the DLLs) |
 | Run | `skirmish.ps1` (straight into a skirmish from `mod/spawn/*.ini`) |
-| Release | `bump-version.py`, `package-release.ps1`, `package-linux.ps1`, `public-snapshot.py` |
-| Diagnostics | `perfsample.py`, `perf-summary.py`, `threaddump.py`, `syhooks.py`, `dlgdump.py`, `wavscan.py`, `imgshift.py` |
-| Website media | `make-loop.py`, `make-window-loop.py`, `make-rallypoint-loop.py`, `make-colors-pair.py`, `make-launcher-pictures.py`, `record-lang-loops.ps1` and `game-language.ps1` (the game in another language for the pictures and loops) |
+| Release | `bump-version.py`, `package-release.ps1` (release builds are made from the development copy only) |
+| Diagnostics | `perfsample.py`, `perf-summary.py`, `threaddump.py`, `syhooks.py`, `dlgdump.py`, `wavscan.py`, `imgshift.py`, `minidump-read.py` (reads a crash dump without a debugger), `threadaffinity.py` (which cores each game thread may use) |
+| Website media | `make-loop.py`, `make-window-loop.py`, `make-rallypoint-loop.py`, `make-colors-pair.py`, `make-launcher-pictures.py` and `game-language.ps1` (the game in another language for the pictures and loops) |
 
 ## Website and Discord app (`site/`)
 

@@ -1,4 +1,4 @@
-/* Spike for board mp-streamer-mode-throwaway-id, part 2: can one process stop its
+/* Spike: can one process stop its
  * ZeroTier node and start it again under another identity (another storage folder),
  * and how long does each switch take?
  *

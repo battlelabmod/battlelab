@@ -107,8 +107,8 @@
   "Taunts": "도발",
   "Game": "게임",
   "Development": "개발",
-  "Click a command, press its new key (Esc cancels). Right-click a command to clear its key.": "명령을 클릭하고 새 키를 누르세요 (Esc 취소). 오른쪽 클릭은 키 삭제.",
-  "Q W E R pick a build tab; A S D F G / Z X C V B build that icon; Esc cancels the last one.": "Q W E R은 생산 탭, A S D F G / Z X C V B는 아이콘 생산, Esc는 마지막 생산 취소.",
+  "Click a command, press its new key (Esc cancels). Right-click clears its key.": "명령을 클릭하고 새 키를 누르세요 (Esc 취소). 오른쪽 클릭은 키 삭제.",
+  "Q W E R pick a build tab; A S D F G / Z X C V B build the icon; Esc cancels.": "Q W E R: 생산 탭, A S D F G / Z X C V B: 생산, Esc: 취소.",
   "While Build keys is on, each build icon shows its key.": "생산 키가 켜져 있으면 아이콘마다 키를 표시합니다.",
   "Classic: original keys. Modern: adds Build keys. Custom: your own keys.": "Classic: 원래 키. Modern: 생산 키 추가. 사용자 지정: 내 키.",
   "Show all commands, one category, or only this mod's commands.": "모든 명령, 한 분류, 또는 이 모드의 명령만 보여 줍니다.",
@@ -137,6 +137,7 @@
   "Modern: the original keys with Build keys on. Press Save to keep it.": "Modern: 원래 키에 생산 키 추가. 저장을 눌러야 유지됩니다.",
   "Classic: the original keys, Build keys off. Press Save to keep it.": "Classic: 원래 키, 생산 키 끔. 저장을 눌러야 유지됩니다.",
   "Original keys restored. Press Save to keep them.": "원래 키로 되돌렸습니다. 저장을 눌러야 유지됩니다.",
+  "Couldn't save your settings: the file is read-only or in use.": "설정을 저장하지 못했습니다. 파일이 읽기 전용이거나 사용 중입니다.",
   "Key style": "키 방식",
   "Show:": "표시:",
   "Build keys": "생산 키",
@@ -158,6 +159,7 @@
   "Click the cameo in this slot of the current sidebar tab (1 = top left, 2 = top right, 3 = second row left, ...).": "현재 탭에서 이 칸의 아이콘을 클릭합니다 (1 = 왼쪽 위, 2 = 오른쪽 위, 3 = 둘째 줄 왼쪽 ...).",
   "No quicksave to load.": "불러올 빠른 저장이 없습니다.",
   "Load your last quicksave? Progress since then will be lost.": "마지막 빠른 저장을 불러올까요? 이후 진행은 사라집니다.",
+  "Your last quicksave was made with a different game setup and can't be loaded.": "마지막 빠른 저장은 다른 게임 구성에서 만들어져 불러올 수 없습니다.",
   "Load": "불러오기",
   "Quickload": "빠른 불러오기",
   "Load the last quicksave (asks first).": "마지막 빠른 저장을 불러옵니다 (먼저 확인).",
@@ -459,6 +461,7 @@
   "ALLIED": "연합군",
   "SOVIET": "소련군",
   "YURI": "유리",
-  "CONST.\nYARD": "건설소"
+  "CONST.\nYARD": "건설소",
+  "(not sent)": "(전송 안 됨)"
  }
 }

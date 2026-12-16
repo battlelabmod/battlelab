@@ -24,7 +24,7 @@ $manifest = Join-Path $Obj 'installer.manifest'
 # The Battlelab icon (mod/icon/Battlelab.ico, scripts/build-icon.py) as icon 1: Explorer, shortcuts and the window.
 $ico = (Join-Path $Root 'mod/icon/Battlelab.ico').Replace('\', '/')
 $rc = Join-Path $Obj 'icon.rc'
-# Version details (board c89d9sb): what Explorer's Properties > Details and the "Open file" prompt show.
+# Version details: what Explorer's Properties > Details and the "Open file" prompt show.
 $vnum = (@($version -split '[^0-9]+' | Where-Object { $_ }) + 0, 0, 0, 0)[0..3] -join ','
 # The launcher's look (mod/launcher/skin.h): launcher_gen.h and the fonts (Russo One RCDATA 2, Barlow 3-5).
 $font = & (Join-Path $PSScriptRoot 'skin-gen.ps1') -OutDir $Obj

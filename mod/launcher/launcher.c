@@ -1,18 +1,18 @@
-// Battle Lab launcher ("Battle Lab.exe" in the game folder; boards izndoop and launcher-window).
+// Battle Lab launcher ("Battle Lab.exe" in the game folder).
 //
 // Started with no arguments it opens the launcher window: Play, Check for updates, Settings (launcher options,
 // Repair, Uninstall), links to the website and GitHub. Started with game arguments it starts the game at once
 // (they go to Play.cmd, which adds the fixed game switches) and only shows "Starting Yuri's Revenge".
 //
-// Play.cmd starts Syringe.exe, a console program: started from Explorer, a black console window listing Syringe,
-// Ares and Phobos stayed up while the game loaded. The launcher runs Play.cmd with no console at all.
+// Play.cmd is a batch file (it starts gamemd.exe; up to 0.2.x it started Syringe.exe, a console program): started
+// from Explorer, a black console window stays up while the game loads. The launcher runs Play.cmd with no console.
 //
 // Updates: the newest GitHub release of the repo in tools/manifest.json release.sourceUrl (baked in by
 // scripts/build-launcher.ps1). A newer tag offers the download of BattleLab-Setup.exe; it is checked against the
 // release's BattleLab-Setup.exe.sha256 and its signature BattleLab-Setup.exe.sig (Battle Lab's release key, public
-// half built in from release-pubkey.h; board sec-update-signing), then run with --update (the setup's own "Repair or
+// half built in from release-pubkey.h), then run with --update (the setup's own "Repair or
 // update", worded as an update) and --sha256 <what was checked> while the launcher closes; the setup checks its own
-// file against that before it unpacks anything (board sec-update-payload-reread). No signature or a wrong one:
+// file against that before it unpacks anything. No signature or a wrong one:
 // refused, nothing is run. Repair and Uninstall hand over to "Repair or Uninstall.exe" the same way
 // (mod/installer/installer.c). Every button is a real child BUTTON (owner drawn), so tests click them by id and
 // read the hidden ID_STATE text. Test switches: --render DIR [SCALE%] writes every screen as a .bmp (drawn off
@@ -44,6 +44,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include <tlhelp32.h>
 #include "skin.h"   // the look shared with the setup: colours, fonts, buttons, the window frame
 #include "safefile.h"   // shared with the setup: private temp folders, random names, SHA-256 of an open file
 #ifdef YRQOL_TEST_KEY
@@ -82,7 +83,7 @@ static HINSTANCE g_inst;
 static HWND g_wnd;
 static wchar_t g_dir[MAX_PATH];         // the folder this exe is in, with the trailing backslash
 // The folder Play.cmd and the game are in, with the trailing backslash: g_dir + GAME_DIR in a setup install (board
-// kcb2032m7eatab19bjt0: the Battle Lab folder holds only the launcher, the setup's copy, Licenses and Game), g_dir
+// the Battle Lab folder holds only the launcher, the setup's copy, Licenses and Game), g_dir
 // itself in the dev copy and in an earlier Battle Lab that its next repair hasn't moved into Game yet.
 static wchar_t g_game[MAX_PATH];
 static wchar_t g_ini[MAX_PATH];
@@ -92,10 +93,14 @@ static release_t g_rel;
 static wchar_t g_latest[32];            // "Newest" on the readout ("" = not checked)
 static int g_err;                       // R_* for U_ERROR
 static BOOL g_errDownload;
-static BOOL g_autoCheck = TRUE, g_closeOnPlay = FALSE, g_wipe;   // board n3saryy5: the launcher stays open by default
+static BOOL g_autoCheck = TRUE, g_closeOnPlay = FALSE, g_wipe;   // The launcher stays open by default
 static BOOL g_canMaint;                 // "Repair or Uninstall.exe" is here (a setup install, not the dev copy)
 static BOOL g_direct;                   // started with game arguments: no launcher, just start the game
 static HANDLE g_proc;                   // Play.cmd
+static BOOL g_hookFail;                 // Play.cmd ended with exit code 3: the display DLL couldn't load the hook DLLs (hookplace.c)
+static const wchar_t* HookFailText(void);
+static BOOL g_plain;                    // the game's window came up without Phobos.dll loaded: plain Yuri's Revenge (other ddraw.dll, other gamemd.exe)
+static const wchar_t* PlainText(void);
 static DWORD g_playStart;
 static int g_hover;                     // id of the button under the mouse (0 = none)
 static wchar_t g_note[200];             // a line in the status bar until g_noteUntil
@@ -175,7 +180,7 @@ static BOOL CALLBACK GameWindowEnum(HWND w, LPARAM lp)
 }
 
 // The window of the game in this folder (g_game's gamemd.exe), not just any "Yuri's Revenge" window on the PC
-// (board bug-launcher-foreign-game-window: another copy of the game, vanilla or another mod, counted as ours, so Play
+// (another copy of the game, vanilla or another mod, counted as ours, so Play
 // never said the game didn't start). Play and the Room Code refuse while a game runs from this folder
 // (GameRunningHere), so a window found here is the one this launcher started.
 static HWND OurGameWindow(void)
@@ -191,6 +196,43 @@ static BOOL GameWindowShown(void)
 {
 	HWND w = OurGameWindow();
 	return w && IsWindowVisible(w);
+}
+
+// The hook DLL whose presence in the game says Battle Lab is loaded. Test builds only: YRQOL_TEST_HOOK_MODULE names
+// another, since test-launcher.py's stand-in game (a copy of the launcher) loads no Phobos.dll.
+static const wchar_t* HookModuleName(void)
+{
+#ifdef YRQOL_TEST_KEY
+	static wchar_t name[64];
+	DWORD n = GetEnvironmentVariableW(L"YRQOL_TEST_HOOK_MODULE", name, 64);
+	if (n > 0 && n < 64) return name;
+#endif
+	return L"Phobos.dll";
+}
+
+// The game's window is up: is Phobos.dll loaded in it? Our ddraw.dll loads it at the game's entry point, before the
+// window. Not loaded = plain Yuri's Revenge: another ddraw.dll (a player's own, DDrawCompat, Wine's builtin), a
+// gamemd.exe the hooks don't fit, or a debugger attached. 1 loaded, 0 not, -1 can't tell (then nothing is said).
+static int HookModuleLoaded(HWND game)
+{
+	DWORD pid = 0;
+	if (!game || !GetWindowThreadProcessId(game, &pid) || !pid) return -1;
+	HANDLE snap = INVALID_HANDLE_VALUE;
+	for (int i = 0; i < 5 && snap == INVALID_HANDLE_VALUE; i++) {   // ERROR_BAD_LENGTH: the process was loading a module
+		snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
+		if (snap == INVALID_HANDLE_VALUE && GetLastError() != ERROR_BAD_LENGTH) break;
+	}
+	if (snap == INVALID_HANDLE_VALUE) return -1;
+	MODULEENTRY32W m = { sizeof m };
+	int found = -1;
+	if (Module32FirstW(snap, &m)) {
+		found = 0;
+		do {
+			if (_wcsicmp(m.szModule, HookModuleName()) == 0) { found = 1; break; }
+		} while (Module32NextW(snap, &m));
+	}
+	CloseHandle(snap);
+	return found;
 }
 
 // The game (or Syringe) is running from this folder: its exe can't be opened for writing (the setup's own test).
@@ -513,7 +555,7 @@ static void DropDownload(const wchar_t* path)
 // Downloads the release's setup and checks it against the release's .sha256 and its signature (.sig). On R_OK,
 // *verified is the file, open for reading with writers locked out, so what was checked is what gets run, and
 // hash is its SHA-256 (the setup gets it as --sha256 and checks its own file against it before it reads anything
-// from it: board sec-update-payload-reread). The file is %TEMP%\BattleLab-Update-<random>\BattleLab-Setup.exe, in a
+// from it). The file is %TEMP%\BattleLab-Update-<random>\BattleLab-Setup.exe, in a
 // folder made new for it that only this Windows user can open.
 static int DownloadRelease(const release_t* rel, wchar_t* path, HANDLE* verified, BYTE hash[32])
 {
@@ -577,7 +619,7 @@ static BYTE g_dlHash[32];   // the SHA-256 DownloadRelease verified for g_dlPath
 
 // This launcher's folder as the setup's --dir takes it: no trailing backslash (before a closing quote it would escape
 // it), except at a drive's top ("C:\." there). The setup works only on the registered install and refuses another
-// copy (board bug-uninstall-acts-on-registered-folder).
+// copy.
 static void DirArg(wchar_t* out, size_t size)
 {
 	wcscpy_s(out, size, g_dir);
@@ -587,12 +629,15 @@ static void DirArg(wchar_t* out, size_t size)
 }
 
 // How the checked setup is started: an update, from its temp folder, told the checksum the launcher verified.
-static void UpdateCommand(wchar_t* cmd, size_t size)
+// UPDATE_CMD holds the longest download path and install folder with room to spare; FALSE (never a cut command,
+// never swprintf_s ending the launcher) when it doesn't fit.
+#define UPDATE_CMD (3 * MAX_PATH + 128)
+static BOOL UpdateCommand(wchar_t* cmd, size_t size)
 {
 	wchar_t hex[65], dir[MAX_PATH + 2];
 	HexOf32(g_dlHash, hex);
 	DirArg(dir, MAX_PATH + 2);
-	swprintf_s(cmd, size, L"\"%s\" --update --from-temp --sha256 %s --dir \"%s\" --wait-pid %lu", g_dlPath, hex, dir, GetCurrentProcessId());
+	return PathPrintf(cmd, size, L"\"%s\" --update --from-temp --sha256 %s --dir \"%s\" --wait-pid %lu", g_dlPath, hex, dir, GetCurrentProcessId());
 }
 
 static DWORD WINAPI CheckThread(LPVOID p)
@@ -606,7 +651,7 @@ static DWORD WINAPI CheckThread(LPVOID p)
 
 // The checked download waits here for whoever takes it first: the window (WM_APP_DOWNLOAD), or the thread itself or
 // the launcher's exit when the window has gone. Whoever takes it closes it; the others find nothing (board
-// bug-launcher-close-leaves-update-file: closed while the download was being checked, the file stayed in %TEMP%).
+// closed while the download was being checked, the file stayed in %TEMP%).
 static volatile LONG g_dlPending;
 static HANDLE g_dlFile = INVALID_HANDLE_VALUE;
 
@@ -723,9 +768,12 @@ static void PaintMain(HDC dc)
 		} else if (g_play == PL_RUNNING) {
 			Txt(dc, g_fBig, C_GOLD, S(2), Tr(L"YURI'S REVENGE IS RUNNING"), x, y, w, 0, DT_SINGLELINE);
 			Txt(dc, g_fBody, C_TEXT, 0, Tr(L"The launcher is ready again when you leave the game."), x, y + S(42), w, 0, DT_WORDBREAK);
+		} else if (g_play == PL_FAILED && g_plain) {
+			Txt(dc, g_fBig, C_GOLD, S(2), Tr(L"THE GAME RAN WITHOUT BATTLE LAB"), x, y, w, 0, DT_SINGLELINE);
+			Txt(dc, g_fBody, C_TEXT, 0, PlainText(), x, y + S(42), w, 0, DT_WORDBREAK);
 		} else if (g_play == PL_FAILED) {
 			Txt(dc, g_fBig, C_GOLD, S(2), Tr(L"THE GAME DIDN'T START"), x, y, w, 0, DT_SINGLELINE);
-			Txt(dc, g_fBody, C_TEXT, 0, g_canMaint ? Tr(L"Yuri's Revenge closed before its window came up. Try again; if it keeps happening, use Settings, then Repair.")
+			Txt(dc, g_fBody, C_TEXT, 0, g_hookFail ? HookFailText() : g_canMaint ? Tr(L"Yuri's Revenge closed before its window came up. Try again; if it keeps happening, use Settings, then Repair.")
 				: Tr(L"Yuri's Revenge closed before its window came up. Try again."), x, y + S(42), w, 0, DT_WORDBREAK);
 		} else if (g_upd == U_CHECKING) {
 			Txt(dc, g_fBig, C_GOLD, S(2), Tr(L"CHECKING FOR UPDATES"), x, y, w, 0, DT_SINGLELINE);
@@ -866,7 +914,7 @@ static void Layout(void)
 	const wchar_t* a = NULL;
 	const wchar_t* b = NULL;
 	int by = BODY_Y + 100;
-	if (home && g_play == PL_FAILED) a = Tr(L"OK");
+	if (home && g_play == PL_FAILED) { a = Tr(L"OK"); if (g_hookFail || g_plain) by = BODY_Y + 170; }   // the longer text needs room
 	else if (home && g_play == PL_IDLE) {
 		if (g_upd == U_CURRENT || g_upd == U_OFF) a = Tr(L"OK");
 		else if (g_upd == U_AVAILABLE) { a = Tr(L"UPDATE NOW"); b = Tr(L"LATER"); by = BODY_Y + 222; }
@@ -894,7 +942,7 @@ static void Layout(void)
 	if (focus && (GetParent(focus) == g_wnd) && (!IsWindowVisible(focus) || !IsWindowEnabled(focus)))
 		SetFocus(Ctl(un ? ID_UNNO : set ? ID_BACK : a ? ID_A : b ? ID_B : busy ? ID_EXIT : ID_PLAY));
 
-	swprintf_s(t, 80, L"screen=%d upd=%d play=%d newer=%d err=%d ok=%d", g_screen, g_upd, g_play, g_newer, g_upd == U_ERROR ? g_err : 0, g_dlOk);
+	swprintf_s(t, 80, L"screen=%d upd=%d play=%d newer=%d err=%d ok=%d hook=%d plain=%d", g_screen, g_upd, g_play, g_newer, g_upd == U_ERROR ? g_err : 0, g_dlOk, g_hookFail, g_plain);
 	SetWindowTextW(Ctl(ID_STATE), t);
 	InvalidateRect(g_wnd, NULL, FALSE);
 	if (g_upd == U_CHECKING || g_play == PL_STARTING || (g_upd == U_DOWNLOADING && g_dlTotal <= 0)) SetTimer(g_wnd, TIMER_ANIM, 40, NULL);
@@ -902,6 +950,21 @@ static void Layout(void)
 }
 
 // ---------------------------------------------------------------- actions
+// The game closed with exit code 3: its display DLL couldn't load or place the hooks of Phobos.dll (missing, blocked
+// by an antivirus, a path too long; hookplace.c hp_fail).
+static const wchar_t* HookFailText(void)
+{
+	return g_canMaint ? Tr(L"Battle Lab's features couldn't be loaded into the game. Phobos.dll may be missing or blocked, for example by your antivirus. Use Settings, then Repair; if it happens again, check your antivirus.")
+		: Tr(L"Battle Lab's features couldn't be loaded into the game. Phobos.dll may be missing or blocked, for example by your antivirus. Reinstall Battle Lab, or check your antivirus.");
+}
+
+// The game's window came up without Phobos.dll (HookModuleLoaded).
+static const wchar_t* PlainText(void)
+{
+	return g_canMaint ? Tr(L"Yuri's Revenge started without Battle Lab's features: its display file ddraw.dll was replaced, or gamemd.exe isn't the one Battle Lab was set up for. Close the game, then use Settings, then Repair.")
+		: Tr(L"Yuri's Revenge started without Battle Lab's features: its display file ddraw.dll was replaced, or gamemd.exe isn't the one Battle Lab was set up for. Reinstall Battle Lab.");
+}
+
 static BOOL Run(const wchar_t* cmd, DWORD flags, HANDLE* proc)
 {
 	static wchar_t buf[4096];
@@ -924,7 +987,12 @@ static BOOL StartGame(const wchar_t* args)
 	wcscat_s(comspec, MAX_PATH, L"\\cmd.exe");
 	if (!PathPrintf(cmd, 4096, L"\"%ls\" /c \"\"%lsPlay.cmd\" %ls\"", comspec, g_game, args ? args : L"")) return FALSE;   // a command line too long to pass on
 	if (g_proc) { CloseHandle(g_proc); g_proc = NULL; }
+	// The game's display DLL shows its own (English) box when the hook DLLs don't load, unless it was started from
+	// here: then the launcher says it, in the player's language (exit code 3, see the timer).
+	SetEnvironmentVariableW(L"BATTLELAB_LAUNCHER", L"1");
 	if (!Run(cmd, CREATE_NO_WINDOW, &g_proc)) return FALSE;
+	g_hookFail = FALSE;
+	g_plain = FALSE;
 	g_playStart = GetTickCount();
 	g_play = PL_STARTING;
 	g_screen = SC_HOME;
@@ -1120,17 +1188,28 @@ static LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		if (g_play == PL_STARTING) {
 			BOOL ended = WaitForSingleObject(g_proc, 0) == WAIT_OBJECT_0;
 			if (GameWindowShown() || (!ended && GetTickCount() - g_playStart > 120000)) {
-				if (g_closeOnPlay || g_direct) { DestroyWindow(hwnd); return 0; }
+				g_plain = HookModuleLoaded(GameWindowShown() ? OurGameWindow() : NULL) == 0;
+				if (g_closeOnPlay || g_direct) {
+					if (g_plain) MessageBoxW(hwnd, PlainText(), L"Battle Lab", MB_ICONWARNING);
+					DestroyWindow(hwnd);
+					return 0;
+				}
 				g_play = PL_RUNNING;
 				Layout();
 				ShowWindow(hwnd, SW_MINIMIZE);
 			} else if (ended) {
-				if (g_direct) { DestroyWindow(hwnd); return 0; }
+				DWORD code = 0;
+				g_hookFail = GetExitCodeProcess(g_proc, &code) && code == 3;   // cmd passes on gamemd.exe's exit code
+				if (g_direct) {
+					if (g_hookFail) MessageBoxW(hwnd, HookFailText(), L"Battle Lab", MB_ICONERROR);
+					DestroyWindow(hwnd);
+					return 0;
+				}
 				g_play = PL_FAILED;
 				Layout();
 			}
 		} else if (g_play == PL_RUNNING && WaitForSingleObject(g_proc, 0) == WAIT_OBJECT_0) {
-			g_play = PL_IDLE;
+			g_play = g_plain ? PL_FAILED : PL_IDLE;   // a game that ran without Battle Lab: say why when the player is back
 			Layout();
 			if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);   // back on screen when the player leaves the game
 			SetForegroundWindow(hwnd);
@@ -1159,8 +1238,8 @@ static LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		if (wp == R_OK) g_dlOk++;
 		if (wp == R_OK && g_test) {
 			// test mode never runs what it downloaded; the tests read the command it would have run
-			wchar_t cmd[2 * MAX_PATH];
-			UpdateCommand(cmd, 2 * MAX_PATH);
+			wchar_t cmd[UPDATE_CMD];
+			if (!UpdateCommand(cmd, UPDATE_CMD)) cmd[0] = 0;
 			SetWindowTextW(Ctl(ID_UPDCMD), cmd);
 			CloseHandle(f);
 			DropDownload(g_dlPath);
@@ -1169,9 +1248,9 @@ static LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		} else if (wp == R_OK) {
 			// f keeps writers out of the checked file until the setup has started from it; after that the setup
 			// holds its own file locked and checks it against --sha256 before it reads its packed files from it
-			wchar_t cmd[2 * MAX_PATH];
-			UpdateCommand(cmd, 2 * MAX_PATH);
-			BOOL ok = GameRunningHere() ? FALSE : Run(cmd, 0, NULL);
+			wchar_t cmd[UPDATE_CMD];
+			BOOL fits = UpdateCommand(cmd, UPDATE_CMD);
+			BOOL ok = GameRunningHere() || !fits ? FALSE : Run(cmd, 0, NULL);
 			CloseHandle(f);
 			if (ok) { DestroyWindow(hwnd); return 0; }
 			DropDownload(g_dlPath);
@@ -1220,7 +1299,7 @@ static void DrawAll(HDC mem)
 
 static void RenderAll(const wchar_t* dir)
 {
-	static const struct { const wchar_t* name; int screen, upd, play; BOOL newer; int err; BOOL maint; } k[] = {
+	static const struct { const wchar_t* name; int screen, upd, play; BOOL newer; int err; BOOL maint, hook, plain; } k[] = {
 		{ L"home", SC_HOME, U_IDLE, PL_IDLE, FALSE, 0 }, { L"starting", SC_HOME, U_IDLE, PL_STARTING, FALSE, 0 },
 		{ L"failed", SC_HOME, U_IDLE, PL_FAILED, FALSE, 0 }, { L"checking", SC_HOME, U_CHECKING, PL_IDLE, FALSE, 0 },
 		{ L"current", SC_HOME, U_CURRENT, PL_IDLE, FALSE, 0 }, { L"off", SC_HOME, U_OFF, PL_IDLE, FALSE, 0 },
@@ -1232,7 +1311,9 @@ static void RenderAll(const wchar_t* dir)
 		{ L"settings-installed", SC_SETTINGS, U_IDLE, PL_IDLE, FALSE, 0, TRUE }, { L"error-limit", SC_HOME, U_ERROR, PL_IDLE, FALSE, R_LIMIT },
 		{ L"error-none", SC_HOME, U_ERROR, PL_IDLE, FALSE, R_NONE }, { L"error-bad", SC_HOME, U_ERROR, PL_IDLE, FALSE, R_BAD },
 		{ L"error-hash", SC_HOME, U_ERROR, PL_IDLE, FALSE, R_HASH }, { L"error-disk", SC_HOME, U_ERROR, PL_IDLE, FALSE, R_DISK },
-		{ L"error-run", SC_HOME, U_ERROR, PL_IDLE, FALSE, R_RUN },
+		{ L"error-run", SC_HOME, U_ERROR, PL_IDLE, FALSE, R_RUN }, { L"failed-hooks", SC_HOME, U_IDLE, PL_FAILED, FALSE, 0, FALSE, TRUE },
+		{ L"failed-hooks-installed", SC_HOME, U_IDLE, PL_FAILED, FALSE, 0, TRUE, TRUE },
+		{ L"plain", SC_HOME, U_IDLE, PL_FAILED, FALSE, 0, FALSE, FALSE, TRUE }, { L"plain-installed", SC_HOME, U_IDLE, PL_FAILED, FALSE, 0, TRUE, FALSE, TRUE },
 	};
 	wcscpy_s(g_rel.tag, 32, L"9.9.9");
 	wcscpy_s(g_rel.notes, 1500, L"• First sample line of release notes.\n• Second sample line, long enough to show how a line wraps inside the notes box of the launcher.\n• Third.");
@@ -1242,6 +1323,8 @@ static void RenderAll(const wchar_t* dir)
 		wchar_t path[MAX_PATH];
 		g_screen = k[i].screen; g_upd = k[i].upd; g_play = k[i].play; g_newer = k[i].newer; g_err = k[i].err;
 		g_canMaint = k[i].maint;
+		g_hookFail = k[i].hook;
+		g_plain = k[i].plain;
 		g_errDownload = g_err >= R_HASH;
 		g_dlDone = 13000000; g_dlTotal = 28619021;
 		wcscpy_s(g_latest, 32, k[i].newer ? L"9.9.9" : k[i].upd == U_CURRENT ? GEN_VERSION : L"");
@@ -1277,11 +1360,11 @@ static int SelfTestUpdate(const wchar_t* out)
 }
 
 // ---------------------------------------------------------------- join links
-// --join battlelab://join/<Room Code> (board discord-room-join-app): Setup registers the link, Rally Point's Join
+// --join battlelab://join/<Room Code>: Setup registers the link, Rally Point's Join
 // buttons on Discord open it through join.battlelab.games. The code goes to yrqol-join.txt in the game folder as
 // "<unix seconds> <code>"; the game's menu pass (FriendsHub.cpp JoinLinkPass) reads and deletes it, and joins the room.
 // Same code rules as the game (zt_parse_code): spaces and dashes don't count, small letters are fine, I / L = 1, O = 0.
-// The link must start with battlelab://join/ (any case); "join/" further in doesn't count (board sec-rally-bad-json).
+// The link must start with battlelab://join/ (any case); "join/" further in doesn't count.
 // canon gets the 12 code characters, no dashes; FALSE = no Room Code.
 static BOOL ParseJoinLink(const wchar_t* link, char canon[16])
 {
@@ -1373,7 +1456,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR args, int show)
 	g_dir[n] = 0;
 	LangPick(L"");
 	// Every file the launcher opens is g_dir + a short name: a folder too long for the longest of them is refused
-	// here, once, with a message (swprintf_s used to end the program with none: bug-installer-long-path-abort).
+	// here, once, with a message (swprintf_s used to end the program with none).
 	if (!n || n + wcslen(MAINT_EXE) >= MAX_PATH || !PathPrintf(g_ini, MAX_PATH, L"%s" INI_NAME, g_dir)) {
 		MessageBoxW(NULL, Tr(L"Battle Lab's folder has a path too long for Windows. Move the Battle Lab folder somewhere with a shorter path "
 			L"and start it again."), L"Battle Lab", MB_ICONERROR);
@@ -1407,7 +1490,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR args, int show)
 	wchar_t testOff[4];
 	if (!renderDir && !g_direct && !GetEnvironmentVariableW(L"YRQOL_TEST_OFFSCREEN", testOff, 4)) {
 		// one launcher at a time: bring the open one forward. Not in tests (scripts/test-launcher.py): a launcher
-		// the player has open would swallow the test's and be brought to the front (bug-launcher-check-open-launcher).
+		// the player has open would swallow the test's and be brought to the front.
 		HWND other = FindWindowW(CLASS_NAME, NULL);
 		if (other) { if (IsIconic(other)) ShowWindow(other, SW_RESTORE); SetForegroundWindow(other); return 0; }
 	}

@@ -1,4 +1,4 @@
-"""perfsample.py: where does the game's busiest thread spend its time? (board research-late-game-perf)
+"""perfsample.py: where does the game's busiest thread spend its time?
 
   python -I scripts/perfsample.py [--seconds 30] [--interval-ms 4] [--yrpp DIR] [--out FILE] [--top 40]
 

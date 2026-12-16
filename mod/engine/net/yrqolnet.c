@@ -1,5 +1,5 @@
 /*
- * Battle Lab network layer: our wsock32.dll for gamemd.exe (board tickets mp-zt-shim, mp-zt-testpeer).
+ * Battle Lab network layer: our wsock32.dll for gamemd.exe.
  * Design: docs/MULTIPLAYER-ONLINE.md.
  *
  * Step 1 = LAN parity with Steam's ipxemu, which is a plain address translation (read from its DLL, 2026-11-21):
@@ -19,22 +19,22 @@
  *                           Packets the game sends to 127.x (its replies to the netpeer) go to that port too.
  *   YRQOL_TEST_REMATCH=<name> act as if the game had just played a match hosted by <name> (rematch, below)
  *
- * Online (ZeroTier, board mp-zt-transport, zt.c): with an invite code set, the IPX socket talks only to the members
+ * Online (ZeroTier, zt.c): with an invite code set, the IPX socket talks only to the members
  * of that code's session instead of the LAN. Sends become signed ZeroTier frames (zt_send; broadcast = every member);
  * frames from members come back through a loopback relay socket to the game's own socket, prefixed with the
  * sender's virtual address + socket (6 bytes), which recvfrom strips. The game's socket is bound to 127.0.0.1, so
- * plain LAN packets can't reach it in that mode. Settings (env first, then RA2MD.INI [QoL]; the UI is mp-zt-codebox):
+ * plain LAN packets can't reach it in that mode. Settings (env first, then RA2MD.INI [QoL]; the UI is the Friends hub's code box):
  *   YRQOL_ZT_HOST=1 / ZtHost=yes      host (anchor); the code = this install's node ID + its secret
  *   YRQOL_ZT_SECRET=XXXX              host's secret (4 base32 characters; default: made once, zerotier\battlelab.secret)
  *   YRQOL_ZT_CODE=... / ZtJoinCode=   join that host
  *   YRQOL_ZT_PORT=n                   ZeroTier's UDP port on this PC (default 9994); YRQOL_ZT_DIR identity folder
- *                                     (default %LOCALAPPDATA%\BattleLab\zerotier, board mp-zt-identity-move; tests
+ *                                     (default %LOCALAPPDATA%\BattleLab\zerotier; tests
  *                                     keep theirs in the game folder); YRQOL_ZT_HOME replaces %LOCALAPPDATA%\BattleLab
  *   YRQOL_ZT_CODE_DIR=<dir>           tests only: join the host whose identity is in <dir> (identity.public) with
  *                                     YRQOL_ZT_SECRET, so a test never writes a code anywhere
  * No code = plain LAN, exactly as before.
  *
- * Version gate (board mp-zt-versiongate, zt.h): when the game opens its first IPX socket we tell zt.c our identity
+ * Version gate (zt.h): when the game opens its first IPX socket we tell zt.c our identity
  * (Battle Lab version from Phobos's YRQoL_GetVersionInfo, gameplay file hashes, the player's name). A host turns away
  * a joiner whose identity differs; both players are told what differs:
  *   - the refused joiner: a pop-up, shown by our Phobos (it polls YRQoL_Net_TakeNotice from the menu loop);
@@ -42,7 +42,7 @@
  *     a menu loop, so never in a match) and hands the text back to YRQoL_Net_ChatLine, which puts it into the game's
  *     own socket like a lobby chat packet from a member. Such a notice expires after 10 s.
  *
- * Host leaves (board mp-zt-hostleave): the game's own joiner stays in a dead room when its host signs off (the host's
+ * Host leaves: the game's own joiner stays in a dead room when its host signs off (the host's
  * slot just turns Open) and never notices a host that vanished. We follow the room: the game asked V to join (cmd 6)
  * and V confirmed (cmd 7) = we're in V's room, until the game signs off itself (cmd 10) or closes its socket. If V
  * signs off (cmd 10), says goodbye or goes silent (zt.c, 15 s), a ZT_NOTICE_HOST_LEFT notice makes our Phobos show
@@ -50,12 +50,12 @@
  * When the host vanished without signing off, we first hand the game the sign-off it never got (cmd 10 from the host,
  * name saved from its cmd 7): with the host still in its slots, the room's Back button does nothing.
  *
- * Ping (board mp-zt-ping): zt.c measures every member's round trip and path. We map the room's slots to members:
+ * Ping: zt.c measures every member's round trip and path. We map the room's slots to members:
  * slot names from the room-slots packet (cmd 22, wide text "name,name,@Open@,..."; sent by the host game, received by
  * joiners), and each name's virtual address from the name field (offset 24) of lobby packets it sent. Our Phobos
  * reads YRQoL_Net_SlotPing(slot, &ms, &path) to show it in the room.
  *
- * Rematch (board mp-zt-roomstays): the room is remembered at the match start; after the score screen our Phobos
+ * Rematch: the room is remembered at the match start; after the score screen our Phobos
  * re-makes it (host) or joins it again (joiner). See rematch_packet.
  *
  * Never log an invite code, its secret or a node ID (streamer safety): zt.c logs members by virtual address only.
@@ -140,7 +140,7 @@ static void track(SOCKET s, int add)
 	LeaveCriticalSection(&g_lock);
 }
 
-/* 1 when one of the game's IPX sockets is bound to this UDP port (host order). Board bug-net-relay-any-local-port:
+/* 1 when one of the game's IPX sockets is bound to this UDP port (host order).
    zt_deliver relays a member's packet to 127.0.0.1:<the destination socket the sender chose>, and any other port on
    this PC may be another program's. */
 static int ipx_port_bound(unsigned short port)
@@ -178,7 +178,7 @@ static struct { char name[16]; uint32_t vaddr; DWORD seen; } g_names[MAX_NAMES];
 static volatile LONG g_weHost;                /* our game sent the room's slots last (cmd 22), so we host it */
 static char g_slots[8][16];                   /* the room's slot names (cmd 22), "" = open / closed */
 
-/* Board bug-name-nonascii-signoff: lobby packets carry names as 8-bit text (raw bytes kept), the slot packet as wide text
+/* Lobby packets carry names as 8-bit text (raw bytes kept), the slot packet as wide text
    (letters past 127 become '?'), and our Phobos converts wide names with the ANSI code page. So two names match when
    every byte is equal, or both are past 127, or one is past 127 where the other has the slot list's '?'. */
 static int name_is(const char* a, const char* b)
@@ -193,7 +193,7 @@ static int name_is(const char* a, const char* b)
 }
 static void room_packet(uint32_t from, const char* data, int len);
 
-/* Board bug-member-name-table-full: the entry for member VADDR (call under g_lock): its own, else a free one, else the
+/* The entry for member VADDR (call under g_lock): its own, else a free one, else the
    one heard from longest ago. The table is cleared only when every socket closes, so a room hosted for hours with
    people coming and going used to fill it, and later joiners got no ping mark or + button. */
 static int name_entry(uint32_t vaddr)
@@ -243,7 +243,7 @@ static void hex(char* out, size_t outSize, const char* buf, int len)
 static void set_ident(void);
 
 /* ---- removed by the host ---- */
-/* Removed by the host (board x7nplk), LAN and online: the game's host removes a joiner by setting its row to Open /
+/* Removed by the host, LAN and online: the game's host removes a joiner by setting its row to Open /
    Closed, which sends the joiner cmd 8 with reason 4 (lobby_removed below) while it's already in the room. The joiner's game
    then drops back to the lobby without a word. We follow the room from the packets: the game asked A to join (cmd 6),
    A accepted (cmd 7) = in A's room, until we sign off (cmd 10) or A does; a cmd 8 from A then = removed, and a notice
@@ -257,7 +257,7 @@ static int lobby_cmd(const char* buf, int len)
 	return len == 475 && *(const unsigned short*)(buf + 4) == 0x1236 ? (int)*(const unsigned*)(buf + 20) : -1;
 }
 
-/* Board bug-eject-reads-as-kick: cmd 8 carries a reason (u32 at 67 = packet +0x2F). The join refusals send 0 (name
+/* Cmd 8 carries a reason (u32 at 67 = packet +0x2F). The join refusals send 0 (name
    in use) or 1 (full); the room's own removal, 0x5DB600 called from 0x5EC9F0 at 0x5ECDE8, always sends 4. That path
    serves both the host's Remove and a map / mode change that closes rows, so 4 = out of the room either way. A
    refusal (0 / 1) answers a join request (a resent one, or a second game from the same address) and never means a
@@ -268,14 +268,17 @@ static int lobby_removed(const char* buf, int len)
 	return lobby_cmd(buf, len) == 8 && *(const unsigned*)(buf + 67) == LOBBY_REASON_REMOVED;
 }
 
+static volatile LONG g_signOffs;   /* sign-offs our game has sent (a "host left" notice waits for one: YRQoL_Net_TakeNotice) */
+
 static void kick_follow_send(uint32_t dst, const char* buf, int len)
 {
 	int const cmd = lobby_cmd(buf, len);
+	if (cmd == 10) InterlockedIncrement(&g_signOffs);
 	if (cmd == 6) g_kickAsked = dst;
 	else if (cmd == 10) g_kickHost = g_kickAsked = 0;
 }
 
-static DWORD g_kickHostHeard;     /* board bug-room-joiner-loses-host-silent: when we last heard the room's host */
+static DWORD g_kickHostHeard;     /* When we last heard the room's host */
 static uint16_t g_kickHostPort;   /* and from which port (network order) */
 
 static void kick_follow_recv(uint32_t src, uint16_t port, const char* buf, int len)
@@ -290,7 +293,7 @@ static void kick_follow_recv(uint32_t src, uint16_t port, const char* buf, int l
 		memcpy(g_kickHostName, buf + 24, 15);
 	}
 	else if (cmd == 10 && src && src == g_kickHost) {
-		/* Board twopc-small-findings-1123 #1: on LAN the game drops back to the lobby without a word when its host
+		/* On LAN the game drops back to the lobby without a word when its host
 		   closes the room. Online, host_left (below) already says it. */
 		g_kickHost = 0;
 		if (!g_zt) {
@@ -307,7 +310,7 @@ static void kick_follow_recv(uint32_t src, uint16_t port, const char* buf, int l
 }
 
 /* ---- joiners ---- */
-/* Silent joiners (board mp-room-silent-joiner), LAN and online, our game hosting: a joiner whose game crashed or lost
+/* Silent joiners, LAN and online, our game hosting: a joiner whose game crashed or lost
    its connection stays in the host's room for good (the game never times a room member out), so Start Game can't go
    ahead. We follow our room from the packets: we accepted A (cmd 7 sent, A's name from its cmd 6), until A signs off
    (cmd 10), we turn A away (cmd 8), we sign off or the match starts (cmd 10 / 11 sent). A joiner acks the host's
@@ -316,16 +319,16 @@ static void kick_follow_recv(uint32_t src, uint16_t port, const char* buf, int l
    relay like the host-leave sign-off), and our Phobos says "Lost contact with A." (YRQoL_Net_TakeLostJoiner).
    If the game itself stopped calling the network for a while (a message box, a slow frame), nobody counts as silent
    from that gap.
-   Board bug-silent-joiner-left-in-room: the dropped joiner's game may only have stalled (a modal box, a stopped Wine
+   The dropped joiner's game may only have stalled (a modal box, a stopped Wine
    window); nothing told it, so it sat on in a room that no longer listed it. So we also send it JOINER_DROPPED_MSG (our
    own 6-byte datagram, not a game packet, so no game checks it). A Battle Lab joiner takes it as the host's sign-off
    with "Lost contact with the host." (lost_host_packet); a game without our net layer ignores a datagram that short.
-   Board bug-online-joiner-dropped-room-open-freeze: the joiner's game freezes while it builds the Join screen right
+   The joiner's game freezes while it builds the Join screen right
    after our accept (2-3 s on our PCs, over 6 s on a friend's): it acks cmd 7, then sends nothing, and was dropped.
    So a joiner that hasn't sent a room packet yet (a lobby packet; its acks don't count) is never dropped in the first
    JOINER_GRACE_MS after the accept. Once it sends one, or the grace is over, the JOINER_SILENT_MS rule applies: a
    joiner whose game hangs or dies while it loads is dropped after 30 s.
-   Board bug-online-joiner-no-host-packets: a friend's game stalled for ~30 s after the accept, sent one room packet,
+   A friend's game stalled for ~30 s after the accept, sent one room packet,
    and stalled again; dropped 6 s later although ZeroTier still heard its PC every few seconds. Online, a joiner whose
    PC zt.c heard within MEMBER_ALIVE_MS has a stalled game, not a lost connection: it is kept until its game has been
    quiet for JOINER_STALLED_MS. One whose ZeroTier frames stopped too still goes after JOINER_SILENT_MS. */
@@ -378,7 +381,7 @@ static void joiners_send(uint32_t dst, const char* buf, int len)
 		int i = joiner_find(dst);
 		if (i >= 0) {
 			joiner_drop(i);
-			if (g_zt) zt_door_forget(ntohl(dst));   /* board kick-forgets-door: removed from the room = asks at the door again */
+			if (g_zt) zt_door_forget(ntohl(dst));   /* Removed from the room = asks at the door again */
 		}
 	}
 	else if (cmd == 10 || cmd == 11) g_njoiners = g_nasking = 0;
@@ -404,7 +407,7 @@ static void joiners_recv(SOCKET s, uint32_t src, uint16_t port, const char* buf,
 	int const i = joiner_find(src);
 	if (i < 0) return;
 	if (cmd == 10) { joiner_drop(i); return; }
-	/* Board bug-silent-joiner-lobby-heard: cmd 0 (looking for games) and cmd 4 (the lobby's chat announce) are what a
+	/* Cmd 0 (looking for games) and cmd 4 (the lobby's chat announce) are what a
 	   game on the lobby screen sends, never a room member. A joiner that left while we missed its sign-off sits there
 	   and sends them, which kept it heard: a ghost row for good and no Start Game. The player queries and answers
 	   (cmd 2 / 3) must go on counting: while a box of ours holds the host's menu up, the room's options and their acks
@@ -423,13 +426,13 @@ static void joiners_recv(SOCKET s, uint32_t src, uint16_t port, const char* buf,
 	g_joiners[i].port = port;
 }
 
-/* Board bug-room-joiner-loses-host-silent, LAN, our game joined a room: the game never times its host out, so a
+/* LAN, our game joined a room: the game never times its host out, so a
    joiner that stops hearing the host (lost connection, a one-way block, the host's PC gone) sat on in a dead room.
    The host broadcasts its game every ~1 s and repeats its options every ~2 s, so a host not heard from for
    HOST_SILENT_MS is gone: we hand the game the host's sign-off it never got (as for JOINER_DROPPED_MSG; that takes it
    back to the lobby, and the game's own sign-off then tells a host that can still hear us) and our Phobos says "Lost
    contact with the host.". A gap in the game's own network calls restarts the count, as for silent joiners.
-   Board bug-online-host-hang-silent: online too. zt.c's member timeout only catches a host whose whole process went
+   Online too. zt.c's member timeout only catches a host whose whole process went
    quiet; a host whose game hangs while its network thread lives on keeps sending keepalives, and for 60 s after a
    match that timeout is 3 hours. The game's own packets stop either way, so online we leave the room the way zt_left
    does (host_left's notice, then the sign-off through the relay). */
@@ -478,7 +481,7 @@ static void joiners_check(void)
 	DWORD const prev = g_lastNetCall;
 	DWORD const gap = now - prev;
 	g_lastNetCall = now;
-	/* Board bug-online-joiner-no-host-packets: always logged (no YRQOL_NETLOG needed), while we host or are in a room,
+	/* Always logged (no YRQOL_NETLOG needed), while we host or are in a room,
 	   so a player's log tells a stalled game from lost packets. */
 	if (prev && gap > 3000 && (g_njoiners || g_kickHost || g_roomHost))
 		logf_("net: our game didn't call the network for %lu ms", (unsigned long)gap);
@@ -572,7 +575,7 @@ __declspec(dllexport) int __cdecl YRQoL_Net_TakeLostJoiner(const char* name)
 	return 0;
 }
 
-/* ---- match peers (board mp-zt-crash-rejoin, savexfer.c) ----
+/* ---- match peers (savexfer.c) ----
    The players of the running match, learned from the game's own traffic: every address the game sends a match packet
    to (its private connections: neither the lobby's magic 0x1236 nor 0xCDEF at offset 4, and longer than an ack).
    While a match runs or waits for a player the game sends to each of them at least once a second, so an entry older
@@ -668,7 +671,7 @@ static void sx_learn_cb(uint32_t addr, const sx_via* via)
 	mpeer_note((SOCKET)via->s, addr, via->port, via->srcSock);
 }
 
-/* A match packet came in from this address (board mp-zt-crash-rejoin 3b-1: a rejoin is asked for a house whose packets
+/* A match packet came in from this address (a rejoin is asked for a house whose packets
    have stopped, not for "the house the dialog names"). */
 static void mpeer_heard(uint32_t addr, const char* buf, int len)
 {
@@ -713,7 +716,7 @@ static int sx_reply_cb(uint32_t addr, const sx_via* via, const void* data, int l
 }
 
 /* A restarted game's ask (3b-1) to a PC of its match file: through the game's own socket (the one bound to a port:
-   every player uses the same, as the game assumes), to that port on the address. Online (board mp-zt-rejoin-online)
+   every player uses the same, as the game assumes), to that port on the address. Online
    the same port goes through the room's network, which the restarted game took up again (YRQoL_Net_RejoinRoom). */
 static int sx_send_any_cb(uint32_t addr, const void* data, int len)
 {
@@ -874,7 +877,7 @@ int WINAPI yq_setsockopt(SOCKET s, int level, int optname, const char* optval, i
 
 /* LAN: the game announces its rooms to 255.255.255.255, which Windows sends out on ONE connection (the best
    route). A PC with a second active connection (Wi-Fi beside the cable, a VPN, a virtual switch) can announce on
-   the wrong one, and a friend on the other network never sees the room (board bug-lan-room-not-listed-once). So
+   the wrong one, and a friend on the other network never sees the room. So
    every broadcast also goes, as that network's own broadcast, to each other connected IPv4 network. The copies of
    those that loop back to us are dropped in yq_recvfrom: the game learns its own address from the one echo of the
    normal broadcast and must not meet itself under a second address. Asked of Windows at most every 5 s. */
@@ -961,8 +964,8 @@ int WINAPI yq_sendto(SOCKET s, const char* buf, int len, int flags, const struct
 		in.sin_port = ipx->sa_socket;
 		memcpy(&in.sin_addr, ipx->sa_nodenum, 4);
 		rematch_packet(1, NULL, buf, len);
-		kick_follow_send(in.sin_addr.s_addr, buf, len);   /* board x7nplk */
-		joiners_send(in.sin_addr.s_addr, buf, len);       /* board mp-room-silent-joiner */
+		kick_follow_send(in.sin_addr.s_addr, buf, len);
+		joiners_send(in.sin_addr.s_addr, buf, len);
 		joiners_check();
 		if (g_zt) {
 			struct sockaddr_in me;
@@ -973,7 +976,7 @@ int WINAPI yq_sendto(SOCKET s, const char* buf, int len, int flags, const struct
 			if (len == 475 && *(const unsigned short*)(buf + 4) == 0x1236) {   /* a lobby packet */
 				g_lobbySock = srcSock;
 				unsigned cmd = *(const unsigned*)(buf + 20);
-				/* Board bug-zt-inmatch-reset-by-chat: in-match chat (cmd 12) and the Drop vote use the lobby format
+				/* In-match chat (cmd 12) and the Drop vote use the lobby format
 				   too, so a lobby packet sent while match packets are still going out doesn't mean the game is back in
 				   the lobby. The screens send no match packets, so the first lobby packet 3 s after the match counts. */
 				if (GetTickCount() - g_matchAt >= 3000) zt_lobby_activity();
@@ -1034,7 +1037,7 @@ int WINAPI yq_sendto(SOCKET s, const char* buf, int len, int flags, const struct
 	return sendto(s, buf, len, flags, to, tolen);
 }
 
-/* Board bug-chat-unterminated-room-line: a chat line (cmd 12) whose wide text at [68, 292) holds no zero. Our
+/* A chat line (cmd 12) whose wide text at [68, 292) holds no zero. Our
    Phobos filters and shows that text in place on the game's buffer (RoomReady.cpp, MessageHistory.cpp), so with no
    end it would read, and the word filter write, past the field. The game itself only ever sends terminated text. */
 static int chat_unterminated(const char* buf, int len)
@@ -1045,7 +1048,7 @@ static int chat_unterminated(const char* buf, int len)
 	return 1;
 }
 
-/* Board bug-room-options-by-name, our game hosting: the game takes a member's own row settings (cmd 24: side,
+/* Our game hosting: the game takes a member's own row settings (cmd 24: side,
    colour, start, team), its room texts (cmd 23: has the map, ready) and its sign-off (cmd 10) for whichever player
    the NAME in the packet says (0x5E0D1C / 0x5E0CB4 look the name up, not the sender), so a modified client could
    change another player's row, mark them ready or sign them out. We know each joiner's name from its join request
@@ -1061,10 +1064,62 @@ static void lobby_name(char out[16], const char* buf)
 	}
 }
 
+/* Our game hosting online: a player we removed from the room stays a session member until it is let in again (its
+   join request has to reach the door, zt_door_join), but a modified client could go on posting chat lines and room
+   packets. Only what a game on the lobby screen sends gets through: looking for games (0), the player queries and
+   answers (2 / 3), the lobby's chat announce (4), a join request (6), a sign-off (10), and acks (20 bytes or less). */
+static int held_packet(uint32_t src, const char* buf, int len)
+{
+	int const cmd = lobby_cmd(buf, len);
+	if (cmd == 0 || cmd == 2 || cmd == 3 || cmd == 4 || cmd == 6 || cmd == 10 || (cmd < 0 && len <= 20)) return 0;
+	if (!src || !zt_door_held(ntohl(src))) return 0;
+	static DWORD said;
+	if (GetTickCount() - said > 5000) {
+		said = GetTickCount();
+		struct in_addr ia;
+		ia.s_addr = src;
+		logf_("lobby: %s %d from %s, removed from the room, ignored", cmd >= 0 ? "cmd" : "packet of length", cmd >= 0 ? cmd : len, inet_ntoa(ia));
+	}
+	return 1;
+}
+
+/* Our game joining: the same packets reach a joiner's game, which also goes by the NAME, so a member could sign the
+   host (or another player) out on our screen. In a room only the host's address may name another player; anyone
+   else only themselves: never the host's name, never a name the host's member list gives another address, and
+   online never a name other than the one the list gives its own address. */
+static int joiner_name_spoof(uint32_t src, const char* name)
+{
+	if (!g_kickHost || src == g_kickHost) return 0;
+	if (name_is(g_kickHostName, name)) return 1;
+	uint32_t const v = ntohl(src);
+	int bad = 0;
+	EnterCriticalSection(&g_lock);
+	for (int i = 0; i < MAX_NAMES && !bad; i++) {
+		if (!g_names[i].name[0]) continue;
+		int const same = name_is(g_names[i].name, name);
+		if (g_names[i].vaddr == v ? !same : same) bad = 1;
+	}
+	LeaveCriticalSection(&g_lock);
+	return bad;
+}
+
 static int room_name_spoof(uint32_t src, const char* buf, int len)
 {
 	int const cmd = lobby_cmd(buf, len);
-	if ((cmd != 23 && cmd != 24 && cmd != 10) || !src || !g_njoiners) return 0;
+	if ((cmd != 23 && cmd != 24 && cmd != 10) || !src) return 0;
+	if (!g_njoiners) {
+		char nm[16];
+		lobby_name(nm, buf);
+		if (!joiner_name_spoof(src, nm)) return 0;
+		static DWORD saidJ;
+		if (GetTickCount() - saidJ > 5000) {
+			saidJ = GetTickCount();
+			struct in_addr ia;
+			ia.s_addr = src;
+			if (zt_log_ok(1)) logf_("lobby: cmd %d from %s names another player (%s), not our host, ignored", cmd, inet_ntoa(ia), nm);
+		}
+		return 1;
+	}
 	char name[16];
 	lobby_name(name, buf);
 	int named = 0, namedHere = 0, fromJoiner = 0, placeholder = 0;
@@ -1083,12 +1138,12 @@ static int room_name_spoof(uint32_t src, const char* buf, int len)
 		said = GetTickCount();
 		struct in_addr ia;
 		ia.s_addr = src;
-		logf_("lobby: cmd %d from %s names another player (%s), ignored", cmd, inet_ntoa(ia), name);
+		if (zt_log_ok(1)) logf_("lobby: cmd %d from %s names another player (%s), ignored", cmd, inet_ntoa(ia), name);
 	}
 	return 1;
 }
 
-/* Board bug-room-remove-from-anyone, our game joining: a joiner's game leaves its room on any cmd 8 (0x5E09B2 does
+/* Our game joining: a joiner's game leaves its room on any cmd 8 (0x5E09B2 does
    not check who sent it), so a modified client in the room could throw another joiner out. In a room (cmd 7 from the
    host we asked) only that host's cmd 8 gets through; before it, only the host we asked may turn us away (the join
    refusals, reason 0 / 1). LAN and online alike: g_kickHost / g_kickAsked hold the address as recvfrom gives it. */
@@ -1102,12 +1157,12 @@ static int room_removal_spoof(uint32_t src, const char* buf, int len)
 		said = GetTickCount();
 		struct in_addr ia;
 		ia.s_addr = src;
-		logf_("lobby: removal from %s, not our room's host, ignored", inet_ntoa(ia));
+		if (zt_log_ok(1)) logf_("lobby: removal from %s, not our room's host, ignored", inet_ntoa(ia));
 	}
 	return 1;
 }
 
-/* Board bug-chat-filter-cpu-flood: at most CHAT_RATE_N chat lines (cmd 12) per CHAT_RATE_MS from one sender
+/* At most CHAT_RATE_N chat lines (cmd 12) per CHAT_RATE_MS from one sender
    address; the rest are dropped, and logged once per burst. Every line shown is run through the word filter (twice:
    room and match each have two hooks), so a flood of crafted lines could stall a PC's menu or, in a match, its
    frames and with lockstep everyone's. A person typing never sends this fast; the host's countdown sends one line a
@@ -1136,7 +1191,7 @@ static int chat_flood(uint32_t addr, const char* buf, int len)
 		if (!senders[slot].logged) {
 			struct in_addr a;
 			a.s_addr = addr;
-			logf_("chat lines from %s dropped: more than %d in %u s", inet_ntoa(a), CHAT_RATE_N, CHAT_RATE_MS / 1000);
+			if (zt_log_ok(1)) logf_("chat lines from %s dropped: more than %d in %u s", inet_ntoa(a), CHAT_RATE_N, CHAT_RATE_MS / 1000);
 			senders[slot].logged = 1;
 		}
 		return 1;
@@ -1154,7 +1209,7 @@ int WINAPI yq_recvfrom(SOCKET s, char* buf, int len, int flags, struct sockaddr*
 		struct sockaddr_in in;
 		int inlen = sizeof in;
 		int r;
-		joiners_check();   /* board mp-room-silent-joiner */
+		joiners_check();
 		if (s == g_lobbyRecvSock && g_ninject > 0) {   /* a sign-off a silent joiner never sent (LAN) */
 			r = len < 475 ? len : 475;
 			memcpy(buf, g_inject[0].data, r);
@@ -1190,7 +1245,7 @@ int WINAPI yq_recvfrom(SOCKET s, char* buf, int len, int flags, struct sockaddr*
 			memcpy(buf, tmp + 6, r);
 		} else {
 			/* Through our buffer: a save chunk (savexfer.c) can be longer than what the game reads into. The save
-			   transfer's datagrams (board mp-zt-crash-rejoin) are not for the game: each is taken here and the next
+			   transfer's datagrams are not for the game: each is taken here and the next
 			   one read at once, so a burst of chunks doesn't wait for the game to ask again (it asks once per
 			   notice from Windows; one-PC run 20261127-090302: 190 KB/s without this). */
 			char tmp[2048];
@@ -1228,7 +1283,7 @@ int WINAPI yq_recvfrom(SOCKET s, char* buf, int len, int flags, struct sockaddr*
 				return SOCKET_ERROR;
 			}
 		}
-		if (r == 6 && memcmp(buf, JOINER_DROPPED_MSG, 6) == 0) {   /* board bug-silent-joiner-left-in-room */
+		if (r == 6 && memcmp(buf, JOINER_DROPPED_MSG, 6) == 0) {
 			if (!lost_host_packet(in.sin_addr.s_addr) || len < 475) {
 				WSASetLastError(WSAEWOULDBLOCK);
 				return SOCKET_ERROR;
@@ -1238,31 +1293,35 @@ int WINAPI yq_recvfrom(SOCKET s, char* buf, int len, int flags, struct sockaddr*
 			memcpy(buf, pk, 475);
 			r = 475;
 		}
-		if (g_zt && lobby_cmd(buf, r) == 6 && !zt_door_join(ntohl(in.sin_addr.s_addr))) {   /* board bug-kick-rejoin-skips-door */
+		if (g_zt && lobby_cmd(buf, r) == 6 && !zt_door_join(ntohl(in.sin_addr.s_addr))) {
 			WSASetLastError(WSAEWOULDBLOCK);
 			return SOCKET_ERROR;
 		}
-		if (chat_unterminated(buf, r)) {   /* board bug-chat-unterminated-room-line */
-			logf_("chat line from %s dropped: its text has no end", inet_ntoa(in.sin_addr));
+		if (g_zt && held_packet(in.sin_addr.s_addr, buf, r)) {
 			WSASetLastError(WSAEWOULDBLOCK);
 			return SOCKET_ERROR;
 		}
-		if (!(flags & MSG_PEEK) && chat_flood(in.sin_addr.s_addr, buf, r)) {   /* board bug-chat-filter-cpu-flood */
+		if (chat_unterminated(buf, r)) {
+			if (zt_log_ok(1)) logf_("chat line from %s dropped: its text has no end", inet_ntoa(in.sin_addr));
 			WSASetLastError(WSAEWOULDBLOCK);
 			return SOCKET_ERROR;
 		}
-		if (room_name_spoof(in.sin_addr.s_addr, buf, r)) {   /* board bug-room-options-by-name */
+		if (!(flags & MSG_PEEK) && chat_flood(in.sin_addr.s_addr, buf, r)) {
 			WSASetLastError(WSAEWOULDBLOCK);
 			return SOCKET_ERROR;
 		}
-		if (room_removal_spoof(in.sin_addr.s_addr, buf, r)) {   /* board bug-room-remove-from-anyone */
+		if (room_name_spoof(in.sin_addr.s_addr, buf, r)) {
 			WSASetLastError(WSAEWOULDBLOCK);
 			return SOCKET_ERROR;
 		}
-		mpeer_heard(in.sin_addr.s_addr, buf, r);   /* board mp-zt-crash-rejoin 3b-1 */
+		if (room_removal_spoof(in.sin_addr.s_addr, buf, r)) {
+			WSASetLastError(WSAEWOULDBLOCK);
+			return SOCKET_ERROR;
+		}
+		mpeer_heard(in.sin_addr.s_addr, buf, r);
 		rematch_packet(0, &in, buf, r);
-		kick_follow_recv(in.sin_addr.s_addr, in.sin_port, buf, r);   /* board x7nplk */
-		joiners_recv(s, in.sin_addr.s_addr, in.sin_port, buf, r);   /* board mp-room-silent-joiner */
+		kick_follow_recv(in.sin_addr.s_addr, in.sin_port, buf, r);
+		joiners_recv(s, in.sin_addr.s_addr, in.sin_port, buf, r);
 		SOCKADDR_IPX_* ipx = (SOCKADDR_IPX_*)from;
 		memset(ipx, 0, 14);
 		ipx->sa_family = AF_IPX;
@@ -1329,13 +1388,17 @@ static void zt_deliver(uint32_t srcVaddr, uint16_t srcSock, uint16_t dstSock, co
 typedef int (__cdecl* GetVersionInfo_t)(const char**, const char**);
 
 /* Main thread, first IPX socket of each lobby visit: Phobos has computed the version by then (main menu). Built
-   again each time, so a name changed on the Multiplayer screen (board 06qpofu) reaches the identity. */
+   again each time, so a name changed on the Multiplayer screen reaches the identity. */
 static void set_ident(void)
 {
 	const char* version = NULL;
 	HMODULE phobos = GetModuleHandleA("Phobos.dll");
 	GetVersionInfo_t get = phobos ? (GetVersionInfo_t)GetProcAddress(phobos, "YRQoL_GetVersionInfo") : NULL;
 	if (get) get(&version, NULL);
+	/* The hook DLLs the game loaded, in order (NULL from a Phobos without the export: the standard list). */
+	typedef const char* (__cdecl* GetHookDlls_t)(void);
+	GetHookDlls_t getHooks = phobos ? (GetHookDlls_t)GetProcAddress(phobos, "YRQoL_GetHookDlls") : NULL;
+	const char* hooks = getHooks ? getHooks() : NULL;
 	char raw[128] = { 0 }, name[32] = { 0 };
 	GetPrivateProfileStringA("MultiPlayer", "Handle", "", raw, sizeof raw, ".\\RA2MD.INI");
 	/* The game stores the name as hex bytes, "74,65,73,74," = "test"; plain text is kept as it is. */
@@ -1350,16 +1413,16 @@ static void set_ident(void)
 	} else
 		strncpy(name, raw, 31);
 	char id[ZT_IDENT_MAX];
-	zt_ident_build("", version, name, NULL, id, sizeof id);
+	zt_ident_build("", version, name, hooks, NULL, id, sizeof id);
 	zt_set_ident(id);
 	if (!g_identSet)
-		logf_("zt: version gate on (Battle Lab %s)", version ? version : "?");
+		logf_("zt: version gate on (Battle Lab %s, hook DLLs %s)", version ? version : "?", hooks ? hooks : "?");
 	g_identSet = 1;
 }
 
 /* Notices for the player, taken by our Phobos (YRQoL_Net_TakeNotice). */
 #define MAX_NOTICES 4
-static struct { int kind; DWORD at; wchar_t text[240]; } g_notices[MAX_NOTICES];
+static struct { int kind; DWORD at; LONG signOffs; wchar_t text[240]; } g_notices[MAX_NOTICES];
 static int g_nnotices;
 
 static void zt_notice(int kind, const char* text)
@@ -1368,6 +1431,7 @@ static void zt_notice(int kind, const char* text)
 	if (g_nnotices < MAX_NOTICES) {
 		g_notices[g_nnotices].kind = kind;
 		g_notices[g_nnotices].at = GetTickCount();
+		g_notices[g_nnotices].signOffs = g_signOffs;
 		MultiByteToWideChar(CP_ACP, 0, text, -1, g_notices[g_nnotices].text, 240);
 		g_nnotices++;
 	}
@@ -1409,14 +1473,14 @@ static void room_packet(uint32_t from, const char* data, int len)
 	EnterCriticalSection(&g_lock);
 	/* Not from cmd 2 (query player): its name is the player being asked about, not the sender. A game in a room asks
 	   about the others about once a second, so every member's name flipped between its own and another player's, and
-	   the ping marks and + buttons hopped between the rows (board twopc-small-findings-1123 #4). */
+	   the ping marks and + buttons hopped between the rows. */
 	if (from && from != FAKE_CHAT_SENDER && name[0] && cmd != 2) {
 		int const slot = name_entry(from);
 		g_names[slot].vaddr = from;
 		g_names[slot].seen = GetTickCount();
 		memcpy(g_names[slot].name, name, 16);
 	}
-	/* Board bug-room-slot-spoof: the slot table is the host's to send. Any member's cmd 22 used to overwrite it, so a
+	/* The slot table is the host's to send. Any member's cmd 22 used to overwrite it, so a
 	   modified client could move the ping marks to other rows and point the room's + at the wrong player. Taken now
 	   only from our own game (we host), from the host of the room we are in, or, before its cmd 7 has told us we are
 	   in, from the host we asked to join (never while we host ourselves). */
@@ -1445,7 +1509,7 @@ static void room_packet(uint32_t from, const char* data, int len)
 	LeaveCriticalSection(&g_lock);
 }
 
-/* Rematch (board mp-zt-roomstays): the game tears its room down when a match starts, and after the score screen its
+/* Rematch: the game tears its room down when a match starts, and after the score screen its
    Continue leads to the Multiplayer lobby. We remember the room when the match starts (Westwood NET_GO, cmd 11: the
    host sends it to every player): the game that sent it hosted, a game that received it was in the room of the
    sender. cmd 11 carries no name, so we keep the name each sender used last (offset 24 of its lobby packets; the
@@ -1485,17 +1549,17 @@ static void rematch_packet(int sent, const struct sockaddr_in* peer, const char*
 			g_senders[found].addr = peer->sin_addr.s_addr; g_senders[found].port = peer->sin_port;
 			memcpy(g_senders[found].name, name, 16);
 		}
-		/* Board bug-rematch-go-from-anyone: only the host of the room we are in starts our match. A go from any other
+		/* Only the host of the room we are in starts our match. A go from any other
 		   PC on the network would make our next lobby join that PC's room. g_kickHost is the room's host as the game
 		   sees it (LAN and online alike; kick_follow_recv clears it on this same go, after us); g_roomHost is the
 		   online relay's copy (host order), which its own thread may clear first. */
 		int const fromHost = (g_kickHost && peer->sin_addr.s_addr == g_kickHost)
 			|| (g_roomHost && ntohl(peer->sin_addr.s_addr) == g_roomHost);
-		if (cmd == 11 && found >= 0 && !fromHost)
-			logf_("rematch: a match start from a PC whose room we are not in, ignored");
-		else if (cmd == 11 && found >= 0 && g_rematchRole != 2) {
+		if (cmd == 11 && found >= 0 && !fromHost) {
+			if (zt_log_ok(1)) logf_("rematch: a match start from a PC whose room we are not in, ignored");
+		} else if (cmd == 11 && found >= 0 && g_rematchRole != 2) {
 			g_rematchRole = 2; g_rematchAt = GetTickCount(); memcpy(g_rematchHost, g_senders[found].name, 16);
-			logf_("rematch: a match started by %s", g_rematchHost);   /* a player name, not an invite code */
+			if (zt_log_ok(1)) logf_("rematch: a match started by %s", g_rematchHost);   /* a player name, not an invite code */
 			matched = 1;
 		}
 	}
@@ -1539,7 +1603,7 @@ __declspec(dllexport) int __cdecl YRQoL_Net_SlotPing(int slot, int* ms, int* pat
 				if (!v) v = g_names[i].vaddr;
 			}
 	LeaveCriticalSection(&g_lock);
-	if (ambiguous) return 0;   /* board bug-room-slot-spoof: a member that takes another's name gets no mark, like the + */
+	if (ambiguous) return 0;   /* A member that takes another's name gets no mark, like the + */
 	if (!v || zt_member_ping(v, ms, path) != 0) return 0;
 	if (test_relay(slot) && path) *path = 1;
 	return 1;
@@ -1559,7 +1623,7 @@ __declspec(dllexport) int __cdecl YRQoL_Net_SlotName(int slot, char* out, int si
 }
 
 /* The node ID (10 hex digits) of the player in room slot `slot`, so our Phobos can send them a friend request from
-   the room (board mp-zt-codebox): 1, or 0 for an empty slot, ourselves, or a player we can't place. */
+   the room: 1, or 0 for an empty slot, ourselves, or a player we can't place. */
 __declspec(dllexport) int __cdecl YRQoL_Net_SlotNode(int slot, char* node)
 {
 	if (node) node[0] = 0;
@@ -1577,11 +1641,22 @@ __declspec(dllexport) int __cdecl YRQoL_Net_SlotNode(int slot, char* node)
 			if (k != slot && strcmp(g_slots[k], g_slots[slot]) == 0) ambiguous = 1;
 	}
 	LeaveCriticalSection(&g_lock);
-	if (ambiguous) return 0;   /* board mp-zt-request-limits: the room's + refuses such a slot */
+	if (ambiguous) return 0;   /* The room's + refuses such a slot */
 	uint64_t n = v ? zt_real_node(zt_member_node(v)) : 0;   /* a friend hosting an Open room: their own ID */
 	if (!n) return 0;
 	_snprintf(node, 11, "%010llx", (unsigned long long)n);
 	return 1;
+}
+
+/* "The host left" is queued in the same moment as the host's sign-off goes to the game (handed over by us, or the
+   host's own). Taken before the game has read that sign-off, its message box held the game in the dead room: our own
+   sign-off reached the host only once the player closed the box. So the notice waits until the game
+   has left the room (it signs off about 0.3 s after reading the host's), HOST_LEFT_WAIT_MS at most. */
+#define HOST_LEFT_WAIT_MS 2000
+static int notice_waits(void)   /* under g_lock */
+{
+	return g_nnotices > 0 && g_notices[0].kind == ZT_NOTICE_HOST_LEFT && g_notices[0].signOffs == g_signOffs
+		&& GetTickCount() - g_notices[0].at < HOST_LEFT_WAIT_MS;
 }
 
 /* 1 when a notice was taken: kind (ZT_NOTICE_*) and its text. Called by our Phobos from the game's menu loop. */
@@ -1593,7 +1668,7 @@ __declspec(dllexport) int __cdecl YRQoL_Net_TakeNotice(int* kind, wchar_t* text,
 		memmove(&g_notices[0], &g_notices[1], sizeof g_notices[0] * (g_nnotices - 1));   /* a stale chat line */
 		g_nnotices--;
 	}
-	if (g_nnotices > 0) {
+	if (g_nnotices > 0 && !notice_waits()) {
 		if (kind) *kind = g_notices[0].kind;
 		if (text && size > 0) { wcsncpy(text, g_notices[0].text, size - 1); text[size - 1] = 0; }
 		memmove(&g_notices[0], &g_notices[1], sizeof g_notices[0] * (g_nnotices - 1));
@@ -1615,7 +1690,7 @@ __declspec(dllexport) void __cdecl YRQoL_Net_ChatLine(const wchar_t* text)
 		GetModuleHandleA("gamemd.exe") ? (const wchar_t*)0xA8D610 : L"", (const char*)g_roomHostName);
 }
 
-/* ---- errors (board mp-zt-errors) ---- */
+/* ---- errors ---- */
 
 /* Replaces anything that looks like an invite code (12 code characters, dashes or spaces allowed between groups)
    with "<code>", so a code a player pasted into a message never reaches a log or Copy details. */
@@ -1654,7 +1729,7 @@ __declspec(dllexport) void __cdecl YRQoL_Net_LogError(const wchar_t* text)
 	g_log = was;
 }
 
-/* Test only (board mp-zt-errors): YRQOL_TEST_RELAY=N reports the player in room slot N (0 = the host's row) as
+/* Test only: YRQOL_TEST_RELAY=N reports the player in room slot N (0 = the host's row) as
    relayed. */
 static int test_relay(int slot)
 {
@@ -1679,7 +1754,7 @@ __declspec(dllexport) int __cdecl YRQoL_Net_Details(char* out, int size)
 	zt_remote_version(ver, sizeof ver);
 	if (ver[0] && o > 0 && o < size) o += _snprintf(out + o, size - o, "Other side's Battle Lab: %s\r\n", ver);
 	/* Look up each slot's address under g_lock and let it go before zt_member_ping, which takes zt.c's member lock:
-	   the lock order is member lock, then g_lock (board bug-net-details-lock-order). */
+	   the lock order is member lock, then g_lock. */
 	int used[8] = { 0 };
 	uint32_t va[8] = { 0 };
 	EnterCriticalSection(&g_lock);
@@ -1706,7 +1781,7 @@ __declspec(dllexport) int __cdecl YRQoL_Net_Details(char* out, int size)
 }
 
 /* ---- lobby chat packets ---- */
-/* The room id a chat packet carries at offset 296 (board bug-chatline-roomid-test-only). A joiner's game shows a chat
+/* The room id a chat packet carries at offset 296. A joiner's game shows a chat
    packet only when that u32 is the id (0x5DAC00: h = rotl(h, 1) + c over the upper-cased wide string) of the game
    name it keeps at 0xA8D610 (check at 0x5E14D4, when 0xAC0264 == 2). We run inside gamemd, so we read that name; a
    host or the lobby doesn't check the field. Fallback: 0x04AE, the id of "test". */
@@ -1763,7 +1838,7 @@ static void put_lobby(uint32_t from, unsigned cmd, const char* name, const wchar
 	zt_deliver(from, 5000, g_lobbySock, (const char*)p, 475);
 }
 
-/* Board bug-chat-system-line-spoof: a chat line (cmd 12) that passes as Battle Lab's own, from a member who isn't the
+/* A chat line (cmd 12) that passes as Battle Lab's own, from a member who isn't the
    host of our room. Our Phobos shows a line starting with U+2060 (RoomReady.cpp GameLineMark: the host's countdown
    and its stops) without the sender's name, and the "Battle Lab" lines ("X was let in.") are put in by this DLL from
    FAKE_CHAT_SENDER. So anyone else could fake either: the marker in front of their text, or the name "Battle Lab".
@@ -1788,17 +1863,17 @@ static void zt_deliver(uint32_t srcVaddr, uint16_t srcSock, uint16_t dstSock, co
 {
 	int const spoof = chat_spoof(srcVaddr, data, len);
 	if (spoof) {
-		logf_("zt: chat line from %u.%u.%u.%u dropped (%s): it passes as Battle Lab's own and doesn't come from the room's host",
+		if (zt_log_ok(1)) logf_("zt: chat line from %u.%u.%u.%u dropped (%s): it passes as Battle Lab's own and doesn't come from the room's host",
 			srcVaddr >> 24, (srcVaddr >> 16) & 255, (srcVaddr >> 8) & 255, srcVaddr & 255, spoof == 1 ? "marker" : "name");
 		return;
 	}
-	/* Board bug-relay-socket-race: zt.c's thread and the main thread (put_lobby) both get here. Create the relay
+	/* Zt.c's thread and the main thread (put_lobby) both get here. Create the relay
 	   once, under g_lock, so g_relay and g_relayPort always come from the same socket (the receive check drops
 	   anything not from g_relayPort). */
 	if (g_relay == INVALID_SOCKET) {
 		EnterCriticalSection(&g_lock);
 		if (g_relay == INVALID_SOCKET) {
-			/* Board mp-streamer-mode-throwaway-id: our own Winsock reference, never given back. libzt's
+			/* Our own Winsock reference, never given back. libzt's
 			   zts_node_stop calls WSACleanup (its start calls WSAStartup), and between network sessions the game
 			   holds none of its own, so the room ID's node restart took the count to 0 and Windows closed this
 			   relay: the game got no packet from a member, and never answered a joiner. Not from DllMain
@@ -1823,7 +1898,7 @@ static void zt_deliver(uint32_t srcVaddr, uint16_t srcSock, uint16_t dstSock, co
 		if (g_relay == INVALID_SOCKET) return;
 	}
 	if (len < 0 || len > 1600) return;
-	if (sx_is_ours(data, len)) {   /* the save transfer (board mp-zt-crash-rejoin, savexfer.c): not for the game */
+	if (sx_is_ours(data, len)) {   /* the save transfer (savexfer.c): not for the game */
 		sx_via via = { 0, htons(srcSock), dstSock };
 		sx_packet(htonl(srcVaddr), data, len, &via);
 		return;
@@ -1834,7 +1909,7 @@ static void zt_deliver(uint32_t srcVaddr, uint16_t srcSock, uint16_t dstSock, co
 		if (toldPort != dstSock || GetTickCount() - toldAt >= 10000) {
 			toldPort = dstSock;
 			toldAt = GetTickCount();
-			logf_("zt: a packet for local port %u dropped: no socket of the game there (from %u.%u.%u.%u)", dstSock,
+			if (zt_log_ok(1)) logf_("zt: a packet for local port %u dropped: no socket of the game there (from %u.%u.%u.%u)", dstSock,
 				srcVaddr >> 24, (srcVaddr >> 16) & 255, (srcVaddr >> 8) & 255, srcVaddr & 255);
 		}
 		return;
@@ -1850,7 +1925,7 @@ static void zt_deliver(uint32_t srcVaddr, uint16_t srcSock, uint16_t dstSock, co
 	to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 	to.sin_port = htons(dstSock);
 	if (sendto(g_relay, f, len + 6, 0, (struct sockaddr*)&to, sizeof to) == SOCKET_ERROR) {
-		/* Board mp-streamer-mode-throwaway-id: a failed hand-over was silent, and the game just never answered.
+		/* A failed hand-over was silent, and the game just never answered.
 		   Once in 10 s: a member sends many. */
 		static DWORD failAt;
 		int const e = WSAGetLastError();
@@ -1869,10 +1944,10 @@ static void zt_deliver(uint32_t srcVaddr, uint16_t srcSock, uint16_t dstSock, co
 			logf_("zt: in a room");
 		}
 		else if (cmd == 10 && srcVaddr == g_roomHost) host_left("The host closed the game.");
-		/* Board bug-kick-keeps-room-host: removed from the room (cmd 8 while in it), so its host is no longer ours: its
+		/* Removed from the room (cmd 8 while in it), so its host is no longer ours: its
 		   later exit must not say "The host closed the game." again or send the game a sign-off for a room it left. */
 		else if (cmd == 8 && srcVaddr == g_roomHost && lobby_removed(data, len)) { g_roomHost = g_joinAsked = 0; logf_("zt: removed from our room"); }
-		/* Board fw6cego: the host started the match, so the room is over (the match has its own reconnect handling).
+		/* The host started the match, so the room is over (the match has its own reconnect handling).
 		   Still following it, the host's socket closing after its score screen read as "The host closed the game." */
 		else if (cmd == 11 && srcVaddr == g_roomHost) { g_roomHost = 0; logf_("zt: our room's match started"); }
 	}
@@ -1896,7 +1971,7 @@ static zt_config g_ztcfg;
 static char g_ztdir[MAX_PATH] = "zerotier";
 static int g_ztdirResolved;
 
-/* Board mp-zt-identity-move: the online identity (ZeroTier keys, invite code secret, friends list) lives outside the
+/* The online identity (ZeroTier keys, invite code secret, friends list) lives outside the
    game folder, so a player who copies or zips their install for a friend doesn't hand it over:
    %LOCALAPPDATA%\BattleLab\zerotier. An install that still has zerotier\ in the game folder (before this change)
    moves it there once, friends and code included. "New identity" on the Multiplayer screen leaves a marker file;
@@ -1956,7 +2031,7 @@ static int ansi_path(const WCHAR* w, char* out, int size)
 		&& MultiByteToWideChar(CP_ACP, 0, out, -1, back, MAX_PATH) > 0 && !wcscmp(w, back);
 }
 
-/* Board bug-online-identity-foreign-letters: the player's folder can have such letters (a Korean account name on an
+/* The player's folder can have such letters (a Korean account name on an
    English Windows). Then its short name (ABCD~1) is used. A drive without short names: 0, the game folder keeps the
    identity, as it does when there is no LOCALAPPDATA. */
 static int zt_home_dir(char* out, int size)
@@ -2010,7 +2085,7 @@ __declspec(dllexport) int __cdecl YRQoL_Net_ZtDir(char* out, int size)
 	return 0;
 }
 
-/* Board mp-room-add-friend-joiners: the host sends each member's player name with the member list (zt.c), so a joiner
+/* The host sends each member's player name with the member list (zt.c), so a joiner
    can place the other joiners' rows (ping column, the green + friend button), whose game packets it never hears. */
 static int zt_name_of(uint32_t vaddr, char out[16])
 {
@@ -2046,22 +2121,22 @@ static int zt_boot(void)
 	g_ztcfg.left = zt_left;
 	g_ztcfg.name_of = zt_name_of;
 	g_ztcfg.name_learn = zt_name_learn;
-	g_ztcfg.statusMs = g_log ? 5000 : 0;   /* YRQOL_NETLOG: a "zt: tick" line every 5 s (board bug-late-online-match-stall) */
-	/* Board mp-zt-host-approval: strangers wait at the door of our room (on unless HostApproval=no; run-tests turns
+	g_ztcfg.statusMs = g_log ? 5000 : 0;   /* YRQOL_NETLOG: a "zt: tick" line every 5 s */
+	/* Strangers wait at the door of our room (on unless HostApproval=no; run-tests turns
 	   it off for the tests whose netpeer joiners aren't friends). */
 	g_ztcfg.approval = 1;
 	if (setting("YRQOL_HOST_APPROVAL", "HostApproval", v, sizeof v) && (v[0] == '0' || v[0] == 'n' || v[0] == 'N' || v[0] == 'f' || v[0] == 'F'))
 		g_ztcfg.approval = 0;
-	/* Board mp-streamer-mode-throwaway-id: Open rooms run under a throwaway ID, for everyone (product, 2026-12-01:
-	   no toggle). Not a player setting: YRQOL_ZT_ROOMID=0 or [QoL] ZtRoomId=no turns it off (development only). */
+	/* Open rooms run under a throwaway ID, for everyone
+	   (no toggle). Not a player setting: YRQOL_ZT_ROOMID=0 or [QoL] ZtRoomId=no turns it off (development only). */
 	g_ztcfg.roomId = 1;
 	if (setting("YRQOL_ZT_ROOMID", "ZtRoomId", v, sizeof v) && (v[0] == '0' || v[0] == 'n' || v[0] == 'N' || v[0] == 'f' || v[0] == 'F'))
 		g_ztcfg.roomId = 0;
 	return zt_start(&g_ztcfg);
 }
 
-/* Host approval (board mp-zt-host-approval): the next stranger at our room's door (node = 10 hex digits, name from
-   its identity), whether it still calls, the host's answer; joiner: 1 while the host has us waiting at the door. */
+/* Host approval: the next stranger at our room's door (node = 10 hex digits, name from
+   its identity), whether it still calls, the host's answer (allow: 1, 0 = deny, -1 = not now); joiner: 1 while the host has us waiting at the door. */
 __declspec(dllexport) int __cdecl YRQoL_Net_DoorPending(char* node, char* name, int size)
 {
 	uint64_t n = 0;
@@ -2129,13 +2204,13 @@ static void zt_configure(void)
 	if (zt_boot() != 0) g_zt = 0;
 }
 
-/* ---- the Multiplayer hub (board mp-zt-codebox): our Phobos picks LAN or online at runtime ----
+/* ---- the Multiplayer hub: our Phobos picks LAN or online at runtime ----
    Called from the game's menus while no lobby is open (the game opens its IPX sockets when it enters the lobby, and
    the mode decides how they are bound). */
 
 /* Starts ZeroTier (idle) if it isn't running, so the node is warm and our code is known by the time the player
-   hosts or joins. 0 = running or starting, -1 = it failed to start in this game (board bug-net-start-fail-stuck-starting:
-   it is not started again until the game restarts). */
+   hosts or joins. 0 = running or starting, -1 = it failed to start in this game
+   (it is not started again until the game restarts). */
 __declspec(dllexport) int __cdecl YRQoL_Net_Warm(void)
 {
 	if (zt_state()) return 0;
@@ -2146,7 +2221,7 @@ __declspec(dllexport) int __cdecl YRQoL_Net_Warm(void)
 }
 
 /* mode 0 = LAN (plain, as with ipxemu), 1 = host online (newCode = 1: a new code, the old one stops working; 2: the
-   same unless YRQOL_ZT_SECRET pins the secret, which the hub's Host Game uses: board mp-zt-code-rotate),
+   same unless YRQOL_ZT_SECRET pins the secret, which the hub's Host Game uses),
    2 = join `code` online. Returns 0, -1 for a code that isn't valid, -2 when ZeroTier can't start, -3 while the
    game is in a lobby (sockets open). */
 __declspec(dllexport) int __cdecl YRQoL_Net_SetMode(int mode, const char* code, int newCode)
@@ -2173,7 +2248,7 @@ __declspec(dllexport) int __cdecl YRQoL_Net_SetMode(int mode, const char* code, 
 	return 0;
 }
 
-/* Board bug-join-connects-after-giveup: the join screen gave up ("Can't reach lobby." and the like). End the join
+/* The join screen gave up ("Can't reach lobby." and the like). End the join
    session at once, even while the game's lobby socket is still open (SetMode refuses then): a host answering a moment
    later is no longer connected to, nor kept in the background. Online mode stays on (the open socket is the game's);
    the hub's SetMode(0) finishes the switch once the socket closes. 0 = done, -1 = no join session. */
@@ -2185,9 +2260,9 @@ __declspec(dllexport) int __cdecl YRQoL_Net_GiveUpJoin(void)
 	return r;
 }
 
-/* Reconnect (board z3tfuhu9z4m38c9282la): 1 = we play online and our own side is offline (below), so the silence
+/* Reconnect: 1 = we play online and our own side is offline (below), so the silence
    in a match is on our side (the reconnect dialog then says so and offers no Drop). */
-/* Board z3tfuhu9z4m38c9282la send-back (first filed as 6oftzq): ZeroTier's node-offline event alone is not proof.
+/* ZeroTier's node-offline event alone is not proof.
    On some PCs it flips on and off all session (25 s online, minutes offline) while the players talk fine, and a
    friend's drop then read "You lost your connection." on the side whose internet was fine. Our side counts as
    offline only when all three agree: ZeroTier says offline, no player was heard from for 5 s, and Windows sees no
@@ -2258,7 +2333,7 @@ __declspec(dllexport) int __cdecl YRQoL_Net_Offline(void)
 	return local_network_up() ? 0 : 1;
 }
 
-/* Board bug-zt-public-relay-dead: 1 = our node is still not online although Windows says the internet is up. UDP is
+/* 1 = our node is still not online although Windows says the internet is up. UDP is
    probably blocked on this network: ZeroTier's fallback, its public TCP relay, takes the connection and never answers.
    The caller decides how long "still" is (the hub: 45 s). */
 __declspec(dllexport) int __cdecl YRQoL_Net_Blocked(void)
@@ -2266,16 +2341,19 @@ __declspec(dllexport) int __cdecl YRQoL_Net_Blocked(void)
 	return zt_state() == 1 && local_network_up();
 }
 
-/* Board mp-zt-crashscrub: called by our Phobos's crash handler right before the dump is written: no invite code,
-   secret or session key may stay in the global memory a dump holds. */
-__declspec(dllexport) void __cdecl YRQoL_Net_Scrub(void)
+/* Called by our Phobos's crash handler right before the dump is written: no invite code,
+   secret, session key or node ID may stay in the memory a dump holds. ids: the node IDs our hub knows (ten hex digits
+   each, one after another). Returns the places an ID was replaced in. */
+static char g_ptok[64][ZT_FTOK_LEN + 1];   /* (below) */
+__declspec(dllexport) int __cdecl YRQoL_Net_Scrub(const char* ids)
 {
 	zt_scrub_path(g_ztdir, sizeof g_ztdir);   /* the identity folder; the room's is inside it */
 	SecureZeroMemory(&g_ztcfg, sizeof g_ztcfg);
-	zt_scrub();
+	SecureZeroMemory(g_ptok, sizeof g_ptok);   /* friends' tokens */
+	return zt_scrub(ids);
 }
 
-/* ... and before a full-memory dump (board bug-fulldump-zt-identity), after YRQoL_Net_Scrub. Returns the copies wiped. */
+/* ... and before a full-memory dump, after YRQoL_Net_Scrub. Returns the copies wiped. */
 __declspec(dllexport) int __cdecl YRQoL_Net_ScrubCopies(void) { return zt_scrub_copies(); }
 
 /* 0 LAN, 1 online host, 2 online joiner. */
@@ -2284,7 +2362,7 @@ __declspec(dllexport) int __cdecl YRQoL_Net_GetMode(void)
 	return g_zt ? (zt_session_kind() == 1 ? 1 : 2) : 0;
 }
 
-/* Board mp-zt-rejoin-online. The match file of an online match keeps its room: the code (canonical, out of at least
+/* The match file of an online match keeps its room: the code (canonical, out of at least
    ZT_CODE_LEN + 1 chars) and whether we host it. Returns 1 host, 2 joiner, 0 not online, -1 not known. Never log it. */
 __declspec(dllexport) int __cdecl YRQoL_Net_RoomOf(char* out, int size)
 {
@@ -2298,7 +2376,7 @@ __declspec(dllexport) int __cdecl YRQoL_Net_RoomOf(char* out, int size)
 	return kind > 0 ? kind : -1;
 }
 
-/* Board mp-zt-rejoin-online: a game started again after a crash takes up its online match's room before the LAN screen
+/* A game started again after a crash takes up its online match's room before the LAN screen
    asks to get back in: joining the code again (host = 0), or hosting it again with the same code (host = 1; the
    match's players, addrs in network order, come back in past friends only and the door). 0 = done, else
    YRQoL_Net_SetMode's error. */
@@ -2338,7 +2416,7 @@ __declspec(dllexport) int __cdecl YRQoL_Net_MyCode(char* out, int size)
 	return 0;
 }
 
-/* Board mp-streamer-mode-throwaway-id: the same, made from our real identity, so the hub's Friend Code stays the
+/* The same, made from our real identity, so the hub's Friend Code stays the
    player's own while an Open room runs under a throwaway one. 0 = known. Never logged. */
 __declspec(dllexport) int __cdecl YRQoL_Net_MyRealCode(char* out, int size)
 {
@@ -2365,7 +2443,7 @@ __declspec(dllexport) int __cdecl YRQoL_Net_NewCode(void)
 	int r = zt_session(1, NULL, 1);
 	if (r == 0) {
 		logf_("mode: online host, new code");
-		/* Board bug-newcode-joiners-wrong-notice: the players in our room can't reach us any more (their key is the
+		/* The players in our room can't reach us any more (their key is the
 		   old one) and were told why in the goodbye. Hand our game each one's sign-off now, so the room says
 		   "X left the game." at once instead of "Lost contact with X." when they go silent. */
 		for (int i = g_njoiners - 1; i >= 0; i--) {
@@ -2379,7 +2457,7 @@ __declspec(dllexport) int __cdecl YRQoL_Net_NewCode(void)
 	return r;
 }
 
-/* Friends-only room (board 7oa10x7ua7y2vc83a6le): the hub's Host Game pop-up sets it before the room opens (it stays for
+/* Friends-only room: the hub's Host Game pop-up sets it before the room opens (it stays for
    the rematch room). 1 = only players on our friends list get in; 0 = open (anyone with the Room Code). */
 __declspec(dllexport) void __cdecl YRQoL_Net_SetFriendsOnly(int on)
 {
@@ -2387,19 +2465,19 @@ __declspec(dllexport) void __cdecl YRQoL_Net_SetFriendsOnly(int on)
 	logf_("mode: room %s", on ? "friends only" : "open");
 }
 
-/* Board bug-rejoin-friendsonly-not-restored: the match file keeps it, for a host that takes its room back after a crash. */
+/* The match file keeps it, for a host that takes its room back after a crash. */
 __declspec(dllexport) int __cdecl YRQoL_Net_FriendsOnly(void)
 {
 	return zt_friends_only();
 }
 
-/* ---- friends (board mp-zt-codebox step 2) ----
+/* ---- friends ----
    Our Phobos keeps the friends list (node IDs) and our status, and passes both down every menu pass; zt.c tells
    every friend. When a match starts (cmd 11, above) the status becomes "In a match" by itself: no menu pass runs in
    a match, and for a few seconds the menus' last word ("Hosting...") is ignored. */
 static uint64_t g_pfriends[64];
 static int g_npfriends, g_npreq;   /* the last g_npreq: friend requests we sent */
-static char g_ptok[64][ZT_FTOK_LEN + 1];   /* the requests' friend tokens, in order (board mp-friendcode-token) */
+static char g_ptok[64][ZT_FTOK_LEN + 1];   /* the requests' friend tokens, in order */
 static char g_pname[32];
 static DWORD g_pmatchAt;
 
@@ -2421,9 +2499,9 @@ static void presence_match(void)   /* not under g_lock (lock order: zt.c's membe
 
 /* friends: node IDs as hex, comma-separated, friend requests we sent marked "?" ("0123456789,?abcdef0123"), a
    request optionally followed by ":" and the friend token from their Friend Code ("?abcdef0123:K7QX2"; board
-   mp-friendcode-token: without it, a player on the new build drops the request);
+   without it, a player on the new build drops the request);
    blob: "name\tstatus\tcode" (code only while hosting; requests get our name only). */
-/* the game is closing (our Phobos, before it ends the process): friends see us offline at once (board p5zxndd) */
+/* the game is closing (our Phobos, before it ends the process): friends see us offline at once */
 __declspec(dllexport) void __cdecl YRQoL_Net_Goodbye(void)
 {
 	if (zt_state() >= 2) zt_presence_bye();
@@ -2470,7 +2548,7 @@ __declspec(dllexport) void __cdecl YRQoL_Net_SetPresence(const char* friends, co
 	SecureZeroMemory(tok, sizeof tok);
 }
 
-/* Our friend token: the private 5 characters at the end of our Friend Code (board mp-friendcode-token). out gets
+/* Our friend token: the private 5 characters at the end of our Friend Code. out gets
    them (size >= 6); 0 = done, -1 = not online yet. Never logged. */
 __declspec(dllexport) int __cdecl YRQoL_Net_FriendToken(char* out, int size)
 {
@@ -2490,7 +2568,7 @@ __declspec(dllexport) int __cdecl YRQoL_Net_Presence(int i, char* node, char* bl
 	return 1;
 }
 
-/* Board mp-streamer-mode-throwaway-id part 5: the friend request we sent to an Open room's node was accepted, and the
+/* The friend request we sent to an Open room's node was accepted, and the
    host is really `real` (both 10 hex digits + NUL, 11 bytes): the hub moves its "request sent" row there. 0 = none. */
 __declspec(dllexport) int __cdecl YRQoL_Net_Accepted(char* asked, char* real)
 {

@@ -1,4 +1,4 @@
-/* A receiver that stops taking a rejoin's save (board bug-rejoin-slow-receiver-holds-all, bug-rejoin-saves-modified-left):
+/* A receiver that stops taking a rejoin's save:
  * a player besides the asker who answered the offer, then took the save no further for SX_STALL_MS, is left out, and the
  * others load without them; a slow one that still moves, and the asker, are not. The real savexfer.c and its sending
  * thread, with a faked clock; no sockets, no game. scripts/test-net-layer.ps1 */

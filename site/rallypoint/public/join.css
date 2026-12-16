@@ -1,0 +1,8 @@
+/* The join page's style (src/index.js joinPage). */
+body{margin:0;background:#15171a;color:#e8e2d0;font:16px/1.5 system-ui,Segoe UI,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center}
+main{max-width:30rem;padding:2rem;text-align:center}h1{color:#ffd83a;font-size:1.5rem;margin:0 0 1rem}h2{font-size:1rem;margin:2rem 0 .25rem}
+.code{font:700 1.75rem/1.2 Consolas,monospace;letter-spacing:.08em;margin:.5rem 0 1.25rem}
+.btn{display:inline-block;background:#c4210f;color:#fff;text-decoration:none;font-weight:700;padding:.75rem 1.75rem;border-radius:4px}
+.btn:hover,.btn:focus{background:#dc5a4d}.small{font-size:.9rem;color:#b9b3a3}a{color:#ffd83a}
+.note{background:#2a2e33;border-left:4px solid #ffd83a;padding:.6rem .8rem;text-align:left;font-size:.9rem}[hidden]{display:none}
+button{font:inherit;font-size:.85rem;background:#2a2e33;color:#e8e2d0;border:1px solid #4a4f56;border-radius:4px;padding:.15rem .6rem;cursor:pointer}

@@ -9,7 +9,7 @@
   python -I build.py --no-placeholders   # fail while a page shows a placeholder or names a missing /media/ file (--live does too)
   python -I build.py --media DIR   # take the screenshots and loops from DIR instead of site/media (gitignored). In a
                                    # second git worktree with no site/media (the queue runner's lane folder), the main
-                                   # folder's site/media is used by itself (ticket wf-runner-second-lane, part 3)
+                                   # folder's site/media is used by itself
   python -I build.py --missing FILE   # save the lines the language files (src/i18n) have no translation for
 
 Each page gets its own title, description, canonical address, link-preview tags and structured data (schema.org),
@@ -18,7 +18,7 @@ So search engines read plain HTML with real links (/manual/display/), not one pa
 Writes public/sitemap.xml, robots.txt, 404.html and _headers too. Deploy with `wrangler deploy` (docs/WEBSITE.md); it
 refuses a preview build (deploy_check.py), since the Worker serves the live site.
 """
-import base64, datetime, functools, hashlib, html, http.server, json, os, pathlib, re, shutil, subprocess, sys, tempfile, threading
+import base64, copy, datetime, functools, hashlib, html, http.server, json, os, pathlib, re, shutil, subprocess, sys, tempfile, threading
 
 HERE = pathlib.Path(__file__).resolve().parent
 SRC, OUT = HERE / "src", HERE / "public"
@@ -126,17 +126,102 @@ for parent, sid, name, title, desc in SUBPAGES:
     PAGES.append((f"/manual/{parent}/{sid}/", title, desc, name))
 
 
-# Translated pages (ticket site-translate-ru-zh): src/i18n/<code>.json holds one language. docs/WEBSITE.md "Languages".
+# Translated pages: src/i18n/<code>.json holds one language. docs/WEBSITE.md "Languages".
 EN_ONLY = ()  # pages not translated yet; every other page needs its "pages" entry in each language file
 TR_PATHS = [p for p, *_ in PAGES if p not in EN_ONLY]
 # The same in every language, so language files leave them out.
 TR_KEEP = ["Battle Lab", "CnCNet", "SHA-256", "Discord", "GitHub", "Patreon", "GitHub Sponsors", "BattleLab-Setup.exe.sha256"]
-EN = {"code": "en", "hreflang": "en", "name": "English", "og": "en_US"}
+EN = {"code": "en", "hreflang": "en", "name": "English", "langLabel": "Language", "og": "en_US"}
+
+
+def opencc_dir():
+    """tools/bin/opencc (tools/manifest.json sources "opencc", unpacked, gitignored); in a second git worktree that has
+    none, the main folder's."""
+    own = HERE.parent / "tools" / "bin" / "opencc"
+    if own.is_dir():
+        return own
+    try:
+        common = subprocess.run(["git", "-c", "safe.directory=*", "rev-parse", "--path-format=absolute",
+                                 "--git-common-dir"], cwd=HERE, capture_output=True, text=True).stdout.strip()
+    except OSError:
+        common = ""
+    main = pathlib.Path(common).parent / "tools" / "bin" / "opencc" if common else own
+    if pathlib.Path(common).name == ".git" and main.is_dir():
+        return main
+    raise SystemExit(f"{own}: no OpenCC (tools/manifest.json sources \"opencc\"): it makes the Traditional Chinese pages")
+
+
+@functools.cache
+def derived_language(spec_file):
+    """A language made from another language file when the site is built:
+    src/i18n/derived/<code>.json names the source file ("from"), an OpenCC profile, its own header fields, the game files
+    whose labels must come out exactly as the game shows them ("keep"), and fixes applied after the conversion."""
+    spec = json.loads(spec_file.read_text(encoding="utf-8"))
+    sys.path.insert(0, str(opencc_dir()))
+    try:
+        import opencc
+    except ImportError as e:  # the pinned wheel is for CPython 3.13 on 64-bit Windows
+        raise SystemExit(f"OpenCC in {opencc_dir()} doesn't load in this Python ({sys.version.split()[0]}): {e}. "
+                         "It makes the Traditional Chinese pages (tools/manifest.json sources \"opencc\").")
+    finally:
+        sys.path.pop(0)
+    conv, back = opencc.OpenCC(spec["opencc"]), opencc.OpenCC("t2s")
+    src = json.loads((SRC / "i18n" / f"{spec['from']}.json").read_text(encoding="utf-8"))
+
+    def values(o):
+        if isinstance(o, str):
+            yield o
+        elif isinstance(o, dict):
+            for v in o.values():
+                yield from values(v)
+        elif isinstance(o, list):
+            for v in o:
+                yield from values(v)
+    text = "\n".join(values(src))
+    fixes = {k: v for k, v in spec["fixes"].items() if not k.startswith("_")}
+    for f in spec["keep"]:  # a game label quoted on the page: the conversion's own wording gives way to the game's
+        for label in values(json.loads((HERE.parent / f).read_text(encoding="utf-8"))):
+            if len(label) < 3:
+                continue
+            # zh.json quotes most labels exactly as the game shows them (Traditional), some in Simplified
+            for quoted in {label, back.convert(label)}:
+                if quoted in text and conv.convert(quoted) != label:
+                    fixes[conv.convert(quoted)] = label
+    # one pass, longest match first, so a fix's own output is never fixed again
+    fix = re.compile("|".join(map(re.escape, sorted(fixes, key=len, reverse=True))))
+    hits = dict.fromkeys(fixes, 0)
+
+    def one(m):
+        hits[m.group(0)] += 1
+        return fixes[m.group(0)]
+
+    def convert(o):
+        if isinstance(o, str):
+            o = fix.sub(one, conv.convert(o))
+            # zh.json glosses a word with the game's label in brackets; converted, both halves can be the same word
+            return re.sub(r"(「?)([\u4e00-\u9fff]{2,12})(」?)（\2）", r"\1\2\3", o)
+        if isinstance(o, dict):
+            return {k: convert(v) for k, v in o.items()}  # keys are English lines and page paths
+        if isinstance(o, list):
+            return [convert(v) for v in o]
+        return o
+    out = convert(src)
+    done = "\n".join(values(out))
+    left = [w for w in spec.get("mustNotContain", ()) if w in done]
+    if left:
+        raise SystemExit(f"{spec_file.name}: the converted text still has {left}: add a fix (or fix zh.json)")
+    unused = [k for k, n in hits.items() if not n and spec["fixes"].get(k) != k]
+    if unused:
+        print(f"{spec_file.name}: fixes that matched nothing (zh.json changed?): {', '.join(map(ascii, unused))}")
+    head = {k: spec[k] for k in ("order", "hreflang", "name", "og", "media")}
+    return out | head | {"code": spec_file.stem}
 
 
 def languages():
-    """The language files, in the order the switch lists them."""
+    """The language files, in the order the switch lists them: src/i18n/<code>.json, and the languages made from one of
+    them (src/i18n/derived)."""
     langs = [json.loads(f.read_text(encoding="utf-8")) | {"code": f.stem} for f in (SRC / "i18n").glob("*.json")]
+    langs += [copy.deepcopy(derived_language(f)) for f in sorted((SRC / "i18n" / "derived").glob("*.json"))]
     return sorted(langs, key=lambda l: l["order"])
 
 
@@ -151,10 +236,21 @@ def alternates(path, langs):
     return [(l["hreflang"], SITE + lang_path(l["code"], path)) for l in [EN] + langs] + [("x-default", SITE + path)]
 
 
+# A globe in the line style of the site's icons: drawn in currentColor, so it takes the button's colour.
+GLOBE = ('<svg class="globe" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">'
+         '<g fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9.2"/>'
+         '<ellipse cx="12" cy="12" rx="4" ry="9.2"/><path d="M3 12h18M4.6 7h14.8M4.6 17h14.8"/></g></svg>')
+
+
+def switch_label(lang):
+    """The button's accessible name in that language: "Sprache: Deutsch"."""
+    return f'{lang.get("langLabel", "Language")}: {lang["name"]}'
+
+
 def lang_switch(path, here, langs):
     """The language list in the top bar. On a page that isn't translated the entries point at that language's home page
     (for a browser without scripts) and carry data-only, the "only in English" line: site.html's script then keeps the
-    visitor on the page and remembers the choice (ticket 1zw4oi2p8jhakk7rkeyl)."""
+    visitor on the page and remembers the choice."""
     if not langs:
         return ""
     items = []
@@ -165,9 +261,14 @@ def lang_switch(path, here, langs):
         cur = ' aria-current="true"' if l["code"] == here["code"] else ""
         only = f' data-only="{esc(l["only"])}"' if not same and l.get("only") else ""
         items.append(f'<li><a href="{lang_path(l["code"], path if same or l["code"] == "en" else "/")}" '
-                     f'lang="{l["hreflang"]}" hreflang="{l["hreflang"]}"{cur}{only}>{esc(l["name"])}</a></li>')
+                     f'lang="{l["hreflang"]}" hreflang="{l["hreflang"]}"{cur}{only} data-label="{esc(switch_label(l))}">'
+                     f'{esc(l["name"])}</a></li>')
     pages = "" if path in TR_PATHS else f' data-pages="{" ".join(TR_PATHS)}"'
-    return (f'<details class="lang" translate="no"{pages}><summary>{esc(here["name"])}</summary><ul>' + "".join(items) +
+    # The globe says "languages" to a visitor who can't read the button's word; screen
+    # readers skip it and hear "Sprache: Deutsch" instead (the name stays in the label, as it is what they see).
+    label = switch_label(here)
+    return (f'<details class="lang" translate="no"{pages}><summary aria-label="{esc(label)}">{GLOBE}'
+            f'<span>{esc(here["name"])}</span></summary><ul>' + "".join(items) +
             "</ul></details>")
 
 
@@ -332,7 +433,7 @@ def exe_file_version(data):
 
 
 def setup_problems(exe, sha, version):
-    """Why dist/'s setup can't go on the Download page as this version (board bug-site-checksum-not-checked): its
+    """Why dist/'s setup can't go on the Download page as this version: its
     .sha256 must be the exe's own hash and the exe must be built for mod/VERSION. An empty list = fine."""
     data = exe.read_bytes()
     problems = []
@@ -349,7 +450,7 @@ def release_facts(live):
     """Version from mod/VERSION; size, date and SHA-256 from dist/ (package-release.ps1 output).
 
     A --live build refuses to run without a dist/ setup built from this version whose .sha256 is its own hash, so the
-    Download page never shows a stale checksum (board bug-site-checksum-not-checked). Preview builds show what dist/
+    Download page never shows a stale checksum. Preview builds show what dist/
     holds, with a warning when it would be refused, or placeholders. Not checked: that dist/ holds the same file as
     the published GitHub release (the build downloads nothing); package-release refuses an unsigned or stale setup.
     """
@@ -372,6 +473,18 @@ def release_facts(live):
     else:
         sha, size, released = "checksum of the release file appears here", "about 27 MB", "date to come"
     return {"@VERSION@": version, "@SHA256@": sha, "@SIZE@": size, "@RELEASED@": released}
+
+
+def whats_new(changelog, version):
+    """The Download page's "What's new": (version, [lines]) of the newest CHANGELOG section with Highlights that is not
+    newer than mod/VERSION. A fix release without Highlights keeps showing the last big one, under that one's number."""
+    number = lambda v: tuple(int(n) for n in v.split("."))
+    for m in re.finditer(r"(?ms)^## (\d+\.\d+\.\d+)\b.*?(?=^## |\Z)", changelog.replace("\r\n", "\n")):
+        high = re.search(r"(?ms)^### Highlights$(.*?)(?=^### |\Z)", m.group(0))
+        lines = re.findall(r"(?m)^- (.+?)\s*$", high.group(1)) if high else []
+        if lines and number(m.group(1)) <= number(version):
+            return m.group(1), lines
+    raise SystemExit("CHANGELOG.md: no section with Highlights up to this version (the Download page's What's new)")
 
 
 def media_dir(argv):
@@ -457,6 +570,11 @@ def main():
             raise SystemExit("site.html: can't find <html lang=\"en\"> for the prelaunch flag")
         template = template.replace('<html lang="en">', '<html lang="en" data-prelaunch>')
     facts = release_facts(live and not PRELAUNCH)
+    news_version, news = whats_new((find_repo() / "CHANGELOG.md").read_text(encoding="utf-8"), facts["@VERSION@"])
+    facts["@NEWSVERSION@"] = news_version
+    if template.count("@NEWS@") != 1:
+        raise SystemExit("site.html: expected one @NEWS@ (the Download page's What's new list)")
+    template = template.replace("@NEWS@", "\n".join(f"          <li>{html.escape(line, quote=False)}</li>" for line in news))
     def fill(text, lang=EN):
         """Release facts into the finished page: after the prerender, so translations name @VERSION@, not a number."""
         for token, value in facts.items():
@@ -571,9 +689,10 @@ def main():
                     data = json.dumps({"@context": "https://schema.org", "inLanguage": lang["hreflang"]} | faq_page(qa),
                                       ensure_ascii=False, indent=1).replace("</", "<\\/")
                     dom = dom.replace("</head>", f'<script type="application/ld+json">\n{data}\n</script></head>', 1)
+                mc = lang.get("media", lang["code"])  # a derived language may share its source's pictures
                 for m in LANG_MEDIA:  # this language's own screenshot, where there is one
-                    if (MEDIA / f"{m}-{lang['code']}.jpg").exists():
-                        dom = re.sub(rf"/media/{m}(?=(?:-640|-full)?\.)", f"/media/{m}-{lang['code']}", dom)
+                    if (MEDIA / f"{m}-{mc}.jpg").exists():
+                        dom = re.sub(rf"/media/{m}(?=(?:-640|-full)?\.)", f"/media/{m}-{mc}", dom)
                 missing.update(m for m in MEDIA_REF.findall(dom) if not (MEDIA / m).exists())
                 dom, n = re.subn(r"<script>.*?</script>", lambda m: "<script>" + lite + "</script>", dom, flags=re.S)
                 if n != 1:
@@ -615,7 +734,7 @@ def main():
     headers = (SRC / "static" / "_headers").read_text(encoding="utf-8")
     # Content-Security-Policy: same-origin only; the one inline page script is allowed by its hash (JSON-LD blocks
     # are data, not script). style-src keeps 'unsafe-inline' for the style attributes the page script sets.
-    # Cloudflare Web Analytics (product, 2026-12-01: kept; cookie-less visit counts, the Help page's Privacy list says so)
+    # Cloudflare Web Analytics (kept; cookie-less visit counts, the Help page's Privacy list says so)
     # is a beacon script Cloudflare injects, which loads from static.cloudflareinsights.com and reports to
     # cloudflareinsights.com.
     hashes = set()
@@ -658,7 +777,7 @@ def main():
 
 
 def run():
-    # board bug-site-failed-build-pageless: once main() has emptied public/, any failure (prerender, a check, Ctrl+C)
+    # Once main() has emptied public/, any failure (prerender, a check, Ctrl+C)
     # removes it, so a deploy after a failed build finds nothing instead of a site with no pages. A failure before
     # that leaves the last good build alone.
     try:

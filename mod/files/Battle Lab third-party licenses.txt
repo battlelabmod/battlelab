@@ -10,8 +10,8 @@ ZeroTier, Inc. Yuri's Revenge itself is not included: Setup copies it from your 
 
 Contents
   Phobos.dll ............. Phobos (GPL-3.0), changed by Battle Lab
-  Ares.dll, ares.mix ..... Ares (BSD licence, 4 clauses)
-  Syringe.exe ............ SyringeEx (LGPL-3.0)
+  (Ares) ................. Ares (BSD licence, 4 clauses): shipped up to Battle Lab 0.2.x, no longer included
+  (Syringe.exe) .......... SyringeEx (LGPL-3.0): shipped up to Battle Lab 0.2.x, no longer included
   ddraw.dll, Shaders ..... cnc-ddraw (MIT), changed by Battle Lab; with Detours, LodePNG and shader code
   wsock32.dll ............ Battle Lab's online network layer: libzt / ZeroTier (Apache 2.0) and the
                            code inside it
@@ -65,15 +65,17 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 SyringeEx, https://github.com/Phobos-developers/Syringe, v0.1.0.4 (Syringe.exe, unchanged). GNU LGPL version 3.
 ====================================================================================================
 
-Source code: the address above, tag v0.1.0.4. Licence: the GNU Lesser GPL version 3, which adds permissions to
-the GNU GPL version 3; both full texts are at the end of this file.
+Shipped up to Battle Lab 0.2.x; since 0.3.0 the game starts without it. Source code: the address above,
+tag v0.1.0.4. Licence: the GNU Lesser GPL version 3, which adds permissions to the GNU GPL version 3; both
+full texts are at the end of this file.
 
 ====================================================================================================
 cnc-ddraw, https://github.com/FunkyFr3sh/cnc-ddraw, v7.1.0.0 (commit 541b5de). MIT licence.
 ====================================================================================================
 
-Battle Lab ships a changed build of ddraw.dll. The changes are in Battle Lab's source code as
-mod/engine/cnc-ddraw-qol.patch. The Shaders folder and cnc-ddraw config.exe are from the cnc-ddraw release.
+Battle Lab ships a changed build of ddraw.dll. Its full source, with our changes, is in Battle Lab's
+source code in src/ddraw, together with the default ddraw.ini it writes. Battle Lab up to 0.2.x also shipped the
+Shaders folder and cnc-ddraw config.exe from the cnc-ddraw release.
 
 MIT License
 

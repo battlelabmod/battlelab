@@ -1,4 +1,4 @@
-// Shared by the launcher (launcher.c) and the setup (../installer/installer.c), board sec-update-payload-reread:
+// Shared by the launcher (launcher.c) and the setup (../installer/installer.c):
 // folders in %TEMP% that nobody else can open or plant beforehand, names nobody can guess, and the SHA-256 of an
 // open file. Both link advapi32.lib and bcrypt.lib.
 #pragma once
@@ -90,7 +90,7 @@ static BOOL ParseHex32(const wchar_t* s, BYTE out[32])
 	return s[64] == 0;
 }
 
-// Paths that may not fit (board bug-installer-long-path-abort): swprintf_s and wcscpy_s END THE PROGRAM when the
+// Paths that may not fit: swprintf_s and wcscpy_s END THE PROGRAM when the
 // text is longer than the buffer, so a very long %TEMP% or install path stopped the setup or the launcher dead, an
 // uninstall half way. These cut nothing: when the whole text does not fit they leave out EMPTY and answer FALSE,
 // and the caller treats that as "couldn't" (never a shortened path, which could name some other file).

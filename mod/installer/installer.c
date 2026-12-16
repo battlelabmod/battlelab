@@ -1,4 +1,4 @@
-// Battle Lab installer ("Battle Lab Setup.exe"; board 6rm29s6y11kkdiz6ecph).
+// Battle Lab installer ("Battle Lab Setup.exe").
 //
 // One file for players: this program with a zip appended (scripts/package-release.ps1). It holds only Battle Lab's
 // own files plus a private Python (scripts run the install step): never any game file. The player needs Yuri's
@@ -9,7 +9,7 @@
 // Done ("Installation complete. See you on the battlefield, commander."). The install step itself is
 // scripts/install_apply.py; its "STEP / PROGRESS / WARN / ERROR / DONE" lines drive the progress page.
 //
-// Repair and uninstall (board rzhfoxz5gybw28oejtdk), the way Windows installers usually do it: a finished install
+// Repair and uninstall, the way Windows installers usually do it: a finished install
 // registers Battle Lab in Settings > Apps (per user: HKCU ...\Uninstall\BattleLab, no admin needed) and keeps a copy
 // of this setup in the Battle Lab folder ("Repair or Uninstall.exe"). Run again (from Settings > Apps, that copy or a
 // newer setup), it opens on a maintenance page: Repair / update (the missing or changed files come back, the
@@ -27,7 +27,7 @@
 // Language: Windows' own until the game's folder is picked, then the game's (a repair, update or uninstall: the installed
 // game's). Every text the player sees goes through Tr / TrF (../launcher/lang.h, mod/lang/launcher).
 //
-// Its own file (board sec-update-payload-reread): first thing, before it waits for the launcher, the setup opens its
+// Its own file: first thing, before it waits for the launcher, the setup opens its
 // own exe with writers and renames locked out (no FILE_SHARE_WRITE / FILE_SHARE_DELETE), hashes it through that
 // handle and keeps the handle to the end; the packed files are unpacked from that handle (never re-read by path) into
 // a folder made new with a random name that only this Windows user can open. --sha256 HEX (the launcher's update,
@@ -70,24 +70,24 @@ enum {
 	ID_DESTBROWSE, ID_DESTNOTE, ID_CLASSIC, ID_BOTH, ID_MODERN, ID_CLASSICT, ID_BOTHT, ID_MODERNT, ID_DESKTOP, ID_STARTMENU,
 	ID_PROGRESS, ID_STEP, ID_PLAYNOW, ID_REPAIR, ID_REPAIRT, ID_UNINSTALL, ID_UNINSTALLT, ID_WIPE,
 	ID_WEB, ID_GIT, ID_MIN, ID_XCLOSE, ID_DISCORD, ID_FWNOTE,  // the window's own: website, GitHub, minimise, close, Discord; the firewall's result (last page)
-	ID_DESTDRIVES,  // the folder page: free space on each drive (board s5mdmdwx1vdwwx6a0m2u)
-	ID_DESTHINT     // the folder page: Browse makes a folder of its own inside the one picked (board bug-setup-browse-opens-elsewhere)
+	ID_DESTDRIVES,  // the folder page: free space on each drive
+	ID_DESTHINT     // the folder page: Browse makes a folder of its own inside the one picked
 };
 #define REG_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\BattleLab"
 #define MAINT_EXE L"Repair or Uninstall.exe"
-// The Battle Lab folder's layout (board kcb2032m7eatab19bjt0): the game copy and everything next to gamemd.exe are in
+// The Battle Lab folder's layout: the game copy and everything next to gamemd.exe are in
 // this subfolder; the top holds Battle Lab.exe, MAINT_EXE, the launcher's settings, Licenses and Game
 // (install_apply.py GAME_DIR, launcher.c GAME_DIR). An earlier Battle Lab had it all at the top; install_apply.py moves
 // that into Game on its next repair, so every check here looks in both places.
 #define GAME_DIR L"Game"
-// battlelab://join/<Room Code> (board discord-room-join-app): Rally Point's Join buttons open it through
+// battlelab://join/<Room Code>: Rally Point's Join buttons open it through
 // join.battlelab.games. Per user, like the Apps entry; uninstall removes it.
 #define LINK_KEY L"Software\\Classes\\battlelab"
 // Folders in %TEMP% a setup is started from (each + 16 random hex digits): the launcher's download, the maintenance copy
 #define UPDATE_DIR L"BattleLab-Update-"
 #define MAINT_DIR L"BattleLabMaintenance-"
 // The longest install folder setup takes: the game's deepest file sits about 70 characters below it, and Windows
-// stops at 260 (board bug-installer-long-path-abort).
+// stops at 260.
 #define DEST_MAX 180
 #define DEST_TOO_LONG Tr(L"That folder's path is too long for Windows (over 180 characters). Pick a folder with a shorter path.")
 #define WM_APP_LINE (WM_APP + 1)
@@ -113,9 +113,11 @@ static volatile LONG g_ask;
 enum { FWR_NONE, FWR_OK, FWR_NO };      // what the last page says about the firewall: nothing, it's as it should be, it isn't
 static volatile LONG g_fwResult;
 static wchar_t g_error[600];
+static wchar_t g_warn[1000];   // the install step's WARN lines, translated, one per line: listed on the Done page
 static int g_mode;                     // M_INSTALL / M_REPAIR / M_UNINSTALL
 static wchar_t g_inst[MAX_PATH];       // the registered Battle Lab folder ("" = none)
 static wchar_t g_instGame[MAX_PATH];   // and the game folder it was copied from
+static BOOL g_fromCopy;                // this update runs from the Game copy (the original game folder is gone)
 static wchar_t g_selfDelete[MAX_PATH]; // this exe, when it is our own temp copy (deleted at the end)
 static BOOL g_keptFiles;               // uninstall kept saves / settings in the folder
 static BOOL g_keptSaves;               // ... and among them saved games or screenshots, not only the two settings files
@@ -132,7 +134,7 @@ static HWND Ctl(int id) { return GetDlgItem(g_wnd, id); }
 
 // ---------------------------------------------------------------- payload
 // The exe ends with: zip bytes, then "BLPAYLD1" and the zip's size (8 bytes, little-endian).
-// The zip is unpacked here, with no outside program (board bug-installer-wine-linux: Windows' tar.exe is missing
+// The zip is unpacked here, with no outside program (Windows' tar.exe is missing
 // before Windows 10 1803 and under Wine, and a missing tool looked like a damaged download). Stored and deflated
 // entries, sizes from the central directory, every file's CRC-32 checked.
 static void DeleteTree(const wchar_t* dir);
@@ -593,20 +595,34 @@ static void RegisterInstall(const wchar_t* dest, const wchar_t* game)
 	RegisterLink(icon);
 }
 
-// The registered install, if its folder is still there.
+static BOOL BattleLabFolder(const wchar_t* dir);
+
+// The registered install's folder is still there: with the launcher, or without it (an antivirus took it, or it was
+// deleted) while the folder still holds Battle Lab's own files, so Repair can put the launcher back and Uninstall can
+// still remove the folder. Setup's own copy alone counts too: it is what an uninstall that couldn't finish leaves.
+static BOOL InstallThere(const wchar_t* dir)
+{
+	return FileThere(dir, L"Battle Lab.exe") || FileThere(dir, MAINT_EXE) || BattleLabFolder(dir);
+}
+
+static BOOL TestMode(void);
+
+// The registered install, if its folder is still there (InstallThere).
 static BOOL ReadInstall(void)
 {
 	DWORD n = sizeof g_inst;
 	g_inst[0] = g_instGame[0] = 0;
+	wchar_t no[4];   // the offline checks see the first-install pages on a PC that has Battle Lab (scripts/test-launcher.py)
+	if (TestMode() && GetEnvironmentVariableW(L"YRQOL_TEST_NOT_INSTALLED", no, 4)) return FALSE;
 	if (RegGetValueW(HKEY_CURRENT_USER, REG_KEY, L"InstallLocation", RRF_RT_REG_SZ, NULL, g_inst, &n) != ERROR_SUCCESS) { g_inst[0] = 0; return FALSE; }
 	n = sizeof g_instGame;
 	if (RegGetValueW(HKEY_CURRENT_USER, REG_KEY, L"BattleLabGame", RRF_RT_REG_SZ, NULL, g_instGame, &n) != ERROR_SUCCESS) g_instGame[0] = 0;
-	if (!FileThere(g_inst, L"Battle Lab.exe")) { g_inst[0] = 0; return FALSE; }
+	if (!InstallThere(g_inst)) { g_inst[0] = 0; return FALSE; }
 	return TRUE;
 }
 
 // TRUE when a and b name the same folder: the same folder on disk when both can be opened (short names, links, case),
-// else the same full path (board bug-uninstall-acts-on-registered-folder).
+// else the same full path.
 static BOOL SameFolder(const wchar_t* a, const wchar_t* b)
 {
 	BY_HANDLE_FILE_INFORMATION ia, ib;
@@ -634,18 +650,42 @@ static int MaintTarget(const wchar_t* registered, BOOL there, const wchar_t* dir
 	return there ? MT_OK : MT_GONE;
 }
 
+// TRUE while a program runs from that file (or something else holds it open).
+static BOOL ExeHeld(const wchar_t* dir, const wchar_t* name)
+{
+	wchar_t p[MAX_PATH];
+	if (!PathPrintf(p, MAX_PATH, L"%s\\%s", dir, name)) return FALSE;
+	HANDLE f = CreateFileW(p, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+	if (f != INVALID_HANDLE_VALUE) { CloseHandle(f); return FALSE; }
+	return GetLastError() == ERROR_SHARING_VIOLATION;
+}
+
 // TRUE while Battle Lab runs from that folder (the game holds gamemd.exe / Syringe.exe open).
 static BOOL GameRunning(const wchar_t* dir)
 {
 	static const wchar_t* names[] = { L"gamemd.exe", L"Syringe.exe", GAME_DIR L"\\gamemd.exe", GAME_DIR L"\\Syringe.exe" };
-	for (int i = 0; i < 4; i++) {
-		wchar_t p[MAX_PATH];
-		if (!PathPrintf(p, MAX_PATH, L"%s\\%s", dir, names[i])) continue;
-		HANDLE f = CreateFileW(p, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
-		if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
-		else if (GetLastError() == ERROR_SHARING_VIOLATION) return TRUE;
-	}
+	for (int i = 0; i < 4; i++) if (ExeHeld(dir, names[i])) return TRUE;
 	return FALSE;
+}
+
+// TRUE while the launcher runs from that folder. One that is just closing (it started this setup and --wait-pid saw it
+// go, or the player closed it a moment ago) gets a second to let go of its file.
+static BOOL LauncherOpen(const wchar_t* dir)
+{
+	for (int i = 0; i < 10; i++) {
+		if (!ExeHeld(dir, L"Battle Lab.exe")) return FALSE;
+		Sleep(100);
+	}
+	return TRUE;
+}
+
+// Asked before an install, repair, update or uninstall changes anything in dir: the text that asks the player to close
+// what runs from there, NULL when nothing does.
+static const wchar_t* CloseFirst(const wchar_t* dir, BOOL uninstall)
+{
+	if (GameRunning(dir))
+		return uninstall ? Tr(L"Battle Lab is running. Close it first, then try again.") : Tr(L"Battle Lab is running from that folder. Close it first, then try again.");
+	return LauncherOpen(dir) ? Tr(L"The Battle Lab launcher is open. Close it first, then try again.") : NULL;
 }
 
 // ---------------------------------------------------------------- uninstall
@@ -659,8 +699,8 @@ static void PostLine(const wchar_t* text)
 
 // Kept unless the player asks for everything to go: saved games, screenshots and settings. A game started from the
 // main menu (Play.cmd, no spawner) saves as SAVExxxx.SAV in the game folder itself, and the campaign keeps its
-// mission saves (ALL01UMD.SAV ...) there too, so every *.SAV at the top level stays (board
-// bug-uninstall-deletes-root-saves; the game ships no .SAV file).
+// mission saves (ALL01UMD.SAV ...) there too, so every *.SAV at the top level stays
+// (the game ships no .SAV file).
 static BOOL KeptName(const wchar_t* name)
 {
 	static const wchar_t* keep[] = { L"Saved Games", L"Screenshots", L"RA2MD.INI", L"KeyboardMD.ini" };
@@ -676,7 +716,7 @@ static BOOL SettingsName(const wchar_t* name)
 
 // What an uninstall that kept the player's things leaves behind: nothing but kept names, and at least one of the
 // two settings files (install always writes both). Setup takes such a folder for an earlier Battle Lab, so installing
-// again goes back into it and finds the saves (board bug-reinstall-nests-kept-folder). A folder holding only
+// again goes back into it and finds the saves. A folder holding only
 // "Screenshots" or only a save is not enough: that could be anyone's.
 static BOOL OnlyGameFolder(const wchar_t* dir);
 static BOOL LeftByUninstall(const wchar_t* dir)
@@ -721,6 +761,7 @@ static int DeleteContents(const wchar_t* dir, BOOL top, BOOL keep, const wchar_t
 		wchar_t p[MAX_PATH];
 		if (!PathPrintf(p, MAX_PATH, L"%s\\%s", dir, fd.cFileName)) { failed++; continue; }
 		if (spare && !_wcsicmp(p, spare)) continue;
+		if (top == 1 && !_wcsicmp(fd.cFileName, MAINT_EXE)) continue;   // goes last: RemoveInstallFiles
 		BOOL link = (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && IsReparseTagNameSurrogate(fd.dwReserved0);
 		if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && link) {
 			// A junction or folder link: remove the link itself, never what it points to.
@@ -795,12 +836,18 @@ static BOOL FolderHasThings(const wchar_t* dir)
 }
 
 // Uninstall's file removal: only in a folder that is Battle Lab's (or is already empty). *foreign = refused,
-// nothing touched. Returns how many entries couldn't go.
+// nothing touched. Returns how many entries couldn't go. Setup's own copy there goes last, and stays while anything
+// else couldn't go: the Apps entry starts it, so the player can run the uninstall again.
 static int RemoveInstallFiles(const wchar_t* dir, BOOL keep, const wchar_t* spare, BOOL* foreign)
 {
 	*foreign = FALSE;
-	if (FolderHasThings(dir) && !BattleLabFolder(dir)) { *foreign = TRUE; return 0; }
+	if (FolderHasThings(dir) && !BattleLabFolder(dir) && !FileIn(dir, MAINT_EXE)) { *foreign = TRUE; return 0; }
 	int failed = DeleteContents(dir, 1, keep, spare);
+	wchar_t maint[MAX_PATH];
+	if (!failed && FileIn(dir, MAINT_EXE) && PathPrintf(maint, MAX_PATH, L"%s\\" MAINT_EXE, dir) && !(spare && !_wcsicmp(maint, spare))) {
+		SetFileAttributesW(maint, FILE_ATTRIBUTE_NORMAL);
+		if (!DeleteFileW(maint)) failed++;
+	}
 	if (!failed && !g_keptFiles) RemoveDirectoryW(dir);
 	return failed;
 }
@@ -833,7 +880,7 @@ static BOOL RemoveShortcut(REFKNOWNFOLDERID where, const wchar_t* dest)
 	return target[0] && !_wcsicmp(target, want) && DeleteFileW(lnk);
 }
 
-// Board bug-wine-menu-entry-left: under Wine a shortcut also makes a Linux menu entry (winemenubuilder writes
+// Under Wine a shortcut also makes a Linux menu entry (winemenubuilder writes
 // <XDG_DATA_HOME or ~/.local/share>/applications/wine/Programs/Battle Lab.desktop for the Start-menu one, and
 // ~/Desktop/Battle Lab.desktop for the desktop one). Windows' shortcut going doesn't take it along, so the Linux menu
 // kept an entry that started nothing. Removed with its shortcut, and only a file that is Wine's entry for a
@@ -892,7 +939,7 @@ static int RemoveWineEntries(int which)
 
 // ---------------------------------------------------------------- Windows Firewall
 // Online play: an inbound allow rule for this install's own gamemd.exe, so Windows doesn't interrupt the first online
-// game with its prompt (the user's decision on board mp-zt-package; setup.ps1 -Apply does the same for the dev copy).
+// game with its prompt (setup.ps1 -Apply does the same for the dev copy).
 // Looking needs no admin rights. A change goes through Windows' own firewall object, started elevated (COM elevation):
 // one Windows confirmation, and no program, script or command line of ours ever runs as admin. Declined or failed:
 // the install carries on, and Windows' prompt at the first online game is the fallback.
@@ -1122,7 +1169,7 @@ static BOOL RunPython(const wchar_t* args, HANDLE* proc, HANDLE* out)
 }
 
 // Runs "check" synchronously: "" = usable, else the reason in `why`.
-// Board bug-installer-trailing-backslash: a folder typed or pasted as "E:\Games\Red Alert II\" (or with Explorer's
+// A folder typed or pasted as "E:\Games\Red Alert II\" (or with Explorer's
 // "Copy as path" quotes, or spaces around it) was refused, or ran together with the next argument on the Python command
 // line ("...\" turns the closing quote into an escaped one). Every read of the two folder boxes goes through FieldPath:
 // quotes and spaces around it and trailing \ or / go, a drive root keeps its \ ("C:\").
@@ -1136,10 +1183,35 @@ static void TrimPath(wchar_t* p)
 	while (n && iswspace(p[n - 1])) p[--n] = 0;
 	while (n > 1 && (p[n - 1] == L'\\' || p[n - 1] == L'/') && !(n == 3 && p[1] == L':')) p[--n] = 0;
 	if (n == 2 && p[1] == L':') { p[2] = L'\\'; p[3] = 0; }   // "C:" alone means C's current folder: make it the root
-	// Under Wine a folder copied from a Linux file manager is "/home/player/..." (board bug-wine-setup-game-not-found):
+	// Under Wine a folder copied from a Linux file manager is "/home/player/...":
 	// Wine's Z: drive is the Linux root, so it becomes "Z:\home\player\...".
-	wchar_t z[MAX_PATH];
+	wchar_t z[MAX_PATH], home[MAX_PATH];
 	if (p[0] == L'/' && UnderWine() && LinuxToWine(p, z, MAX_PATH)) wcscpy_s(p, MAX_PATH, z);
+	// "~" and "~/Games" are the Linux home folder there.
+	else if (p[0] == L'~' && (!p[1] || p[1] == L'/' || p[1] == L'\\') && UnderWine() && WineHome(home) && PathPrintf(z, MAX_PATH, L"%s%s", home, p + 1)) {
+		for (wchar_t* c = z; *c; c++) if (*c == L'/') *c = L'\\';
+		wcscpy_s(p, MAX_PATH, z);
+	}
+}
+
+// The install folder must be a full path, "C:\..." or "\\PC\share...": anything else would go by the folder Setup
+// happens to run in, and the Apps entry and the shortcuts would hold it as typed. FALSE when it isn't one; else it is
+// put in its plain form ("C:/Games/x/../y" = "C:\Games\y").
+static BOOL FullDest(wchar_t* p)
+{
+#define SEP(c) ((c) == L'\\' || (c) == L'/')
+	BOOL full = ((p[0] >= L'A' && p[0] <= L'Z') || (p[0] >= L'a' && p[0] <= L'z')) && p[1] == L':' && SEP(p[2]);
+	if (SEP(p[0]) && SEP(p[1]) && p[2] && !SEP(p[2]) && p[2] != L'?' && p[2] != L'.') {
+		size_t i = 2;
+		while (p[i] && !SEP(p[i])) i++;
+		full = p[i] && p[i + 1] && !SEP(p[i + 1]);
+	}
+#undef SEP
+	wchar_t plain[MAX_PATH];
+	DWORD n = full ? GetFullPathNameW(p, MAX_PATH, plain, NULL) : 0;
+	if (!n || n >= MAX_PATH) return FALSE;
+	wcscpy_s(p, MAX_PATH, plain);
+	return TRUE;
 }
 
 static void FieldPath(int id, wchar_t* out)
@@ -1238,7 +1310,7 @@ static BOOL HasGame(const wchar_t* dir)
 }
 
 // One registry view: view is KEY_WOW64_32KEY or KEY_WOW64_64KEY. Those are RegOpenKeyEx access bits; RegGetValue's own
-// flags ignore them, so the key is opened in that view first (board bug-installer-registry-view-flags: both reads used
+// flags ignore them, so the key is opened in that view first (both reads used
 // to see the 32-bit view, and this 32-bit setup never found a 64-bit-only entry).
 static BOOL RegStringView(HKEY root, const wchar_t* key, const wchar_t* value, wchar_t* out, DWORD size, REGSAM view)
 {
@@ -1305,8 +1377,8 @@ static BOOL FindSteam(wchar_t* out)
 	return RegString(HKEY_CURRENT_USER, L"Software\\Valve\\Steam", L"SteamPath", steam, MAX_PATH) && SteamLibraries(steam, out);
 }
 
-// Under Wine the player's Steam is usually the Linux one, which the Wine prefix's registry knows nothing about
-// (board bug-wine-setup-game-not-found): its usual folders in the Linux home (native, Flatpak, Snap).
+// Under Wine the player's Steam is usually the Linux one, which the Wine prefix's registry knows nothing about:
+//its usual folders in the Linux home (native, Flatpak, Snap).
 static BOOL FindLinuxSteam(wchar_t* out)
 {
 	wchar_t home[MAX_PATH], steam[MAX_PATH];
@@ -1351,7 +1423,7 @@ static BOOL FindGame(wchar_t* out)
 	return FALSE;
 }
 
-// Where Windows' folder picker opens for a folder box's text (board bug-setup-browse-opens-elsewhere): that folder, or
+// Where Windows' folder picker opens for a folder box's text: that folder, or
 // the nearest folder above it that exists, so it doesn't open wherever Windows last was. With `up`, a last part
 // "Battle Lab" is left out first: Browse on the Battle Lab box adds that again to the folder picked. FALSE (out empty)
 // when nothing on the way exists, a drive that isn't there say: then Windows chooses.
@@ -1401,7 +1473,7 @@ static BOOL BrowseFolder(const wchar_t* title, const wchar_t* start, BOOL up, wc
 	return ok;
 }
 
-// The folder page's "Free space: C: 120 GB, D: 850 GB" line (board s5mdmdwx1vdwwx6a0m2u): every fixed or removable drive
+// The folder page's "Free space: C: 120 GB, D: 850 GB" line: every fixed or removable drive
 // that answers, in whole GB rounded down, "(not enough)" under the 2 GB the copy needs. --render shows made-up drives,
 // so the pictures are the same on every PC and show no one's disks.
 #define DEST_NEED_GB 2
@@ -1560,13 +1632,19 @@ static void ShowPage(int page)
 		SetWindowTextW(Ctl(ID_DESTDRIVES), drives);
 	}
 	BOOL const gone = g_mode == M_UNINSTALL;
-	SetWindowTextW(Ctl(ID_FWNOTE), page != P_DONE || g_error[0] || g_fwResult == FWR_NONE ? L""
+	const wchar_t* fw = page != P_DONE || g_error[0] || g_fwResult == FWR_NONE ? L""
 		: g_fwResult == FWR_OK ? (gone ? Tr(L"Its Windows Firewall rule is gone too.") : Tr(L"Windows Firewall lets friends reach your games."))
 		: gone ? Tr(L"Its Windows Firewall rule is still there. You can delete it in Windows Defender Firewall, under Inbound Rules.")
-		: Tr(L"Windows Firewall wasn't changed. If Windows asks the first time you play online, click Allow. To be asked by Setup again, run Repair."));
+		: Tr(L"Windows Firewall wasn't changed. If Windows asks the first time you play online, click Allow. To be asked by Setup again, run Repair.");
+	if (page == P_DONE && !g_error[0] && !gone && g_warn[0]) {   // finished, but without something: the install step's WARN lines
+		wchar_t note[1600];
+		_snwprintf_s(note, 1600, _TRUNCATE, L"%s%s%s\n%s", fw, fw[0] ? L"\n\n" : L"", Tr(L"Not everything could be set up:"), g_warn);
+		SetWindowTextW(Ctl(ID_FWNOTE), note);
+	}
+	else SetWindowTextW(Ctl(ID_FWNOTE), fw);
 	for (int i = 0; i < (int)(sizeof k_members / sizeof k_members[0]); i++)
 		ShowWindow(Ctl(k_members[i].id), k_members[i].page == page ? SW_SHOW : SW_HIDE);
-	// A fresh install that stopped (nothing installed) offers Back to the folder page (board bug-installer-trailing-backslash)
+	// A fresh install that stopped (nothing installed) offers Back to the folder page
 	BOOL const retry = page == P_DONE && g_mode == M_INSTALL && g_error[0] && !g_installed;
 	ShowWindow(Ctl(ID_BACK), (page > P_WELCOME && page < P_INSTALL && g_mode == M_INSTALL) || (page == P_GAME && g_mode == M_REPAIR) || retry ? SW_SHOW : SW_HIDE);
 	ShowWindow(Ctl(ID_CANCEL), page < P_INSTALL || page == P_MAINT ? SW_SHOW : SW_HIDE);
@@ -1592,10 +1670,8 @@ static void StartInstall(void)
 	wchar_t qgame[MAX_PATH + 4], qdest[MAX_PATH + 4], qpay[MAX_PATH + 4];
 	FieldPath(ID_GAMEPATH, game);
 	FieldPath(ID_DESTPATH, dest);
-	if (GameRunning(dest)) {
-		MessageBoxW(g_wnd, Tr(L"Battle Lab is running from that folder. Close it first, then try again."), TITLE, MB_ICONINFORMATION);
-		return;
-	}
+	const wchar_t* running = CloseFirst(dest, FALSE);
+	if (running) { MessageBoxW(g_wnd, running, TITLE, MB_ICONINFORMATION); return; }
 	const wchar_t* preset = SendMessageW(Ctl(ID_CLASSIC), BM_GETCHECK, 0, 0) == BST_CHECKED ? L"classic"
 		: SendMessageW(Ctl(ID_MODERN), BM_GETCHECK, 0, 0) == BST_CHECKED ? L"modern" : L"hybrid";
 	int w = GetSystemMetrics(SM_CXSCREEN), h = GetSystemMetrics(SM_CYSCREEN);
@@ -1606,6 +1682,7 @@ static void StartInstall(void)
 		swprintf_s(args, 3 * MAX_PATH + 128, L"--game \"%s\" --dest \"%s\" --payload \"%s\" --preset %s --screen %dx%d",
 			ArgPath(game, qgame, MAX_PATH + 4), ArgPath(dest, qdest, MAX_PATH + 4), ArgPath(g_payload, qpay, MAX_PATH + 4), preset, w, h);
 	HANDLE proc, out;
+	g_warn[0] = 0;
 	ShowPage(P_INSTALL);
 	if (!RunPython(args, &proc, &out)) {
 		TrF(g_error, 600, L"Setup couldn't start its install step. Try again, or download the installer again.");
@@ -1623,10 +1700,8 @@ static void StartInstall(void)
 
 static void StartUninstall(void)
 {
-	if (GameRunning(g_inst)) {
-		MessageBoxW(g_wnd, Tr(L"Battle Lab is running. Close it first, then try again."), TITLE, MB_ICONINFORMATION);
-		return;
-	}
+	const wchar_t* running = CloseFirst(g_inst, TRUE);
+	if (running) { MessageBoxW(g_wnd, running, TITLE, MB_ICONINFORMATION); return; }
 	BOOL wipe = SendMessageW(Ctl(ID_WIPE), BM_GETCHECK, 0, 0) == BST_CHECKED;
 	if (wipe && MessageBoxW(g_wnd, Tr(L"Also delete your saved games, settings and online identity? Your friends would have to add you again. This can't be undone."),
 			TITLE, MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) != IDYES)
@@ -1647,8 +1722,16 @@ static void MaintenanceNext(void)
 	g_mode = M_REPAIR;
 	SetWindowTextW(Ctl(ID_DESTPATH), g_inst);
 	SetWindowTextW(Ctl(ID_GAMEPATH), g_instGame);
-	wchar_t why[600];
+	wchar_t why[600], copy[MAX_PATH];
+	g_fromCopy = FALSE;
 	if (g_instGame[0] && CheckGame(g_instGame, why, 600)) StartInstall();
+	// An update whose original game is gone (uninstalled, its drive unplugged) runs from Battle Lab's own copy of it,
+	// so the player isn't left on a version friends can't join. The registered game folder stays the original's.
+	else if (g_update && PathPrintf(copy, MAX_PATH, L"%s\\" GAME_DIR, g_inst) && CheckGame(copy, why, 600)) {
+		g_fromCopy = TRUE;
+		SetWindowTextW(Ctl(ID_GAMEPATH), copy);
+		StartInstall();
+	}
 	else {
 		wchar_t found[MAX_PATH] = L"";
 		g_notFound = g_noDetect || !FindGame(found);
@@ -1667,6 +1750,10 @@ static void OnLine(wchar_t* line)
 		SendMessageW(Ctl(ID_PROGRESS), PBM_SETPOS, total ? (WPARAM)(done * 1000 / total) : 0, 0);
 	}
 	else if (wcsncmp(line, L"ERROR ", 6) == 0) wcsncpy_s(g_error, 600, TrLine(line + 6, buf, 1024), _TRUNCATE);   // a long reason is cut, never a crash
+	else if (wcsncmp(line, L"WARN ", 5) == 0) {   // the install finished without something: say what on the Done page
+		const wchar_t* w = TrLine(line + 5, buf, 1024);
+		if (!wcsstr(g_warn, w) && wcslen(g_warn) + wcslen(w) + 2 < sizeof g_warn / sizeof g_warn[0]) { wcscat_s(g_warn, 1000, w); wcscat_s(g_warn, 1000, L"\n"); }
+	}
 	else if (wcscmp(line, L"DONE") == 0) g_installed = TRUE;
 	free(line);
 }
@@ -1908,7 +1995,7 @@ static void DrawAll(HDC mem)
 
 static void RenderAll(const wchar_t* dir)
 {
-	enum { V_FOUND = 1, V_WRONG, V_LINUX, V_REMOVE, V_FAILED, V_SAVES, V_SETTINGS, V_NOTE };   // variants of a page
+	enum { V_FOUND = 1, V_WRONG, V_LINUX, V_REMOVE, V_FAILED, V_SAVES, V_SETTINGS, V_NOTE, V_WARN };   // variants of a page
 	static const struct { const wchar_t* name; int page, mode, variant; } k[] = {
 		{ L"setup-welcome", P_WELCOME, M_INSTALL }, { L"setup-game", P_GAME, M_INSTALL }, { L"setup-dest", P_DEST, M_INSTALL },
 		{ L"setup-controls", P_CONTROLS, M_INSTALL }, { L"setup-shortcuts", P_SHORTCUTS, M_INSTALL },
@@ -1917,7 +2004,7 @@ static void RenderAll(const wchar_t* dir)
 		{ L"setup-game-found", P_GAME, M_INSTALL, V_FOUND }, { L"setup-game-wrong", P_GAME, M_REPAIR, V_WRONG }, { L"setup-game-linux", P_GAME, M_INSTALL, V_LINUX },
 		{ L"setup-dest-note", P_DEST, M_INSTALL, V_NOTE }, { L"setup-maint-remove", P_MAINT, M_INSTALL, V_REMOVE }, { L"setup-updated", P_DONE, M_REPAIR },
 		{ L"setup-failed", P_DONE, M_INSTALL, V_FAILED }, { L"setup-removed-saves", P_DONE, M_UNINSTALL, V_SAVES },
-		{ L"setup-removed-settings", P_DONE, M_UNINSTALL, V_SETTINGS },
+		{ L"setup-removed-settings", P_DONE, M_UNINSTALL, V_SETTINGS }, { L"setup-done-warn", P_DONE, M_INSTALL, V_WARN },
 	};
 	SkinLintStart(dir);
 	g_fakeDrives = TRUE;
@@ -1932,6 +2019,14 @@ static void RenderAll(const wchar_t* dir)
 		g_keptFiles = v == V_SAVES || v == V_SETTINGS;
 		g_keptSaves = v == V_SAVES;
 		g_error[0] = 0;
+		g_warn[0] = 0;
+		if (v == V_WARN) {   // the two longest warnings, as OnLine collects them
+			_snwprintf_s(g_warn, 1000, _TRUNCATE, L"%s\n", TrLine(L"A game file (thememd.ini) wasn't found, so Battle Lab's changes to it are missing. Repair or reinstall the game, then run Repair in the launcher.", buf, 600));
+			wcscat_s(g_warn, 1000, TrLine(L"Setup couldn't read the game's default keys. Battle Lab's default keys are added the next time you run Repair.", buf, 600));
+			wcscat_s(g_warn, 1000, L"\n");
+			wcscat_s(g_warn, 1000, TrLine(L"Restore Defaults on the Keyboard page won't work, because Setup couldn't read the game's default keys.", buf, 600));
+			wcscat_s(g_warn, 1000, L"\n");
+		}
 		if (v == V_FAILED) TrF(g_error, 600, L"The install step stopped unexpectedly and nothing was installed. Run Setup again; if it stops again, download the installer again.");
 		SendMessageW(Ctl(ID_REPAIR), BM_SETCHECK, v != V_REMOVE, 0);
 		SendMessageW(Ctl(ID_UNINSTALL), BM_SETCHECK, v == V_REMOVE, 0);
@@ -2055,8 +2150,10 @@ static LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 			else if (g_page == P_DEST) {
 				wchar_t dest[MAX_PATH];
 				FieldPath(ID_DESTPATH, dest);
+				BOOL full = FullDest(dest);
 				SetWindowTextW(Ctl(ID_DESTPATH), dest);   // the trimmed path is the one shown and installed to
 				if (!dest[0]) { SetWindowTextW(Ctl(ID_DESTNOTE), Tr(L"Pick a folder for Battle Lab.")); break; }
+				if (!full) { SetWindowTextW(Ctl(ID_DESTNOTE), Tr(L"Type the whole path, with its drive, such as C:\\Games\\Battle Lab.")); break; }
 				// Battle Lab's own files sit a few folders deep inside it: leave them room under Windows' 260-character limit
 				if (wcslen(dest) > DEST_MAX) { SetWindowTextW(Ctl(ID_DESTNOTE), DEST_TOO_LONG); break; }
 				if (DestNeedsOwnFolder(dest)) {
@@ -2130,7 +2227,7 @@ static LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		FieldPath(ID_GAMEPATH, game);
 		if (g_mode == M_INSTALL && SendMessageW(Ctl(ID_DESKTOP), BM_GETCHECK, 0, 0) == BST_CHECKED) MakeShortcut(&FOLDERID_Desktop, dest);
 		if (g_mode == M_INSTALL && SendMessageW(Ctl(ID_STARTMENU), BM_GETCHECK, 0, 0) == BST_CHECKED) MakeShortcut(&FOLDERID_Programs, dest);
-		RegisterInstall(dest, game);
+		RegisterInstall(dest, g_fromCopy ? g_instGame : game);   // an update from the copy keeps the original's folder
 		// Explorer caches icons by path, so an update that brings a new Battlelab icon kept showing the old one
 		// on existing shortcuts and the Start menu. Tell the shell Battle Lab.exe changed, then flush the cache.
 		wchar_t exe[MAX_PATH];
@@ -2153,7 +2250,7 @@ static LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		if (g_mode == M_UNINSTALL) {
 			if (wp && !g_error[0]) TrF(g_error, 600, L"The uninstall stopped unexpectedly. Run it again from Settings > Apps.");
 		} else if (!(wp == 0 && g_installed) && !g_error[0]) {
-			if (g_mode == M_REPAIR)   // an update or repair that stopped half way (ticket bug-update-half-done-says-up-to-date)
+			if (g_mode == M_REPAIR)   // an update or repair that stopped half way
 				TrF(g_error, 600, L"The update stopped unexpectedly, so Battle Lab may be only partly updated. Run Repair from \"Repair or Uninstall.exe\" in your Battle Lab folder (or Settings > Apps) to finish it.");
 			else
 				TrF(g_error, 600, L"The install step stopped unexpectedly and nothing was installed. Run Setup again; if it stops again, download the installer again.");
@@ -2170,6 +2267,30 @@ static LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		return 0;
 	}
 	return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+// Our temp copy (g_selfDelete): a hidden cmd deletes it once this process has exited, then its folder when that is one
+// of ours in %TEMP% (rmdir without /s: only ever an empty folder).
+// cmd expands %NAME% even inside quotes: a path with % in it is never handed to it (the copy then stays in %TEMP%, a
+// small leftover, rather than cmd deleting some other file).
+static void SelfDeleteLater(void)
+{
+	if (g_self != INVALID_HANDLE_VALUE) { CloseHandle(g_self); g_self = INVALID_HANDLE_VALUE; }
+	if (!g_selfDelete[0] || wcschr(g_selfDelete, L'%')) return;
+	wchar_t sys[MAX_PATH], dir[MAX_PATH], rm[MAX_PATH + 16] = L"", cmd[3 * MAX_PATH + 128];
+	GetSystemDirectoryW(sys, MAX_PATH);
+	if (OurTempFolder(g_selfDelete, dir)) PathPrintf(rm, MAX_PATH + 16, L" & rmdir \"%s\"", dir);
+	swprintf_s(cmd, 3 * MAX_PATH + 128, L"\"%s\\cmd.exe\" /c ping -n 3 127.0.0.1 >nul & del /f /q \"%s\"%s", sys, g_selfDelete, rm);
+	STARTUPINFOW si = { sizeof si };
+	PROCESS_INFORMATION pi;
+	if (CreateProcessW(NULL, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) { CloseHandle(pi.hProcess); CloseHandle(pi.hThread); }
+}
+
+// A setup that stops before its window (a refused update, a wrong copy): its temp copy goes too.
+static int SetupStops(int code)
+{
+	SelfDeleteLater();
+	return code;
 }
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdLine, int show)
@@ -2219,8 +2340,16 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdLine, int show)
 			Say(line, MB_ICONINFORMATION);
 			return 0;
 		}
-		// --selftest-find-linux (test mode): "FIND <folder>" or "FIND none", the Linux Steam search alone
-		// (board bug-wine-setup-game-not-found).
+		// --selftest-running DIR install|uninstall (test mode): "RUNNING <what Setup asks the player to close first>" or
+		// "RUNNING none", the check StartInstall and StartUninstall make.
+		if (i + 2 < argc && wcscmp(argv[i], L"--selftest-running") == 0 && TestMode()) {
+			const wchar_t* t = CloseFirst(argv[i + 1], wcscmp(argv[i + 2], L"uninstall") == 0);
+			wchar_t line[300];
+			swprintf_s(line, 300, L"RUNNING %s", t ? t : L"none");
+			Say(line, MB_ICONINFORMATION);
+			return 0;
+		}
+		// --selftest-find-linux (test mode): "FIND <folder>" or "FIND none", the Linux Steam search alone.
 		if (wcscmp(argv[i], L"--selftest-find-linux") == 0 && GetEnvironmentVariableW(L"YRQOL_TEST_OFFSCREEN", off, 4)) {
 			wchar_t found[MAX_PATH], line[MAX_PATH + 8];
 			swprintf_s(line, MAX_PATH + 8, L"FIND %s", FindLinuxSteam(found) ? found : L"none");
@@ -2228,7 +2357,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdLine, int show)
 			return 0;
 		}
 		// --selftest-wine-menu (test mode): removes Wine's Linux menu entries as uninstall does after both shortcuts went,
-		// prints "WINE removed=N" (board bug-wine-menu-entry-left).
+		// prints "WINE removed=N".
 		if (wcscmp(argv[i], L"--selftest-wine-menu") == 0 && GetEnvironmentVariableW(L"YRQOL_TEST_OFFSCREEN", off, 4)) {
 			wchar_t line[40];
 			swprintf_s(line, 40, L"WINE removed=%d", RemoveWineEntries(3));
@@ -2236,7 +2365,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdLine, int show)
 			return 0;
 		}
 		// --selftest-reg-views (test mode): "VIEWS [<32-bit view>] [<64-bit view>]", HKLM's ProgramFilesDir read in each
-		// registry view alone, as the game search reads its keys (board bug-installer-registry-view-flags).
+		// registry view alone, as the game search reads its keys.
 		if (wcscmp(argv[i], L"--selftest-reg-views") == 0 && GetEnvironmentVariableW(L"YRQOL_TEST_OFFSCREEN", off, 4)) {
 			wchar_t a[MAX_PATH] = L"", b[MAX_PATH] = L"", line[2 * MAX_PATH + 16];
 			const wchar_t* key = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion";
@@ -2247,9 +2376,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdLine, int show)
 			return 0;
 		}
 		// --selftest-target REGISTERED DIR (test mode; DIR "" = no --dir): "TARGET ok|gone|other", what a repair, update or
-		// uninstall started with --dir DIR does when the registry names REGISTERED (board bug-uninstall-acts-on-registered-folder).
+		// uninstall started with --dir DIR does when the registry names REGISTERED.
 		if (i + 2 < argc && wcscmp(argv[i], L"--selftest-target") == 0 && GetEnvironmentVariableW(L"YRQOL_TEST_OFFSCREEN", off, 4)) {
-			int t = MaintTarget(argv[i + 1], FileThere(argv[i + 1], L"Battle Lab.exe"), argv[i + 2]);
+			int t = MaintTarget(argv[i + 1], InstallThere(argv[i + 1]), argv[i + 2]);
 			Say(t == MT_OK ? L"TARGET ok" : t == MT_GONE ? L"TARGET gone" : L"TARGET other", MB_ICONINFORMATION);
 			return 0;
 		}
@@ -2258,7 +2387,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdLine, int show)
 			return 0;
 		}
 		// --selftest-drives real|fake (test mode): "DRIVES <the folder page's free-space line>", this PC's drives or
-		// --render's made-up ones (board s5mdmdwx1vdwwx6a0m2u).
+		// --render's made-up ones.
 		if (i + 1 < argc && wcscmp(argv[i], L"--selftest-drives") == 0 && TestMode()) {
 			wchar_t drives[700], line[720];
 			g_fakeDrives = wcscmp(argv[i + 1], L"fake") == 0;
@@ -2276,7 +2405,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdLine, int show)
 			Say(line, MB_ICONINFORMATION);
 			return 0;
 		}
-		// --selftest-browse TEXT [up] (board bug-setup-browse-opens-elsewhere): "BROWSE [<the folder the picker opens at>]".
+		// --selftest-browse TEXT [up]: "BROWSE [<the folder the picker opens at>]".
 		if (i + 1 < argc && wcscmp(argv[i], L"--selftest-browse") == 0 && GetEnvironmentVariableW(L"YRQOL_TEST_OFFSCREEN", off, 4)) {
 			wchar_t at[MAX_PATH], line[MAX_PATH + 16];
 			BrowseStart(argv[i + 1], i + 2 < argc && wcscmp(argv[i + 2], L"up") == 0, at);
@@ -2284,7 +2413,17 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdLine, int show)
 			Say(line, MB_ICONINFORMATION);
 			return 0;
 		}
-		// --selftest-path TEXT (board bug-installer-trailing-backslash): "PATH [<TEXT as a folder box gives it>] ARGS <n>
+		// --selftest-fulldest TEXT (test mode): "FULL [<the folder Battle Lab would go into>]" or "FULL refused".
+		if (i + 1 < argc && wcscmp(argv[i], L"--selftest-fulldest") == 0 && TestMode()) {
+			wchar_t p[MAX_PATH], line[MAX_PATH + 16];
+			wcsncpy_s(p, MAX_PATH, argv[i + 1], _TRUNCATE);
+			TrimPath(p);
+			if (FullDest(p)) swprintf_s(line, MAX_PATH + 16, L"FULL [%s]", p);
+			else wcscpy_s(line, MAX_PATH + 16, L"FULL refused");
+			Say(line, MB_ICONINFORMATION);
+			return 0;
+		}
+		// --selftest-path TEXT: "PATH [<TEXT as a folder box gives it>] ARGS <n>
 		// [<--game's value>]", the trimmed path put on a command line as StartInstall does and parsed back.
 		if (i + 1 < argc && wcscmp(argv[i], L"--selftest-path") == 0 && GetEnvironmentVariableW(L"YRQOL_TEST_OFFSCREEN", off, 4)) {
 			wchar_t p[MAX_PATH], q[MAX_PATH + 4], cl[2 * MAX_PATH + 64], line[3 * MAX_PATH + 64];
@@ -2302,10 +2441,18 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdLine, int show)
 	(void)cmdLine;
 	if (!maint) g_now = FALSE;   // --now only means something with --maintenance / --uninstall / --update
 	wchar_t self[MAX_PATH];
-	if (!SelfPath(self) && !renderDir) {
+	BOOL haveSelf = SelfPath(self);
+	if (!haveSelf && !renderDir) {
 		Say(Tr(L"Setup can't run from a folder with a path this long. Move it to a shorter folder (your Downloads folder, say) and run it again."), MB_ICONERROR);
 		return 1;
 	}
+	// --from-temp is believed only for a file in one of our own folders right in %TEMP% (BattleLab-Update- /
+	// BattleLabMaintenance- + 16 hex): started with it from anywhere else (the Battle Lab folder itself, say), the
+	// setup behaves as without it, so it never deletes 'Repair or Uninstall.exe' at the end. Settled here, before the
+	// first refusal, so a refused update (wrong checksum, wrong copy) removes its temp copy too.
+	wchar_t tempDir[MAX_PATH];
+	if (fromTemp && (!haveSelf || !OurTempFolder(self, tempDir))) fromTemp = FALSE;
+	if (fromTemp) wcscpy_s(g_selfDelete, MAX_PATH, self);
 	if (!renderDir) {
 		// Before anything else, and before waiting for the launcher: this exe, opened with writers and renames locked
 		// out until Setup ends, hashed through that handle. Everything later reads it through g_self, never by path. A
@@ -2318,12 +2465,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdLine, int show)
 			Say(Tr(L"This setup file isn't the one Battle Lab downloaded and checked: it was changed or replaced after the check, "
 				L"so Setup stopped. Nothing was installed or changed.\n\nOpen Battle Lab and update again, or download the setup "
 				L"again from the Battle Lab page."), MB_ICONERROR);
-			return 1;
+			return SetupStops(1);
 		}
 		if (!hashed && !ready) {
 			Say(Tr(L"Setup couldn't read its own file (another program may be writing to it). Close that program and run Setup "
 				L"again, or download the installer again."), MB_ICONERROR);
-			return 1;
+			return SetupStops(1);
 		}
 		if (!hashed && g_self != INVALID_HANDLE_VALUE) { CloseHandle(g_self); g_self = INVALID_HANDLE_VALUE; }   // --payload-dir only
 	}
@@ -2337,7 +2484,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdLine, int show)
 	if (maint && target == MT_GONE) {
 		MessageBoxW(NULL, Tr(L"Battle Lab isn't installed any more, so there is nothing to repair or remove."), TITLE, MB_ICONINFORMATION);
 		UnregisterInstall();   // a leftover Settings > Apps entry
-		return 0;
+		return SetupStops(0);
 	}
 	if (maint && target == MT_OTHER) {
 		// a copy other than the registered one: never touch the registered install, nor unregister it
@@ -2356,17 +2503,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdLine, int show)
 		else
 			TrF(t, 3 * MAX_PATH + 600, L"This copy of Battle Lab (in %s) isn't the one Battle Lab Setup installed, so nothing was changed.\n\n%s", g_dirArg, what);
 		MessageBoxW(NULL, t, TITLE, MB_ICONINFORMATION);
-		return 0;
+		return SetupStops(0);
 	}
 	// Run from inside the Battle Lab folder: carry on from a temp copy, so the folder (and this file) can be replaced or
 	// removed. The copy is written from g_self (the bytes hashed above) as %TEMP%\BattleLabMaintenance-<random>\Repair or
 	// Uninstall.exe, in a folder made new that only this user can open, held open with writers locked out until it has
 	// started, and told this file's checksum (--sha256): it checks its own file against it like a launcher's update.
-	// --from-temp is believed only for a file in one of our own folders right in %TEMP% (BattleLab-Update- /
-	// BattleLabMaintenance- + 16 hex): started with it from anywhere else (the Battle Lab folder itself, say), the
-	// setup behaves as without it, so it never deletes 'Repair or Uninstall.exe' at the end.
-	wchar_t tempDir[MAX_PATH];
-	if (fromTemp && !OurTempFolder(self, tempDir)) fromTemp = FALSE;
 	size_t instLen = wcslen(g_inst);
 	if (!fromTemp && instLen && !_wcsnicmp(self, g_inst, instLen) && self[instLen] == L'\\' && g_self != INVALID_HANDLE_VALUE) {
 		wchar_t tmp[MAX_PATH], rnd[17], dir[MAX_PATH], copy[MAX_PATH], hex[65], cmd[3 * MAX_PATH + 170], dirq[MAX_PATH + 8];
@@ -2392,7 +2534,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdLine, int show)
 			}
 		}
 	}
-	if (fromTemp) wcscpy_s(g_selfDelete, MAX_PATH, self);
 	if (!ready) {
 		int u = UnpackPayload();
 		if (u == UNPACK_FOLDER) {
@@ -2401,11 +2542,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdLine, int show)
 			TrF(t, MAX_PATH + 400, L"Setup needs a new folder of its own in %s to unpack its files, and couldn't make one "
 				L"(a folder of that name may be there already). Nothing was installed or changed. Run Setup again.", tmp);
 			Say(t, MB_ICONERROR);
-			return 1;
+			return SetupStops(1);
 		}
 		if (u != UNPACK_OK) {
 			Say(Tr(L"This installer file is damaged or incomplete. Download it again."), MB_ICONERROR);
-			return 1;
+			return SetupStops(1);
 		}
 	}
 
@@ -2436,20 +2577,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdLine, int show)
 	if (g_tempDir[0]) DeleteTree(g_tempDir);
 	CoUninitialize();
 	if (g_self != INVALID_HANDLE_VALUE) { CloseHandle(g_self); g_self = INVALID_HANDLE_VALUE; }
-	if (g_selfDelete[0]) {
-		// Our temp copy: a hidden cmd deletes it once this process has exited, then its folder when that is one of
-		// ours in %TEMP% (rmdir without /s: only ever an empty folder).
-		// cmd expands %NAME% even inside quotes: a path with % in it is never handed to it (the copy then stays in
-		// %TEMP%, a small leftover, rather than cmd deleting some other file).
-		wchar_t sys[MAX_PATH], dir[MAX_PATH], rm[MAX_PATH + 16] = L"", cmd[3 * MAX_PATH + 128];
-		GetSystemDirectoryW(sys, MAX_PATH);
-		if (!wcschr(g_selfDelete, L'%')) {
-			if (OurTempFolder(g_selfDelete, dir)) PathPrintf(rm, MAX_PATH + 16, L" & rmdir \"%s\"", dir);
-			swprintf_s(cmd, 3 * MAX_PATH + 128, L"\"%s\\cmd.exe\" /c ping -n 3 127.0.0.1 >nul & del /f /q \"%s\"%s", sys, g_selfDelete, rm);
-			STARTUPINFOW si = { sizeof si };
-			PROCESS_INFORMATION pi;
-			if (CreateProcessW(NULL, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) { CloseHandle(pi.hProcess); CloseHandle(pi.hThread); }
-		}
-	}
+	SelfDeleteLater();
 	return 0;
 }

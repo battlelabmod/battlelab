@@ -1,5 +1,5 @@
 /*
- * ztbridge: carries tools/netpeer over ZeroTier for one-PC online tests (board ticket mp-zt-transport).
+ * ztbridge: carries tools/netpeer over ZeroTier for one-PC online tests.
  * It is a second ZeroTier identity running the same transport as our wsock32 (mod/engine/net/zt.c), so the game
  * and the netpeer meet on the ad-hoc network exactly as two friends' PCs would.
  *
@@ -16,19 +16,19 @@
  * Status lines on stdout ("zt: online ...", "zt: connected ...") go to the netpeer's log. The bridge says goodbye
  * and exits when its stdin closes (the netpeer ended or was killed) or after ttl-seconds.
  *
- * Version gate (board mp-zt-versiongate): the bridge's identity comes from the environment (netpeer sets it):
+ * Version gate: the bridge's identity comes from the environment (netpeer sets it):
  *   ZTB_GAMEDIR  game folder whose gameplay files are hashed (the game's own, so the identities match)
  *   ZTB_VERSION  Battle Lab version (netpeer: mod/VERSION, or --fake-version)
- *   ZTB_NAME     player name;  ZTB_TAMPER  a group (rules / art / ai / engine) to report as changed
- *   ZTB_PONG_DELAY  ms to wait before answering a ping (a slow link for ping tests, board mp-zt-ping)
+ *   ZTB_NAME     player name;  ZTB_TAMPER  a group (rules / art / ai / engine / hooks) to report as changed
+ *   ZTB_PONG_DELAY  ms to wait before answering a ping (a slow link for ping tests)
  *   ZTB_STATUS      ms between "zt: tick" status lines (data frames in / out, failed sends; netpeer --play sets 5000)
- *   ZTB_PRESENCE    friends (board mp-zt-codebox step 2): our status text ("Online", "Hosting: peer's Game (1/8)");
+ *   ZTB_PRESENCE    friends: our status text ("Online", "Hosting: peer's Game (1/8)");
  *                   a status starting with "Hosting" carries our invite code. ZTB_FRIEND_DIR = the friend's identity
  *                   folder (its node ID). Presence heard from any node prints as "zt: presence <name> | <status>"
- *                   (never the code) whenever it changes. A friend request carries the friend's token
- *                   (board mp-friendcode-token): ZTB_FRIEND_TOKEN, else ZTB_FRIEND_DIR\friend.token; "-" = none.
+ *                   (never the code) whenever it changes. A friend request carries the friend's token:
+ *                  ZTB_FRIEND_TOKEN, else ZTB_FRIEND_DIR\friend.token; "-" = none.
  *   ZTB_INJECT      an identity folder: once the host refused us, send that node a data frame of the room 15 times
- *                   (a refused player talking straight to a joiner, board bug-net-joiner-takes-data-from-anyone);
+ *                   (a refused player talking straight to a joiner);
  *                   a bridge that gets such a frame prints "zt: test: injected data delivered"
  *   ZTB_RELAY       port of a TCP relay on this PC: the node uses that instead of UDP (scripts/test-room-swap.py --relay)
  *   ZTB_REJOIN      1 (host): a host started again after a crash, whose first rejoin try fails (rejoin_retry below)
@@ -115,11 +115,11 @@ static int relay_open(void)
 	return 0;
 }
 
-/* ztbridge swap <identity-dir> <zt-port> <rooms> [quiet-s] (board bug-open-room-sends-fail-110): open that many Open
+/* ztbridge swap <identity-dir> <zt-port> <rooms> [quiet-s]: open that many Open
    rooms one after the other, each restarting the node under a new throwaway ID as Host Game does, and check that every room can
    send. A room that can't (no route, for as long as it is open) is one nobody can join. Exit code 0 = all could.
    Needs the internet, not the game; ~25 s per room. scripts/test-room-swap.py runs it.
-   Each stop's line says whether the node's TCP relay connection was open (board bug-libzt-stop-crash-tcp-relay). */
+   Each stop's line says whether the node's TCP relay connection was open. */
 static int swap_check(const char* dir, const char* port, int rooms, int quiet)
 {
 	SetErrorMode(SEM_NOGPFAULTERRORBOX);   /* a crash is an exit code, not a window */
@@ -159,8 +159,8 @@ static int swap_check(const char* dir, const char* port, int rooms, int quiet)
 	ExitProcess(bad ? 3 : 0);
 }
 
-/* ztbridge rejoin <dir> <zt-port> <again>: a host that crashed in an Open room comes back under the same throwaway ID
-   (board mp-streamer-mode-throwaway-id). again 0: host an Open room, keep its code in <dir>, end without a goodbye.
+/* ztbridge rejoin <dir> <zt-port> <again>: a host that crashed in an Open room comes back under the same throwaway ID.
+  Again 0: host an Open room, keep its code in <dir>, end without a goodbye.
    again 1: start idle, as the main menu does, take the room back and compare. No code is printed.
    scripts/test-room-swap.py --rejoin runs both. */
 static int wait_state(int want)
@@ -227,7 +227,7 @@ static int leave_check(const char* dir, const char* port)
 	ExitProcess(ok ? 0 : 3);
 }
 
-/* ZTB_REJOIN (board bug-rejoin-second-try-after-goodbye): as the game of a host that crashed in a match: it starts idle,
+/* ZTB_REJOIN: as the game of a host that crashed in a match: it starts idle,
    takes its room back, a player of the match calls, the try fails (the game closes its socket: goodbye) and the host
    tries once more. Do the players still call? scripts/test-host-restart.py --rejoin */
 static void rejoin_retry(void)
@@ -252,12 +252,22 @@ static void rejoin_retry(void)
 
 int main(int argc, char** argv)
 {
-	/* ztbridge ident <game-dir> [version]: print the version gate's identity text for that folder and exit
-	   (scripts/test-versiongate.py, board bug-gate-spawner-setup-vs-linux). */
+	/* ztbridge ident <game-dir> [version [hook-dlls]]: print the version gate's identity text for that folder and exit
+	   (scripts/test-versiongate.py). */
 	if (argc >= 3 && strcmp(argv[1], "ident") == 0) {
 		char id[ZT_IDENT_MAX];
-		zt_ident_build(argv[2], argc >= 4 ? argv[3] : "check", "check", NULL, id, sizeof id);
+		zt_ident_build(argv[2], argc >= 4 ? argv[3] : "check", "check", argc >= 5 ? argv[4] : NULL, NULL, id, sizeof id);
 		fputs(id, stdout);
+		return 0;
+	}
+	/* ztbridge identcmp <game-dir> <joiner-hook-dlls> <host-hook-dlls>: the gate's answer for two games on the same
+	   files started with those hook DLL lists ("-" = the standard list): "match", or "refused" and both texts. */
+	if (argc >= 5 && strcmp(argv[1], "identcmp") == 0) {
+		char j[ZT_IDENT_MAX], h[ZT_IDENT_MAX], jt[256] = { 0 }, ht[256] = { 0 };
+		zt_ident_build(argv[2], "check", "check", strcmp(argv[3], "-") ? argv[3] : NULL, NULL, j, sizeof j);
+		zt_ident_build(argv[2], "check", "check", strcmp(argv[4], "-") ? argv[4] : NULL, NULL, h, sizeof h);
+		if (zt_ident_compare(j, h, jt, sizeof jt, ht, sizeof ht) == 0) puts("match");
+		else printf("refused\njoiner: %s\nhost: %s\n", jt, ht);
 		return 0;
 	}
 	if (argc >= 5 && strcmp(argv[1], "swap") == 0) return swap_check(argv[2], argv[3], atoi(argv[4]), argc > 5 ? atoi(argv[5]) : 0);
@@ -281,7 +291,7 @@ int main(int argc, char** argv)
 		if (GetEnvironmentVariableA("ZTB_PONG_DELAY", d, sizeof d) > 0) cfg.pongDelayMs = atoi(d);
 		if (GetEnvironmentVariableA("ZTB_STATUS", d, sizeof d) > 0) cfg.statusMs = atoi(d);   /* "zt: tick" lines */
 	}
-	/* ZTB_DOOR=allow:SECS / deny:SECS (host): strangers wait at the door, each answered SECS later (mp-zt-host-approval) */
+	/* ZTB_DOOR=allow:SECS / deny:SECS (host): strangers wait at the door, each answered SECS later */
 	char door[32] = { 0 };
 	int doorAllow = 0;
 	DWORD doorMs = 0;
@@ -301,7 +311,7 @@ int main(int argc, char** argv)
 		/* no session: presence only */
 	} else if (strcmp(argv[5], "join-dir") == 0 && argc >= 8) {
 		char path[MAX_PATH], line[32] = { 0 };
-		/* Board mp-streamer-mode-throwaway-id: a host on an Open room runs under <dir>\room's identity (zt.c makes the
+		/* A host on an Open room runs under <dir>\room's identity (zt.c makes the
 		   empty folder before its Host Game returns, the identity follows once its node restarts: wait up to 40 s). */
 		snprintf(path, sizeof path, "%s\\room", argv[6]);
 		DWORD const ra = GetFileAttributesA(path);
@@ -345,17 +355,22 @@ int main(int argc, char** argv)
 	if (open) cfg.roomId = 1;
 	if (rejoin || open) cfg.host = 0;   /* idle, until rejoin_retry hosts / the friend is heard */
 	if (zt_start(&cfg) != 0) return 1;
-	/* ZTB_FRIENDSONLY=1 (host): only friends get in (board 7oa10x7ua7y2vc83a6le) */
+	/* ZTB_FRIENDSONLY=1 (host): only friends get in */
 	{ char pv[4] = { 0 }; if (GetEnvironmentVariableA("ZTB_FRIENDSONLY", pv, sizeof pv) > 0 && pv[0] == '1') zt_set_friends_only(1); }
 	{
-		char dir[MAX_PATH] = { 0 }, ver[32] = { 0 }, name[32] = { 0 }, tamper[16] = { 0 }, id[ZT_IDENT_MAX];
+		char dir[MAX_PATH] = { 0 }, ver[32] = { 0 }, name[32] = { 0 }, tamper[16] = { 0 }, hooks[128] = { 0 }, id[ZT_IDENT_MAX];
 		GetEnvironmentVariableA("ZTB_GAMEDIR", dir, sizeof dir);
 		GetEnvironmentVariableA("ZTB_VERSION", ver, sizeof ver);
 		GetEnvironmentVariableA("ZTB_NAME", name, sizeof name);
 		GetEnvironmentVariableA("ZTB_TAMPER", tamper, sizeof tamper);
-		zt_ident_build(dir, ver, name, tamper[0] ? tamper : NULL, id, sizeof id);
+		/* The hook DLLs the game under test loads (YRQOL_HOOK_DLLS, as for yrbot's fingerprint); unset = the game's
+		   standard list, phobos.dll (ModVersion.cpp StandardHookDlls). */
+		GetEnvironmentVariableA("YRQOL_HOOK_DLLS", hooks, sizeof hooks);
+		for (char* p = hooks; *p; p++) if (*p >= 'A' && *p <= 'Z') *p += 32;
+		zt_ident_build(dir, ver, name, hooks[0] ? hooks : NULL, tamper[0] ? tamper : NULL, id, sizeof id);
 		zt_set_ident(id);
-		logp("zt: identity Battle Lab %s%s%s", ver[0] ? ver : "?", tamper[0] ? ", changed group " : "", tamper);
+		logp("zt: identity Battle Lab %s%s%s%s%s", ver[0] ? ver : "?", tamper[0] ? ", changed group " : "", tamper,
+			hooks[0] ? ", hook DLLs " : "", hooks);
 	}
 	char presence[96] = { 0 }, friendDir[MAX_PATH] = { 0 }, myName[32] = { 0 }, lastHeard[256] = { 0 };
 	uint64_t friendNode = 0;
@@ -381,7 +396,7 @@ int main(int argc, char** argv)
 			hostReal = strtoull(line, NULL, 16);
 		}
 	}
-	/* The friend's token for our friend request (board mp-friendcode-token): ZTB_FRIEND_TOKEN, else the friend
+	/* The friend's token for our friend request: ZTB_FRIEND_TOKEN, else the friend
 	   folder's friend.token; ZTB_FRIEND_TOKEN=- sends none (netpeer --no-token: the drop case). */
 	char friendTok[ZT_FTOK_LEN + 1] = { 0 };
 	{
@@ -397,13 +412,14 @@ int main(int argc, char** argv)
 		if (friendNode && strcmp(presence, "Friend request") == 0) logp(friendTok[0] ? "zt: friend request carries their token" : "zt: friend request without a token");
 	}
 	/* ZTB_MATCH=1: everything we send counts as a match packet, as the game's in-match frames do (zt_match_activity;
-	   board bug-host-quit-others-dropped: a joiner whose match runs on when the host leaves) */
+	   A joiner whose match runs on when the host leaves) */
 	char mt[4] = { 0 };
 	int const inMatch = GetEnvironmentVariableA("ZTB_MATCH", mt, sizeof mt) > 0 && mt[0] == '1';
 	if (inMatch) logp("zt: bridge in match mode");
-	/* ZTB_INJECT=<identity dir> (board bug-net-joiner-takes-data-from-anyone): once the host has turned us away, send
-	   that node a data frame signed with the room's key once a second, 15 times, straight to it (zt_test_send_node):
-	   what a player who has the Room Code but was refused could do to a joiner whose node ID it knows. */
+	/* ZTB_INJECT=<identity dir>: once the host has turned us away, send
+	   that node a data frame of the room once a second, 15 times, straight to it (zt_test_send_node: signed with the
+	   code's key, as the joiner gives us no session key): what a player who has the Room Code but was refused could do
+	   to a joiner whose node ID it knows. */
 	uint64_t injectNode = 0;
 	int injected = 0;
 	DWORD injectAt = 0;
@@ -425,7 +441,7 @@ int main(int argc, char** argv)
 	CloseHandle(CreateThread(NULL, 0, watch_stdin, NULL, 0, NULL));
 	while ((!ttl || GetTickCount() - t0 < ttl) && !g_quit) {
 		if (rejoin) rejoin_retry();
-		{   /* board mp-streamer-mode-throwaway-id part 5: our request to an Open room's node was accepted; as the hub
+		{   /* Our request to an Open room's node was accepted; as the hub
 			   does, the friend is its real node from now on, and we tell it our status instead of a request */
 			uint64_t asked, real;
 			while (zt_accepted(&asked, &real)) {
@@ -482,7 +498,7 @@ int main(int argc, char** argv)
 			zt_send(ntohl(dst), 5000, ntohs(sock), buf + 6, n - 6);
 		}
 	}
-	zt_presence_bye();   /* friends see us offline at once (board p5zxndd), as the game does on exit */
+	zt_presence_bye();   /* friends see us offline at once, as the game does on exit */
 	zt_set_active(0);   /* goodbye to every member */
 	Sleep(200);
 	ExitProcess(0);

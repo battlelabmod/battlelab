@@ -1,4 +1,4 @@
-// The look the launcher and the setup share (launcher.c, ../installer/installer.c; board launcher-window): Red Alert
+// The look the launcher and the setup share (launcher.c, ../installer/installer.c): Red Alert
 // reds and gold on dark steel, a framed "briefing screen" on the left, a column of bevelled buttons on the right and
 // a status bar, all drawn here with GDI. No game art. The window is 960 x 600 at 96 DPI; every number below is in
 // those pixels and goes through S() for the screen's scale.
@@ -339,7 +339,7 @@ static void SkinChrome(HDC dc)
 	int W = S(WIN_W), H = S(WIN_H), px = PX;
 	RECT r;
 	Fill(dc, 0, 0, W, H, C_BG);
-	// No heading band and no window name up here (user, 2026-11-28): the logo at the left (board launcher-logo, the
+	// No heading band and no window name up here: the logo at the left (the
 	// user's later ask the same day), minimise and close at the right, on the window's own colour. The wordmark on
 	// the screen says what this is.
 	SkinLogo(dc);
@@ -426,7 +426,7 @@ static BOOL SkinFontRes(int id)
 	return res && AddFontMemResourceEx(LockResource(LoadResource(NULL, res)), SizeofResource(NULL, res), NULL, &count) && count;
 }
 
-// (Re)makes the fonts for g_dpi: the website's type (ticket launcher-site-fonts). Russo One (inside the exe as RCDATA 2,
+// (Re)makes the fonts for g_dpi: the website's type. Russo One (inside the exe as RCDATA 2,
 // SIL OFL) for the wordmark, headings, readout labels and every button label; Barlow (RCDATA 3-5, SIL OFL: Regular,
 // Medium, SemiBold) for body text and readout values. Without them (a build with no downloads/): Bahnschrift's
 // condensed cuts and Segoe UI (Windows 10 and later), Arial where those are missing (Wine). Neither has Korean or Chinese
@@ -514,7 +514,7 @@ static int SkinWindowDpi(HWND w, int fallback)
 }
 
 // The window's place for g_dpi: centred on the work area.
-// Show the window in one piece (board bug-launcher-pops-up-in-pieces): it stays cloaked (on screen for Windows, not
+// Show the window in one piece: it stays cloaked (on screen for Windows, not
 // drawn by the compositor) until the window and every child control have painted, then appears whole, instead of
 // the owner-drawn buttons showing before the background and panel.
 static void SkinShowWhole(HWND w, int cmd)

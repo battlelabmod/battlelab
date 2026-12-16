@@ -1,5 +1,5 @@
 """The Field Manual's colorblind picture: the same spot of a standard-colour shot and a colorblind-colour shot, close up,
-stacked, each labelled. Product, 2026-12-01: "needs to be more obvious", then "show the colorblind view, the health too".
+stacked, each labelled, with the health bars in view.
   python scripts/make-colors-pair.py RUN OUT x,y,w,h [--pair 9j-b-fight,9k-b-fight] [--cvd]
 RUN = tests/out/<run>; x,y,w,h in the 1920x1080 shots; not -I (needs Pillow). Writes OUT.jpg (640 wide) and
 OUT-full.jpg (960 wide). --cvd shows both as a red-green colour-blind (deuteranopia) player sees them: the Machado et

@@ -1,5 +1,5 @@
 /*
- * Battle Lab: a save game travels between the PCs of a running match (board mp-zt-crash-rejoin, step 2; design in
+ * Battle Lab: a save game travels between the PCs of a running match (design in
  * docs/MULTIPLAYER-ONLINE.md "Leaving a game").
  *
  * A match that waits for a player who crashed goes on from a save of the waiting frame, which every PC loads. One PC
@@ -24,7 +24,7 @@
  *                           number 0; an older build cannot read ours (mixed builds are not supported).
  *   READYACK any -> any     id, number: heard.
  *   CHAT     any -> any     number, text (printable ASCII, at most SX_CHAT_MAX): a line a player typed in a waiting
- *                           box (step 3b-2 part 7, board mp-waitbox-chat). No frames run while the box is up, so it
+ *                           box (step 3b-2 part 7). No frames run while the box is up, so it
  *                           cannot be a game event. Sent to every match peer, repeated until CHATACK or 10 s; taken
  *                           only from a match peer (sx_packet's is_peer check), once per sender and number, at most
  *                           two new lines a second per sender; our Phobos takes them with YRQoL_Net_ChatTake.
@@ -65,8 +65,8 @@
  * against damage on the way, not against the sender: the save comes from a player in our match, and the game's
  * loader then reads it (a save is a memory image, far more than a map's text). The engine side (NetRejoin.cpp
  * OfferRefused) loads a taken save only for a house whose rejoin ask that PC answered itself, from another player
- * that did not ask (board bug-rejoin-load-save-from-anyone), and here only the saver whose turn it is counts ("whose
- * save" below, board bug-rejoin-saver-race). Online every frame is signed with
+ * that did not ask, and here only the saver whose turn it is counts ("whose
+ * save" below). Online every frame is signed with
  * the room's key (zt.c), so the sender is someone the host let into the room; on a LAN a datagram is trusted like
  * the game's own packets, and a machine on that LAN that fakes a player's address can do what that player can.
  *
@@ -124,7 +124,7 @@ enum { V_DROPPED = 1, V_ENDED = 2, V_HEARD = 3 };
 #define SX_ASK_MS 1000         /* a restarted game asks again */
 #define SX_JOIN_MS 5000        /* a receiver besides the asker that has not answered the offer by then is left out */
 #define SX_STALL_MS 30000      /* ... and one that answered but has taken the save no further for this long (board
-                                  bug-rejoin-saves-modified-left: a hung game, or a modified one that stalls on purpose,
+                                  a hung game, or a modified one that stalls on purpose,
                                   kept everyone waiting SX_GIVE_UP_MS, then the honest save was given up). Longer than
                                   SX_HOLD_ASK_MS: an honest receiver that holds a whole save back says FAILED by then. */
 #define SX_EXPECT_MAX 8
@@ -168,7 +168,7 @@ static int expect_from(uint32_t addr)
 	return 0;
 }
 
-/* Whose save this game takes, and from when on (board bug-rejoin-saver-race). Every player who is there can save for a
+/* Whose save this game takes, and from when on. Every player who is there can save for a
    rejoin: the one with the lowest house number at once, each next one SX_TURN_MS later. A match that waits names them on
    every pass (YRQoL_Net_SaveTurns), a restarted game from its ask's answers (ask_turns). A save before its sender's turn
    is kept like one that is held back: its sender is not told we have it, its turn may still come (the PCs' clocks and who
@@ -215,7 +215,7 @@ static struct {
 /* After the GO window: the players who have the save but never answered GO, and until when it goes on to them. */
 static struct { uint32_t id; uint32_t addr[SX_MAX_PEERS]; int n; DWORD until, last, goAt; } g_late;
 
-/* Test only (board bug-rejoin-go-lost-split): YRQOL_TEST_GO_LOST=<ms> on the sender: every GO of the first <ms> after
+/* Test only: YRQOL_TEST_GO_LOST=<ms> on the sender: every GO of the first <ms> after
    the word to load is not sent, as if lost on the way. */
 static int go_lost(DWORD sinceGo)
 {
@@ -244,6 +244,10 @@ static struct {
 	uint8_t tag;
 	uint8_t note[SX_NOTE_MAX];
 } g_rx;
+
+/* The note of the save our game took last (SaveTake copies it). Once a save is taken, another PC's offer is no longer
+   answered BUSY and replaces g_rx, note included; the game reads this copy (SaveTakenNote) for the save it loads. */
+static struct { int len; uint8_t tag; uint32_t from, id; uint8_t note[SX_NOTE_MAX]; } g_tk;
 
 /* The Ready step. In: who told us they are ready, and for which load. Out: whom we told, and who acknowledged. */
 #define SX_READY_IN 16          /* at most two loads' flags per player */
@@ -381,14 +385,14 @@ static void rx_free(void)   /* caller holds g_sx */
 	memset(&g_rx, 0, sizeof g_rx);
 }
 
-/* A save that can no longer lead to a load is forgotten (board bug-drop-locked-by-endless-transfer): its sender died or
+/* A save that can no longer lead to a load is forgotten: its sender died or
    never finishes it, and while it counted as "coming in" nobody could press Drop and this PC could not save for a rejoin.
    The limits are the sender's own, counted from a start that is never before the sender's, so no honest transfer is cut
    short, however slow: it gives up after SX_GIVE_UP_MS, and the last GO goes out SX_RX_OK_MS after the start. */
 static void rx_expire(void)   /* caller holds g_sx */
 {
 	if (!g_rx.active || g_rx.go || g_rx.taken || g_rx.status == ST_FAILED) return;
-	/* Board bug-rejoin-next-saver-waits: a sender that crashed in the middle kept the save "coming in" for the whole
+	/* A sender that crashed in the middle kept the save "coming in" for the whole
 	   SX_GIVE_UP_MS, and the next saver in line waits while one comes in (NetRejoin.cpp SaveComing). */
 	if (g_rx.status == ST_RECEIVING && GetTickCount() - g_rx.lastAt > SX_QUIET_MS) {
 		LOG("save: the incoming save is given up, its sender sent nothing for %d s", SX_QUIET_MS / 1000);
@@ -406,7 +410,7 @@ static void rx_expire(void)   /* caller holds g_sx */
 /* ---- receiving ---- */
 /* A datagram that fits what goes on here shows its sender is still in the match, and keeps it a match peer. Called by the
    handlers once they have checked that, never for just any datagram: a dropped player stayed a match peer for good by
-   sending one every few seconds (board bug-savexfer-heard-keeps-dropped-alive). */
+   sending one every few seconds. */
 static void heard(uint32_t from)
 {
 	if (g_host.heard) g_host.heard(from);
@@ -485,8 +489,7 @@ static void on_offer(uint32_t from, const uint8_t* b, int len)   /* caller holds
 		send_ack(from, id, 0, ST_BUSY);
 		return;
 	}
-	/* A finished save that waits for its GO is kept against another PC's offer (board bug-second-saver-wipes-save:
-	   with 3+ players, a saver that can't hear the first one saves too after 6 s; taking its offer threw the first
+	/* A finished save that waits for its GO is kept against another PC's offer (with 3+ players, a saver that can't hear the first one saves too after 6 s; taking its offer threw the first
 	   save away and its GO was then rejected). The second saver's transfer fails on our BUSY and it offers again
 	   15 s later, so a first saver that died is replaced once its GO could no longer come. The same PC with a new
 	   id (its first transfer failed and it saves again) is taken. */
@@ -845,7 +848,7 @@ void sx_packet(uint32_t from, const void* data, int len, const sx_via* via)
 			return;
 		}
 		/* ... or its GO for the save we hold: that PC goes stale 20 s after its last datagram, and a GO that comes later
-		   (the late GO, board bug-rejoin-go-lost-split) must still be heard */
+		   (the late GO) must still be heard */
 		int lateGo = 0;
 		if (p[4] == T_GO) {
 			EnterCriticalSection(&g_sx);
@@ -858,7 +861,7 @@ void sx_packet(uint32_t from, const void* data, int len, const sx_via* via)
 		LOG(lateGo ? "save: the PC our save came from is heard again" : "save: the PC we expect our save from is heard");
 	}
 	/* Neither an ask nor chat is the match talking, so their handlers never call heard(): the asker stays silent, and a
-	   dropped player who chats in its box must not keep itself a match peer (review, mp-waitbox-chat). */
+	   dropped player who chats in its box must not keep itself a match peer (review). */
 	EnterCriticalSection(&g_sx);
 	switch (p[4]) {
 	case T_OFFER: on_offer(from, p + SX_HDR, body); break;
@@ -932,7 +935,7 @@ static DWORD WINAPI tx_worker(LPVOID unused)
 							   started over (another save took our save's place for a while): from where it is. */
 							if (p->said < p->base) p->base = p->said;
 							if (p->base >= g_tx.chunks) offer = 1;
-							/* Board bug-cold-rejoin-save-not-received: the game that answered is gone (a hung game's
+							/* The game that answered is gone (a hung game's
 							   network thread answered the first offer, then the player ended it and started it again).
 							   The new one knows nothing of this transfer and ignores its chunks: offer it again, from
 							   the first chunk. A live receiver answers the offer with where it is. */
@@ -1013,7 +1016,7 @@ static DWORD WINAPI tx_worker(LPVOID unused)
 				if (acked != tx_live()) {
 					/* the GO window is over and our game loads now; whoever has the save but never answered the GO
 					   (lost on the way) keeps getting it, or it sits in "Receiving the match..." while we play on
-					   from the save (board bug-rejoin-go-lost-split) */
+					   from the save */
 					memset(&g_late, 0, sizeof g_late);
 					for (int i = 0; i < g_tx.npeers; i++) {
 						sx_peer* p = &g_tx.peer[i];
@@ -1039,8 +1042,8 @@ static DWORD WINAPI tx_worker(LPVOID unused)
 		if (done) break;
 		Sleep(4);
 	}
-	/* Nothing answers a CANCEL, and a lost one kept Drop closed on a PC that had the whole save for up to SX_RX_OK_MS
-	   (board bug-savexfer-cancel-sent-once): said again for a while. It names this transfer's id, so a newer save is safe. */
+	/* Nothing answers a CANCEL, and a lost one kept Drop closed on a PC that had the whole save for up to SX_RX_OK_MS:
+	  said again for a while. It names this transfer's id, so a newer save is safe. */
 	for (int k = 1; cancels && k < SX_CANCEL_TIMES; k++) {
 		Sleep(SX_CANCEL_EVERY_MS);
 		for (int i = 0; i < cancels; i++)
@@ -1193,7 +1196,7 @@ __declspec(dllexport) int __cdecl YRQoL_Net_SaveSendAsked(const void* data, int 
 }
 
 /* Receiver: the note of the save that comes in (it arrives with the offer, so before the save itself is here: the Drop
-   button asks whose save it is, board bug-drop-locked-by-endless-transfer). Returns its length, 0 = none.
+   button asks whose save it is). Returns its length, 0 = none.
    tag: this receiver's own byte. from: the address the save came from (network byte order). */
 __declspec(dllexport) int __cdecl YRQoL_Net_SaveNote(void* buf, int size, int* tag, unsigned* from)
 {
@@ -1311,7 +1314,7 @@ __declspec(dllexport) int __cdecl YRQoL_Net_RejoinAsk(unsigned matchId, int hous
 		else if (r == -2) notYet++;
 	}
 	if (nto && notYet == nto) {
-		/* Board mp-zt-rejoin-online: nobody reachable yet (the online room is still coming back): this try does not
+		/* Nobody reachable yet (the online room is still coming back): this try does not
 		   count, the next one goes in half a second; the caller's own time limit still runs. */
 		EnterCriticalSection(&g_sx);
 		if (g_askOut.matchId == matchId && g_askOut.house == house && g_askOut.tries == tries) {
@@ -1522,8 +1525,8 @@ __declspec(dllexport) int __cdecl YRQoL_Net_SaveEarly(void)
 	return r;
 }
 
-/* Receiver: our game does not take the save that is coming in (it has dropped a player of that match, board
-   bug-drop-vote-lost-as-save-starts). Only while chunks are missing: its sender then waits for us and can't say GO. A
+/* Receiver: our game does not take the save that is coming in (it has dropped a player of that match).
+   Only while chunks are missing: its sender then waits for us and can't say GO. A
    save we have acknowledged stays, the GO for it may be on its way. 1 = forgotten. */
 __declspec(dllexport) int __cdecl YRQoL_Net_SaveForget(void)
 {
@@ -1538,8 +1541,8 @@ __declspec(dllexport) int __cdecl YRQoL_Net_SaveForget(void)
 	return r;
 }
 
-/* Receiver: our game would refuse the save that is coming in, because the request it belongs to has not been heard here
-   (board bug-rejoin-go-acked-then-refused). on = 1 holds it back: the sender is not told that we have it, so nobody is
+/* Receiver: our game would refuse the save that is coming in, because the request it belongs to has not been heard here.
+  On = 1 holds it back: the sender is not told that we have it, so nobody is
    told to load, and the request, which the restarted game repeats every second, can still arrive (on = 0). After
    SX_HOLD_ASK_MS the sender is told we can't take it, before anyone loads. on = 2: our game will not load it, whatever
    comes: it runs its course, in nobody's way. 1 = held from now on, 2 = given up. */
@@ -1582,6 +1585,7 @@ __declspec(dllexport) void __cdecl YRQoL_Net_SaveReset(void)
 	memset(&g_askOut, 0, sizeof g_askOut);
 	memset(&g_askIn, 0, sizeof g_askIn);
 	rx_free();
+	memset(&g_tk, 0, sizeof g_tk);
 	memset(g_rdyIn, 0, sizeof g_rdyIn); g_rdyCur = 0;
 	memset(g_rdyOut, 0, sizeof g_rdyOut);
 	LeaveCriticalSection(&g_sx);
@@ -1602,10 +1606,32 @@ __declspec(dllexport) int __cdecl YRQoL_Net_SaveTake(unsigned* id, int* frame, c
 			file[size - 1] = 0;
 		}
 		g_rx.taken = 1;   /* the id and the sender stay: a late GO is still answered, the same offer not taken twice */
+		g_tk.len = g_rx.noteLen;   /* its note, for the load: another offer may replace g_rx from now on */
+		g_tk.tag = g_rx.tag;
+		g_tk.from = g_rx.from;
+		g_tk.id = g_rx.id;
+		if (g_tk.len > 0) memcpy(g_tk.note, g_rx.note, (size_t)g_tk.len);
 		r = 1;
 	}
 	LeaveCriticalSection(&g_sx);
 	return r;
+}
+
+/* Receiver: the note of the save SaveTake gave last, whatever has come in since (SaveNote is the save coming in now).
+   Returns its length, 0 = none or it does not fit. tag, from: as SaveNote's. */
+__declspec(dllexport) int __cdecl YRQoL_Net_SaveTakenNote(void* buf, int size, int* tag, unsigned* from)
+{
+	int n = 0;
+	if (!g_ready || !buf || size <= 0) return 0;
+	EnterCriticalSection(&g_sx);
+	if (g_tk.len > 0 && g_tk.len <= size) {
+		n = g_tk.len;
+		memcpy(buf, g_tk.note, (size_t)n);
+		if (tag) *tag = g_tk.tag;
+		if (from) *from = g_tk.from;
+	}
+	LeaveCriticalSection(&g_sx);
+	return n;
 }
 
 /* Chat in the waiting boxes (step 3b-2 part 7). Say: a line this PC's player typed (printable ASCII, cut to
@@ -1615,7 +1641,9 @@ __declspec(dllexport) int __cdecl YRQoL_Net_SaveTake(unsigned* id, int* frame, c
 __declspec(dllexport) void __cdecl YRQoL_Net_ChatPump(void)
 {
 	typedef struct { uint32_t to; int len; uint8_t b[4 + SX_CHAT_MAX]; } out_t;
-	out_t out[SX_CHAT_OUT * 2];
+	/* Room for every line to every peer: with only 16 places, the first lines took them all on each pass while later
+	   lines were stamped as sent without being sent, and could reach the give-up unsent (code review). */
+	out_t out[SX_CHAT_OUT * SX_MAX_PEERS];
 	int nout = 0;
 	if (!g_ready) return;
 	DWORD now = GetTickCount();
@@ -1628,7 +1656,7 @@ __declspec(dllexport) void __cdecl YRQoL_Net_ChatPump(void)
 		}
 		if (now - g_chatOut[i].last < SX_CHAT_MS) continue;
 		g_chatOut[i].last = now;
-		for (int k = 0; k < g_chatOut[i].nto && nout < SX_CHAT_OUT * 2; k++) {
+		for (int k = 0; k < g_chatOut[i].nto && nout < SX_CHAT_OUT * SX_MAX_PEERS; k++) {
 			if (g_chatOut[i].acked & (1u << k)) continue;
 			out[nout].to = g_chatOut[i].to[k];
 			put32(out[nout].b, g_chatOut[i].seq);

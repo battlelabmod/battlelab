@@ -1,4 +1,4 @@
-/* Whose save a rejoin takes (board bug-rejoin-saver-race): the saver's whose turn it is, and nobody else's; a save that is
+/* Whose save a rejoin takes: the saver's whose turn it is, and nobody else's; a save that is
  * not theirs is in nobody's way. The real savexfer.c with a faked clock; no sockets, no game. scripts/test-net-layer.ps1 */
 #define WIN32_LEAN_AND_MEAN
 #define _CRT_SECURE_NO_WARNINGS
@@ -212,7 +212,7 @@ int main(void)
 	offer(A);
 	check("... and back in its match it learns no player from a save any more", !learned);
 
-	/* the saver crashes in the middle of sending (board bug-rejoin-next-saver-waits): the next one takes over within seconds */
+	/* the saver crashes in the middle of sending: the next one takes over within seconds */
 	fresh(1);
 	a = offer(A); pass();
 	chunk(A, a, 0);

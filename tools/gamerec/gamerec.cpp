@@ -1,5 +1,5 @@
-// gamerec: records only one process's sound (and its child processes') to a WAV file, for tests
-// (board lxzdq0nlp84fxpav6sh5). Windows process loopback: ActivateAudioInterfaceAsync with
+// gamerec: records only one process's sound (and its child processes') to a WAV file, for tests.
+//Windows process loopback: ActivateAudioInterfaceAsync with
 // AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK, Windows 10 2004 (build 19041) or later. No other app's
 // sound is captured, and nothing is played or changed.
 //

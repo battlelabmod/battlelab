@@ -1,4 +1,4 @@
-"""Register Rally Point's commands for every server that adds the app (board discord-room-join-app).
+"""Register Rally Point's commands for every server that adds the app.
 
 Run once, and again only when the commands change:  py -3 -I site/rallypoint/register-commands.py
 It asks for the bot token (Developer Portal > Rally Point > Bot > Reset Token), uses it for these requests and keeps

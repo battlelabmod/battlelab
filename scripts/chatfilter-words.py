@@ -1,4 +1,4 @@
-"""Scramble the chat filter's word list into a C++ header (board feat-chat-word-filter).
+"""Scramble the chat filter's word list into a C++ header.
 
 python -I scripts/chatfilter-words.py mod/engine/chatfilter-words.txt src/phobos/src/QoL/ChatFilterWords.g.h
 

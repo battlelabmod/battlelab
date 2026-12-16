@@ -1,9 +1,9 @@
 <#
 .SYNOPSIS
-  Builds the player installer: dist/BattleLab-Setup.exe + its .sha256 (board 6rm29s6y11kkdiz6ecph).
+  Builds the player installer: dist/BattleLab-Setup.exe + its .sha256.
 .DESCRIPTION
   The installer (mod/installer/installer.c, scripts/build-installer.ps1) with a zip appended: only Battle Lab's own
-  files and the third-party tools it runs on (Phobos build, Ares, Syringe, cnc-ddraw build, network layer, launcher),
+  files and the third-party tools it runs on (Phobos build, cnc-ddraw build, network layer, launcher),
   our INI overlays and loose files, the install step (scripts/install_apply.py + mix.py + makeart.py) and the pinned
   Windows Python that runs it (tools/manifest.json sources: python-embed-win32). No game file, no test, no doc, no
   test driver (yrbot), no logs or identities: the player's own Yuri's Revenge supplies the game (copied by the
@@ -12,24 +12,30 @@
   GPL needs comes from tools/manifest.json release.sourceUrl (warns while it is empty).
   Build first: build-phobos.ps1, build-net.ps1, build-cnc-ddraw.ps1, build-launcher.ps1, setup.ps1 -Fetch.
 
-  Signing (board sec-update-signing): BattleLab-Setup.exe.sig is an ECDSA P-256 signature (64 bytes r||s) made
+  Signing: BattleLab-Setup.exe.sig is an ECDSA P-256 signature (64 bytes r||s) made
   with the non-exportable CNG key "BattleLabRelease" in this user's key store (scripts/release-key.ps1) over the
   SHA-256 of "BattleLab-Setup.exe\n<mod/VERSION>\n<the setup's SHA-256, lowercase hex>\n". The launcher refuses an
   update without it, so the GitHub release must be tagged v<mod/VERSION> and carry all three files. Fails if the
   key is missing or isn't the one in mod/launcher/release-pubkey.h, and checks its own signature with that file.
   Nothing is uploaded or published.
-  The launcher and the setup stub are taken from tools/bin as last built, so both must have been built for mod/VERSION
-  (board bug-release-stale-launcher-version): a launcher left at the old version would say the old version after
+  The launcher and the setup stub are taken from tools/bin as last built, so both must have been built for mod/VERSION:
+  a launcher left at the old version would say the old version after
   updating and offer the same update forever. Their FileVersion is compared with mod/VERSION first; a mismatch stops.
+  The engine files (Phobos.dll, ddraw.dll, wsock32.dll) must be builds of this commit's sources (scripts/built-from.py
+  check); the stop names the build script to run.
 .PARAMETER OutDir
   Where the setup, its .sha256 and .sig go (default dist/).
 .PARAMETER CheckVersionsOnly
   Only the version check above (no key, nothing written): exit 0 and a `VERSIONS ok` line, or a stop naming the exe.
 .PARAMETER ExpectVersion
   With -CheckVersionsOnly: the version to compare with instead of mod/VERSION (for the check's own test).
+.PARAMETER StageOnly
+  Only stage the payload (dist/stage/payload) and compare its files with the last release's
+  (scripts/package-files.py): no version, key or branch check, no zip, no setup, nothing signed. For checking a
+  package's files between releases; the real packaging runs the same compare before it writes the zip.
 #>
 #Requires -Version 7  # PowerShell 7 (pwsh): Windows PowerShell 5.1 lacks the .NET calls these use
-param([string]$OutDir, [switch]$CheckVersionsOnly, [string]$ExpectVersion)
+param([string]$OutDir, [switch]$CheckVersionsOnly, [string]$ExpectVersion, [switch]$StageOnly)
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path $PSScriptRoot -Parent
 $Manifest = Get-Content (Join-Path $Root 'tools/manifest.json') -Raw | ConvertFrom-Json
@@ -39,7 +45,9 @@ if ($ExpectVersion) {
   $version = $ExpectVersion
 }
 $Dist = if ($OutDir) { [IO.Path]::GetFullPath($OutDir) } else { Join-Path $Root 'dist' }
+if ($StageOnly -and ($CheckVersionsOnly -or $ExpectVersion)) { throw '-StageOnly stages the payload only; it takes no version check switches' }
 
+if (-not $StageOnly) {
 # The launcher and setup stub must be this version's builds (their FileVersion string is mod/VERSION at build time).
 foreach ($e in @(@('tools/bin/launcher/Battle Lab.exe', 'build-launcher.ps1'), @('tools/bin/installer/Battle Lab Setup.exe', 'build-installer.ps1'))) {
   $exe = Join-Path $Root $e[0]
@@ -49,6 +57,10 @@ foreach ($e in @(@('tools/bin/launcher/Battle Lab.exe', 'build-launcher.ps1'), @
   if ($fv -ne $version) { throw "$($e[0]) was built for version '$fv', not '$version' (mod/VERSION): run $($e[1]) again before packaging" }
 }
 if ($CheckVersionsOnly) { Write-Host "VERSIONS ok: launcher and setup are both $version"; exit 0 }
+
+# Phobos.dll, ddraw.dll and wsock32.dll must be builds of these sources: each build script notes what it built from.
+& python -I (Join-Path $Root 'scripts/built-from.py') check
+if ($LASTEXITCODE) { throw 'refusing to package: an engine file in tools/bin is not built from this commit (above)' }
 
 # The release key first, before minutes of packing: it must be here and be the key the launcher has built in.
 $KeyName = 'BattleLabRelease'
@@ -71,14 +83,14 @@ $pHex = [Convert]::ToHexString($pub)
 $at = $lHex.IndexOf($pHex, [StringComparison]::Ordinal)
 while ($at -ge 0 -and $at % 2) { $at = $lHex.IndexOf($pHex, $at + 1, [StringComparison]::Ordinal) }
 if ($at -lt 0) { throw "tools/bin/launcher/Battle Lab.exe doesn't have the release key built in: run build-launcher.ps1 (no -TestPubKey)" }
-# A key without a password signs for anyone who can run a program as this user (ticket o1si1ijo7pm2v075kcul).
+# A key without a password signs for anyone who can run a program as this user.
 $k = [System.Security.Cryptography.CngKey]::Open($KeyName, $Ksp, $UserKey)
 try { $pol = $k.UIPolicy } finally { $k.Dispose() }
 if (-not ($pol -and ($pol.ProtectionLevel -band [System.Security.Cryptography.CngUIProtectionLevels]::ForceHighProtection))) {
   throw "the release key '$KeyName' has no password, so it is not used: product makes a new one with scripts/release-key.ps1 -Replace -Protect (docs/ENGINE-NOTES.md 'Release signing')"
 }
 
-# Sign only the reviewed release commit (security review 2026-12-05, ticket o1si1ijo7pm2v075kcul): main, tagged
+# Sign only the reviewed release commit (security review 2026-12-05): main, tagged
 # v<mod/VERSION>, nothing changed in tracked files. Then show what changed on the update path since the last release,
 # so the password is typed knowing what it signs.
 function Invoke-Git { $o = & git -c "safe.directory=$($Root -replace '\\','/')" -C $Root @args 2>$null; if ($LASTEXITCODE) { return $null }; $o }
@@ -97,27 +109,31 @@ if ($prev) {
 } else { Write-Host '    no earlier release tag: this is the first release' }
 Write-Host '    Type the key password only if this is the release you meant to make.'
 Write-Host ''
+}
 $Stage = Join-Path $Dist 'stage'
 $Pay = Join-Path $Stage 'payload'
 Remove-Item $Stage -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force (Join-Path $Pay 'bin'), (Join-Path $Pay 'scripts'), (Join-Path $Pay 'mod'), (Join-Path $Pay 'python') | Out-Null
 function Need($p) { if (-not (Test-Path $p)) { throw "missing $p (build or fetch it first)" }; $p }
-function Tool($id) { $t = $Manifest.tools | Where-Object id -eq $id; Need (Join-Path $Root "downloads/$id/$($t.tag)") }
 
 $bin = Join-Path $Pay 'bin'
-# cnc-ddraw release (ddraw.ini, shaders, config tool) first; our ddraw.dll replaces its DLL.
-Expand-Archive (Need (Join-Path (Tool 'cnc-ddraw') 'cnc-ddraw.zip')) $bin -Force
-Copy-Item (Need (Join-Path $Root 'tools/bin/cnc-ddraw-qol/ddraw.dll')) $bin -Force
+# Our display layer: ddraw.dll and its default ddraw.ini, both from our build (build-cnc-ddraw.ps1). Nothing from the
+# cnc-ddraw release any more: no shaders (ddraw.ini uses the built-in "Sharp bilinear"), no config tool; install_apply.py
+# removes an earlier version's "cnc-ddraw config.exe" (since 0.3.0).
+foreach ($f in 'ddraw.dll', 'ddraw.ini') { Copy-Item (Need (Join-Path $Root "tools/bin/cnc-ddraw-qol/$f")) $bin -Force }
 foreach ($f in 'Phobos.dll', 'Phobos.pdb', 'gamemd.edb') { Copy-Item (Need (Join-Path $Root "tools/bin/phobos-qol/$f")) $bin }
-$ares = Join-Path (Tool 'ares') 'extracted'
-foreach ($f in 'Ares.dll', 'Ares.dll.inj', 'ares.mix', 'license_ares.txt') { Copy-Item (Need (Join-Path $ares $f)) $bin }
-Copy-Item (Need (Join-Path (Tool 'syringe') 'extracted/Syringe.exe')) $bin
+# Ares and Syringe.exe are no longer shipped (0.3.0 on: our ddraw.dll places the hooks); install_apply.py removes an
+# earlier version's copies.
 Copy-Item (Need (Join-Path $Root 'tools/bin/net-qol/wsock32.dll')) $bin
+if (-not $StageOnly) {   # again for the copies: a build may have finished since the check at the top
+  & python -I (Join-Path $Root 'scripts/built-from.py') check --copied $bin
+  if ($LASTEXITCODE) { throw 'refusing to package: an engine file changed while packing (above)' }
+}
 Copy-Item (Need (Join-Path $Root 'tools/bin/launcher/Battle Lab.exe')) $bin
 
 Copy-Item (Join-Path $Root 'mod/files') (Join-Path $Pay 'mod/files') -Recurse
-# Licences: one file in the game folder covers every component we ship (Phobos, Ares, SyringeEx, cnc-ddraw, the
-# network layer) and carries the GPL's source address; Ares's own text also ships as its zip has it.
+# Licences: one file in the game folder covers every component we ship (Phobos, cnc-ddraw, the network layer) and
+# carries the GPL's source address. Its Ares and SyringeEx notices stay for the versions that shipped them (up to 0.2.x).
 $lic = Need (Join-Path $Pay 'mod/files/Battle Lab third-party licenses.txt')
 $url = $Manifest.release.sourceUrl
 if (-not $url) {
@@ -144,11 +160,18 @@ Expand-Archive $py (Join-Path $Pay 'python') -Force
 $bad = Get-ChildItem $Pay -Recurse -File | Where-Object { $_.Name -match '^(identity\.(secret|public)|battlelab\.secret|friends\.(txt|public)|met\.txt|yrbot\.py|.*\.log|RA2MD\.INI\.before)$' -or $_.FullName.Substring($Pay.Length) -match '[\\/]tests[\\/]' }
 if ($bad) { throw "refusing to package: $($bad.FullName -join ', ')" }
 
-# No personal details in what players download (ticket push-clean-snapshot): the linker once wrote the Windows user's
+# No personal details in what players download: the linker once wrote the Windows user's
 # temp path into Phobos.pdb. Same scan as the public snapshot, over every staged file, UTF-8 and UTF-16.
-# It also refuses files that come from the game (ticket test-release-game-file-guard).
+# It also refuses files that come from the game.
 & python -I (Join-Path $Root 'scripts/public-snapshot.py') --scan-dir $Pay
 if ($LASTEXITCODE) { throw 'refusing to package: personal details or game files in the payload (above)' }
+
+# Every file the last release shipped is still here, unchanged, unless tests/package/expected-changes.txt names the
+# change with its ticket (built binaries may change freely). A file only an old download supplied can't go missing
+# unnoticed this way.
+& python -I (Join-Path $Root 'scripts/package-files.py') compare $Pay
+if ($LASTEXITCODE) { throw "refusing to package: the payload's files differ from the last release's (above). List a wanted change in tests/package/expected-changes.txt with its ticket." }
+if ($StageOnly) { Write-Host "==> staged $Pay (not zipped, not signed)"; exit 0 }
 
 $zip = Join-Path $Stage 'payload.zip'
 tar.exe -a -c -f $zip -C $Stage payload
@@ -178,7 +201,7 @@ $hash = (Get-FileHash $out -Algorithm SHA256).Hash.ToLower()
 function Get-Statement([string]$fileHash) { [System.Security.Cryptography.SHA256]::HashData([Text.Encoding]::ASCII.GetBytes("BattleLab-Setup.exe`n$version`n$fileHash`n")) }
 $k = [System.Security.Cryptography.CngKey]::Open($KeyName, $Ksp, $UserKey)
 try {
-  # A key with a password (release-key.ps1 -Protect, ticket o1si1ijo7pm2v075kcul): Windows asks for it here.
+  # A key with a password (release-key.ps1 -Protect): Windows asks for it here.
   $pol = $k.UIPolicy
   if ($pol -and ($pol.ProtectionLevel -band [System.Security.Cryptography.CngUIProtectionLevels]::ForceHighProtection)) {
     $h = [System.Diagnostics.Process]::GetCurrentProcess().MainWindowHandle

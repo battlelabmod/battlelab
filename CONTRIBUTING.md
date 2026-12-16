@@ -22,7 +22,7 @@ If you have a fix or a feature in mind, describe it in an issue (code snippets w
 Collaborators:
 
 - Follow [docs/DEVELOPING.md](docs/DEVELOPING.md) to build and run the mod from a dev copy.
-- Engine changes go in through `src/phobos` and `scripts/build-phobos.ps1 -ExportPatch` (`mod/engine/phobos-qol.patch`), display changes through `src/cnc-ddraw`.
+- Engine changes go in through `src/phobos` and `scripts/build-phobos.ps1 -ExportPatch` (`mod/engine/phobos-qol.patch`), display changes straight in `src/ddraw` (tracked source) and `scripts/build-cnc-ddraw.ps1`.
 - Say how you tested what you changed (the automated tests are part of the development copy only).
 - Never commit game files: the repo holds no Westwood or EA assets.
 - By contributing, you agree your contribution is licensed under the [GNU GPL version 3](LICENSE), like the rest of Battle Lab.

@@ -45,9 +45,21 @@ $news = @($news | Select-Object -First 6)
 
 # The fonts to embed (resource id, file, define): each only when it is on disk and matches the manifest's pin.
 $sources = (Get-Content -Raw (Join-Path $Root 'tools/manifest.json') | ConvertFrom-Json).sources
+# A second git worktree with no downloads/ (the queue runner's lane folder) takes the main folder's: the pin check
+# below still applies, so the lane's builds embed the same fonts and its text-fit checks match the main folder's.
+$fontRoots = @($Root)
+$common = (& git -c 'safe.directory=*' -C $Root rev-parse --path-format=absolute --git-common-dir 2>$null)
+if ($common -and (Split-Path $common -Leaf) -eq '.git') {
+  $main = Split-Path $common -Parent
+  if ($main -and (Resolve-Path $main).Path -ne (Resolve-Path $Root).Path) { $fontRoots += $main }
+}
 function PinnedFont([string]$id, [string]$name) {
   $s = $sources | Where-Object id -eq $id
   $path = Join-Path $Root "downloads/$($s.fetchDir)/$name"
+  foreach ($r in $fontRoots) {
+    $p = Join-Path $r "downloads/$($s.fetchDir)/$name"
+    if (Test-Path $p) { $path = $p; if ($r -ne $Root) { Write-Host "fonts: the main folder's downloads/$($s.fetchDir)/$name (this worktree has none)" }; break }
+  }
   $want = if ($s.files) { ($s.files | Where-Object { (Split-Path $_.url -Leaf) -eq $name }).sha256 } else { $s.sha256 }
   if (-not (Test-Path $path)) { Write-Warning "downloads/$($s.fetchDir)/$name is missing (setup.ps1 -Fetch): the launcher falls back to a system font"; return '' }
   if ((Get-FileHash $path -Algorithm SHA256).Hash -ne $want) { throw "downloads/$($s.fetchDir)/$name does not match its pin in tools/manifest.json" }

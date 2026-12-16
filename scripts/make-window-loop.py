@@ -3,7 +3,7 @@
 The window frame and the desktop are drawn by Windows, outside the game's frame buffer, so they can't be
 recorded without a screen copy (CLAUDE.md). This loop is made instead: real game footage (an existing loop,
 default site/media/hero.mp4) shown full screen, then inside a drawn window on a plain background, resized by
-a drawn cursor, then full screen again. Ticket lno0x376vj7z7hz1leg7, spots (1) and (5).
+a drawn cursor, then full screen again. Spots (1) and (5).
 
   python -I scripts/make-window-loop.py [--src site/media/hero.mp4] [--out site/media] [--name display-window]
 

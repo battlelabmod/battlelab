@@ -1,7 +1,6 @@
 <#
 .SYNOPSIS
-  Creates Battle Lab's release signing key once, and writes its public half to mod/launcher/release-pubkey.h
-  (board sec-update-signing).
+  Creates Battle Lab's release signing key once, and writes its public half to mod/launcher/release-pubkey.h.
 .DESCRIPTION
   The key is an ECDSA P-256 key named "BattleLabRelease" in the Windows key store of the current user (CNG,
   Microsoft Software Key Storage Provider), created non-exportable: the private half never leaves this PC and is
@@ -17,7 +16,7 @@
   Change nothing: say whether the key exists, whether it has a password, and (for the release key) whether
   mod/launcher/release-pubkey.h is its public half.
 .PARAMETER Protect
-  The new key gets a password (ticket o1si1ijo7pm2v075kcul): Windows asks for one when the key is made, and asks for
+  The new key gets a password: Windows asks for one when the key is made, and asks for
   it again at every signing (CNG strong key protection, CngUIProtectionLevels.ForceHighProtection). A key's password
   can only be chosen when it is made, so the release key gets one only with -Replace -Protect, which product runs.
 .PARAMETER OldFingerprint
@@ -64,7 +63,7 @@ function Write-PubHeader([byte[]]$blob) {
   $fp = ([System.Security.Cryptography.SHA256]::HashData($blob[8..71]) | ForEach-Object { $_.ToString('x2') }) -join ''
   $rows = for ($i = 0; $i -lt 72; $i += 12) { "`t" + (($blob[$i..($i + 11)] | ForEach-Object { '0x' + $_.ToString('x2') }) -join ', ') + ',' }
   $text = @"
-// Battle Lab release signing key: the PUBLIC half only (written by scripts/release-key.ps1; board sec-update-signing).
+// Battle Lab release signing key: the PUBLIC half only (written by scripts/release-key.ps1).
 // The private half is the non-exportable CNG key "$KeyName" (Microsoft Software Key Storage Provider) in the release
 // PC's user profile; scripts/package-release.ps1 signs each release with it. launcher.c verifies BattleLab-Setup.exe.sig
 // against this key (ECDSA P-256, a BCRYPT_ECCPUBLIC_BLOB: "ECS1", key length 32, then X and Y, big-endian).
@@ -128,7 +127,7 @@ if ($Check) {
 }
 
 if ($IsRelease -and ($Replace -or -not $exists)) {
-  # Making (or remaking) the release key (security review 2026-12-05, ticket o1si1ijo7pm2v075kcul): only with a
+  # Making (or remaking) the release key (security review 2026-12-05): only with a
   # password, and only by a person typing at a real console. [Environment]::UserInteractive is true in any shell a
   # tool starts, so it proves nothing; a tool's stdin is a pipe or nothing, so a typed code does.
   if (-not $Protect) { throw "the release key is only made with a password: add -Protect" }

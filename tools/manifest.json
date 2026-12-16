@@ -30,27 +30,6 @@
       "why": "SyringeEx hook loader that injects Phobos.dll into gamemd.exe. v0.1.0.4 is rebuilt specifically to reduce antivirus false positives."
     },
     {
-      "id": "ares",
-      "url": "https://launchpad.net/ares/3.0/3.0p1/+download/ares_3.0p1.zip",
-      "tag": "3.0p1",
-      "assets": ["ares_3.0p1.zip"],
-      "md5": "7fc43cbc43d78ba798355c42d4f9af8e",
-      "install": ["ares_3.0p1.zip:Ares.dll", "ares_3.0p1.zip:Ares.dll.inj", "ares_3.0p1.zip:ares.mix"],
-      "required": true,
-      "why": "Base engine extension Phobos is built and tested against (Phobos hooks assume Ares has replaced some game routines). Its exe-version handshake rejects the Steam gamemd.exe, but SyringeEx skips handshakes unless run with --handshakes, so no special Syringe is needed. The Syringe.exe in this zip is not used."
-    },
-    {
-      "id": "cnc-ddraw",
-      "repo": "FunkyFr3sh/cnc-ddraw",
-      "tag": "v7.1.0.0",
-      "sourceCommit": "541b5de218ec3fbd6ea91e606ebfadc07c1786b0",
-      "sourceNote": "scripts/build-cnc-ddraw.ps1 builds this commit + mod/engine/cnc-ddraw-qol.patch into tools/bin/cnc-ddraw-qol; setup.ps1 -Apply installs that ddraw.dll over the release one. The release zip still supplies ddraw.ini, the shaders and the config tool.",
-      "assets": ["cnc-ddraw.zip"],
-      "install": ["cnc-ddraw.zip:*"],
-      "required": true,
-      "why": "DirectDraw replacement used by CnCNet: borderless fullscreen or a resizable window (Alt+Enter), scaling, vsync, FPS limiter, alt-tab fixes. Replaces the DDrawCompat wrapper that the Steam build ships. Our patch makes YR's menus (real Win32 dialogs) scale with working clicks."
-    },
-    {
       "id": "wae",
       "repo": "CnCNet/WorldAlteringEditor",
       "tag": "v1.9.8",
@@ -88,7 +67,7 @@
       "url": "https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-win32.zip",
       "sha256": "C9500DB942A6D4F08248D2C47CB2800DC3737963F2EE8A4DB340AE998346A380",
       "required": false,
-      "why": "Windows Python for the Linux test PC (user, 2026-11-22): runs scripts/yrbot.py inside the Wine prefix so Claude can drive the game there in PC-to-PC multiplayer tests. Not installed by setup; packaged in tests/out/linux-pkg."
+      "why": "Windows Python for the Linux test PC: runs scripts/yrbot.py inside the Wine prefix so Claude can drive the game there in PC-to-PC multiplayer tests. Not installed by setup; packaged in tests/out/linux-pkg."
     },
     {
       "id": "blender",
@@ -98,7 +77,7 @@
       "size": 399051129,
       "license": "GPL-2.0-or-later",
       "required": false,
-      "why": "Art tool (user, 2026-11-23, icon ticket as5l4e62r9l225htqluo): renders the Battle Lab icon in 3D (real bevels, metal and glow) headless through its Python API. Portable zip in downloads/blender, unpacked to tools/bin/blender (both gitignored). Not installed by setup; nothing reaches players except the rendered PNGs/.ico."
+      "why": "Art tool: renders the Battle Lab icon in 3D (real bevels, metal and glow) headless through its Python API. Portable zip in downloads/blender, unpacked to tools/bin/blender (both gitignored). Not installed by setup; nothing reaches players except the rendered PNGs/.ico."
     },
     {
       "id": "hdri-studio-small-09",
@@ -119,7 +98,7 @@
       "size": 39124,
       "license": "SIL Open Font License 1.1",
       "required": false,
-      "why": "Font for the 'Battle Lab' wordmark on the Battlelab icon (user's pick 2026-11-23, ticket as5l4e62r9l225htqluo). In downloads/russo-one (gitignored) with OFL.txt; scripts/build-icon.py embeds it while rendering, so only the rendered .ico reaches players (no font file is shipped). Also embedded in the launcher and the setup (scripts/skin-gen.ps1, RCDATA 2) for the wordmark, headings and button labels (ticket launcher-site-fonts). Not installed by setup.",
+      "why": "Font for the 'Battle Lab' wordmark on the Battlelab icon (user's pick 2026-11-23). In downloads/russo-one (gitignored) with OFL.txt; scripts/build-icon.py embeds it while rendering, so only the rendered .ico reaches players (no font file is shipped). Also embedded in the launcher and the setup (scripts/skin-gen.ps1, RCDATA 2) for the wordmark, headings and button labels. Not installed by setup.",
       "fetchDir": "russo-one"
     },
     {
@@ -132,7 +111,7 @@
       ],
       "license": "SIL Open Font License 1.1 (Copyright 2017 The Barlow Project Authors)",
       "required": false,
-      "why": "Body text of the launcher and the setup, as on the website (product's ask and download approval in chat 2026-11-29, ticket launcher-site-fonts). In downloads/barlow (gitignored); scripts/skin-gen.ps1 embeds the three weights in both programs as RCDATA 3-5, Segoe UI when missing. Not installed by setup.",
+      "why": "Body text of the launcher and the setup, as on the website (product's ask and download approval in chat 2026-11-29). In downloads/barlow (gitignored); scripts/skin-gen.ps1 embeds the three weights in both programs as RCDATA 3-5, Segoe UI when missing. Not installed by setup.",
       "fetchDir": "barlow"
     },
     {
@@ -144,7 +123,18 @@
       "localExe": "C:\\Games\\Battle Lab\\Tools\\ffmpeg\\ffmpeg-9.1-essentials_build\\bin\\ffmpeg.exe",
       "license": "GPL v3 build (gyan.dev essentials); a dev tool only, never shipped to players",
       "required": false,
-      "why": "Turns the game's recorded frames into the website's video loops (product's download approval in chat 2026-11-30, ticket site-loop-capture; PIN.txt next to the unpacked copy). scripts/make-loop.py runs it from localExe, or from YRQOL_FFMPEG. Not fetched or installed by setup."
+      "why": "Turns the game's recorded frames into the website's video loops (product's download approval in chat 2026-11-30; PIN.txt next to the unpacked copy). scripts/make-loop.py runs it from localExe, or from YRQOL_FFMPEG. Not fetched or installed by setup."
+    },
+    {
+      "id": "opencc",
+      "url": "https://files.pythonhosted.org/packages/cc/15/7bc47cc20436d1eb7163f15b200531bb4e18a6ee261784465019f87b049e/opencc-1.4.2-cp313-cp313-win_amd64.whl",
+      "sha256": "4338DC5C7C6C7B42A847F3A8ECBBDFB2543E39D63BEBCBE25F10E3C81B1C76FB",
+      "size": 2890688,
+      "version": "1.4.2 (PyPI wheel for CPython 3.13, 64-bit Windows; github.com/BYVoid/OpenCC)",
+      "localDir": "tools/bin/opencc",
+      "license": "Apache-2.0; a dev tool only, never shipped (the site gets the converted text, not the library)",
+      "required": false,
+      "why": "Makes the website's Traditional Chinese pages from the Simplified ones when the site is built (profile s2twp: characters plus Taiwan's words, download approved by product in chat 2026-12-07). Unpacked, not installed: site/build.py puts localDir on sys.path. Not fetched or installed by setup."
     },
     {
       "id": "wrangler",
@@ -154,7 +144,7 @@
       "localDir": "C:\\Games\\Battle Lab\\Tools\\wrangler",
       "license": "MIT OR Apache-2.0 (Cloudflare); a dev tool only, never shipped to players",
       "required": false,
-      "why": "Deploys the website (site/) to Cloudflare (product's download approval in chat 2026-11-30, ticket 7auu9f8q3lcxn6t6rnye). Installed with npm --save-exact outside the repo (package-lock.json there pins every dependency); docs/WEBSITE.md."
+      "why": "Deploys the website (site/) to Cloudflare (product's download approval in chat 2026-11-30). Installed with npm --save-exact outside the repo (package-lock.json there pins every dependency); docs/WEBSITE.md."
     },
     {
       "id": "site-fonts",

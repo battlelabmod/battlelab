@@ -1,5 +1,5 @@
-/* Check of cnc-ddraw's cursor clip around a game menu in the resizable window (board
- * bug-ddraw-window-cursor-unclipped-after-menu). Runs the real mouse.c (MOUSE_C) with the Windows calls that touch the
+/* Check of cnc-ddraw's cursor clip around a game menu in the resizable window.
+ * Runs the real mouse.c (MOUSE_C) with the Windows calls that touch the
  * cursor faked: background tests never clip it, and tests may not use the real mouse. scripts/test-ddraw-mouse.ps1. */
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
@@ -13,6 +13,7 @@
 
 static BOOL menu_up, clipped, dragging;
 static RECT clip;
+static POINT cursor = { 50, 50 };   /* where the fake cursor is, in screen coordinates (MapWindowPoints is a no-op here) */
 static DWORD tick = 1000;
 
 static BOOL WINAPI t_GetClipCursor(LPRECT r)
@@ -27,27 +28,35 @@ static HWND WINAPI t_FindWindowExA(HWND p, HWND after, LPCSTR c, LPCSTR t) { ret
 static BOOL WINAPI t_IsWindowVisible(HWND h) { return menu_up; }
 static HWND WINAPI t_GetParent(HWND h) { return (HWND)1; }
 static DWORD WINAPI t_GetTickCount(void) { return tick; }
+/* mouse_menu_gone_check runs on the game window's GUI thread only: the fake window (HWND)1 is this thread's. */
+static DWORD WINAPI t_GetWindowThreadProcessId(HWND h, LPDWORD pid) { if (pid) *pid = GetCurrentProcessId(); return h == (HWND)1 ? GetCurrentThreadId() : 0; }
 #undef GetClipCursor
 #undef FindWindowExA
 #undef IsWindowVisible
 #undef GetParent
 #undef GetTickCount
+#undef GetWindowThreadProcessId
 #define GetClipCursor t_GetClipCursor
 #define FindWindowExA t_FindWindowExA
 #define IsWindowVisible t_IsWindowVisible
 #define GetParent t_GetParent
 #define GetTickCount t_GetTickCount
+#define GetWindowThreadProcessId t_GetWindowThreadProcessId
 #include MOUSE_C
 
 static BOOL WINAPI s_ClipCursor(const RECT* r) { clipped = r != NULL; if (r) clip = *r; return TRUE; }
 static HWND WINAPI s_GetForegroundWindow(void) { return (HWND)1; }
 static SHORT WINAPI s_GetAsyncKeyState(int k) { return (SHORT)(dragging ? 0x8000 : 0); }
 static int WINAPI s_MapWindowPoints(HWND a, HWND b, LPPOINT p, UINT n) { return 0; }
+static BOOL WINAPI s_GetCursorPos(LPPOINT p) { *p = cursor; return TRUE; }
+static BOOL WINAPI s_SetCursorPos(int x, int y) { cursor.x = x; cursor.y = y; return TRUE; }
 
 CLIPCURSORPROC real_ClipCursor = s_ClipCursor;
 GETFOREGROUNDWINDOWPROC real_GetForegroundWindow = s_GetForegroundWindow;
 GETASYNCKEYSTATEPROC real_GetAsyncKeyState = s_GetAsyncKeyState;
 MAPWINDOWPOINTSPROC real_MapWindowPoints = s_MapWindowPoints;
+GETCURSORPOSPROC real_GetCursorPos = s_GetCursorPos;
+SETCURSORPOSPROC real_SetCursorPos = s_SetCursorPos;
 CNCDDRAW g_ddraw;
 CNCDDRAWCONFIG g_config;
 BOOL g_hook_active = TRUE;
@@ -79,6 +88,17 @@ int main(void)
     check("window, menu closed, button still held", FALSE);
     dragging = FALSE;
     check("window, menu closed", TRUE);
+    printf("%s window, menu closed: a cursor inside the game stays where it is (%ld,%ld)\n", cursor.x == 50 && cursor.y == 50 ? "PASS" : "FAIL", cursor.x, cursor.y);
+    if (cursor.x != 50 || cursor.y != 50) fails++;
+    /* The menu closes with the cursor on another monitor (no move over the game ever comes): it is put at
+     * the game's centre, then clipped. */
+    menu_up = TRUE;
+    check("window, menu open again", FALSE);
+    menu_up = FALSE;
+    cursor.x = 2000; cursor.y = 300;
+    check("window, menu closed with the cursor outside the game", TRUE);
+    printf("%s window, menu closed with the cursor outside: put at the centre (%ld,%ld)\n", cursor.x == 400 && cursor.y == 300 ? "PASS" : "FAIL", cursor.x, cursor.y);
+    if (cursor.x != 400 || cursor.y != 300) fails++;
     g_config.fullscreen = TRUE;
     menu_up = TRUE;
     check("fullscreen, menu open", FALSE);

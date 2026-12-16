@@ -1,5 +1,5 @@
 /*
- * Battle Lab: a save game travels between the PCs of a running match (board mp-zt-crash-rejoin, step 2; design in
+ * Battle Lab: a save game travels between the PCs of a running match (design in
  * docs/MULTIPLAYER-ONLINE.md "Leaving a game"). See savexfer.c. Used by our wsock32 (yrqolnet.c).
  */
 #pragma once

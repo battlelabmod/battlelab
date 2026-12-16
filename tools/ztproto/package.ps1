@@ -1,4 +1,4 @@
-# Build the 2-home network test zip for a friend (board ticket mp-zerotier-proto).
+# Build the 2-home network test zip for a friend.
 # Needs src/libzt and tools/bin/ztproto-x64/libzt.lib (tools/ztproto/build.cmd x64).
 # Output: tools/bin/YRQoL-network-test.zip
 $ErrorActionPreference = 'Stop'

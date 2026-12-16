@@ -45,13 +45,16 @@ def spoken(node) -> str:
 
 
 def install_step() -> tuple[list[str], list[str]]:
-    """What install_apply.py says to the player: its steps (say('STEP', ...)), and its reasons (fail(...), check_game)."""
+    """What install_apply.py says to the player: its steps (say('STEP', ...)), and its reasons (fail(...), check_game)
+    and warnings (say('WARN', ...), which Setup lists on its Done page)."""
     tree = ast.parse((ROOT / 'scripts' / 'install_apply.py').read_text(encoding='utf-8'))
     steps, reasons = [], []
     for n in ast.walk(tree):
         if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.args:
             if n.func.id == 'say' and spoken(n.args[0]) == 'STEP':
                 steps += [n.args[1].body, n.args[1].orelse] if isinstance(n.args[1], ast.IfExp) else [n.args[1]]
+            elif n.func.id == 'say' and spoken(n.args[0]) == 'WARN':   # a paragraph on the Done page, not a status bar line
+                reasons.append(n.args[1])
             elif n.func.id == 'fail':
                 reasons.append(n.args[0])
         elif isinstance(n, ast.FunctionDef) and n.name == 'check_game':

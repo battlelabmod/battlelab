@@ -6,7 +6,7 @@ For each thread: its start address and, after a brief suspend, EIP plus the retu
 (a heuristic scan: dwords that point just after a call instruction inside a loaded module), named as module!export+off,
 or module!function+off from a linker map file (--map, e.g. our wsock32.dll / ztbridge.exe, built with /MAP).
 Reads only the process's memory and thread contexts; nothing is changed (threads are resumed at once). Works while
-Syringe is attached as the game's debugger (no debugger needed). Board bug-late-online-match-stall: run-tests calls it
+Syringe is attached as the game's debugger (no debugger needed). Run-tests calls it
 for a network test that stopped early, so a stalled match leaves evidence of who waits where.
 """
 import ctypes

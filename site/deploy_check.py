@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Refuse to deploy a preview (noindex) build to the live site (ticket bug-site-preview-deploy-goes-live).
+"""Refuse to deploy a preview (noindex) build to the live site.
 
 wrangler runs this before every `wrangler deploy` / `wrangler versions upload` from site/ (wrangler.jsonc "build").
 The Worker serves battlelab.games and www, so a plain `python -I build.py` (preview: noindex meta, X-Robots-Tag:

@@ -107,8 +107,8 @@
   "Taunts": "叫囂",
   "Game": "遊戲",
   "Development": "開發",
-  "Click a command, press its new key (Esc cancels). Right-click a command to clear its key.": "按一下命令，再按新按鍵（Esc 取消）。按右鍵清除按鍵。",
-  "Q W E R pick a build tab; A S D F G / Z X C V B build that icon; Esc cancels the last one.": "Q W E R 選擇生產分頁；A S D F G / Z X C V B 生產該圖示；Esc 取消最後一項。",
+  "Click a command, press its new key (Esc cancels). Right-click clears its key.": "按一下命令，再按新按鍵（Esc 取消）。按右鍵清除按鍵。",
+  "Q W E R pick a build tab; A S D F G / Z X C V B build the icon; Esc cancels.": "Q W E R 選擇分頁；A S D F G / Z X C V B 生產；Esc 取消。",
   "While Build keys is on, each build icon shows its key.": "開啟生產按鍵時，每個圖示會顯示其按鍵。",
   "Classic: original keys. Modern: adds Build keys. Custom: your own keys.": "Classic：原始按鍵。Modern：加上生產按鍵。自訂：你自己的按鍵。",
   "Show all commands, one category, or only this mod's commands.": "顯示所有命令、單一類別，或僅此模組的命令。",
@@ -137,6 +137,7 @@
   "Modern: the original keys with Build keys on. Press Save to keep it.": "Modern：原始按鍵並開啟生產按鍵。按「儲存」以保留。",
   "Classic: the original keys, Build keys off. Press Save to keep it.": "Classic：原始按鍵，關閉生產按鍵。按「儲存」以保留。",
   "Original keys restored. Press Save to keep them.": "已恢復原始按鍵。按「儲存」以保留。",
+  "Couldn't save your settings: the file is read-only or in use.": "無法儲存設定：檔案為唯讀或正在使用中。",
   "Key style": "鍵位",
   "Show:": "顯示：",
   "Build keys": "生產按鍵",
@@ -158,6 +159,7 @@
   "Click the cameo in this slot of the current sidebar tab (1 = top left, 2 = top right, 3 = second row left, ...).": "按一下目前分頁中此格的圖示（1 = 左上，2 = 右上，3 = 第二列左，...）。",
   "No quicksave to load.": "沒有可載入的快速存檔。",
   "Load your last quicksave? Progress since then will be lost.": "載入上次的快速存檔？之後的進度將會遺失。",
+  "Your last quicksave was made with a different game setup and can't be loaded.": "上次的快速存檔來自不同的遊戲設定，無法載入。",
   "Load": "載入",
   "Quickload": "快速載入",
   "Load the last quicksave (asks first).": "載入上次的快速存檔（會先詢問）。",
@@ -459,6 +461,7 @@
   "ALLIED": "盟軍",
   "SOVIET": "蘇聯",
   "YURI": "尤里",
-  "CONST.\nYARD": "建造場"
+  "CONST.\nYARD": "建造場",
+  "(not sent)": "(未送出)"
  }
 }

@@ -1,7 +1,8 @@
 // Offline checks for the Discord Worker: code parsing, code spotting, command replies, signature check, join page.
 import assert from "node:assert/strict";
 import worker, { parseCode, findCodes, handleInteraction, joinPage, cardFor, postCard, expireCards, cardKey, expireMinutes,
-  joinLinks, linkState, TOKEN_REJECTED, noteTtl, pickLang, pageLang, tr } from "./src/index.js";
+  joinLinks, linkState, TOKEN_REJECTED, noteTtl, pickLang, pageLang, tr, cacheStore, cardWait, CARD_GAP_S, CARD_LIMIT,
+  CARD_WINDOW_S } from "./src/index.js";
 import TEXTS from "./src/i18n.json" with { type: "json" };
 
 assert.equal(parseCode("abcd-efgh-jkmn"), "ABCD-EFGH-JKMN");
@@ -53,7 +54,7 @@ assert.equal(buttons(r.data)[1].label, "Join 4444-5555-6666");
 r = await body(handleInteraction({ type: 2, data: { name: "Join button", target_id: "9", resolved: { messages: { 9: { content: "hi" } } } } }));
 assert.equal(r.data.flags, 64);
 
-// ---- cards as Rally Point's own messages + expiry (board rallypoint-card-expiry) ----
+// ---- cards as Rally Point's own messages + expiry ----
 // A fake KV (sorted list, metadata) and a fake Discord that records each call.
 function fakeKV() {
   const m = new Map();
@@ -95,7 +96,7 @@ assert.deepEqual(dc.calls[0].body.allowed_mentions, { parse: [] });
 assert.equal(buttons(dc.calls[0].body)[0].url, "https://join.battlelab.games/7K3Q-X9TA-22MP", "the posted card is the same card");
 assert.deepEqual([...kv.m.keys()], [cardKey(T0, "c1", "555")]);
 assert.deepEqual(kv.m.get(cardKey(T0, "c1", "555")).meta, { t: "Battle Lab game open", l: ["Host: <@42>"] }, "no Room Code kept");
-// KV forgets the note by itself an hour after the expiry (board sec-rally-kv-ttl).
+// KV forgets the note by itself an hour after the expiry.
 assert.equal(kv.m.get(cardKey(T0, "c1", "555")).ttl, 60 * 60 + 3600, "expirationTtl = expiry*60 + 3600");
 assert.equal(noteTtl({ CARD_EXPIRE_MIN: "2" }), 2 * 60 + 3600, "follows CARD_EXPIRE_MIN");
 
@@ -144,7 +145,7 @@ assert.equal(kv.m.size, 1, "edited card forgotten, the newer one kept");
 out = await expireCards(env, fakeDiscord(429), T0 + 95 * 60000);
 assert.deepEqual(out, { edited: 0, dropped: 0, kept: 1 });
 assert.equal(kv.m.size, 1);
-// A reset bot token (401): the card is kept, and the log says what to do (board sec-rally-token-docs).
+// A reset bot token (401): the card is kept, and the log says what to do.
 {
   const logs = [], log = console.log;
   console.log = (m) => logs.push(String(m));
@@ -165,8 +166,7 @@ await expireCards(env, dc, T0);
 assert.equal(dc.calls.length, 0, "no cards, no calls");
 
 // A card Discord refuses to edit for good (400: e.g. its thread was archived) is forgotten and the next card still
-// ends in the same run; a Discord error (500) or a failed request keeps the rest for the next run
-// (ticket bug-rally-expiry-stuck-card).
+// ends in the same run; a Discord error (500) or a failed request keeps the rest for the next run.
 {
   const kv2 = fakeKV(), env2 = { DISCORD_BOT_TOKEN: "tok", CARDS: kv2, CARD_EXPIRE_MIN: "60" };
   await postCard(hostI, cardFor(hostI), env2, fakeDiscord(200, "801"), T0);
@@ -248,7 +248,7 @@ res = await worker.fetch(new Request("https://join.battlelab.games/"), {});
 assert.equal(res.status, 302);
 assert.match(joinPage(null), /isn't a Room Code/);
 // Every join page (open, ended, changed, no code) carries the headers that keep it from being framed, scripted from
-// elsewhere, cached or indexed (board bug-rally-tests-not-wired). The page's own script and style must be allowed.
+// elsewhere, cached or indexed. The page's own script and style must be allowed.
 {
   const henv = { DISCORD_BOT_TOKEN: "tok", CARD_EXPIRE_MIN: "60" }, HC = "7K3Q-X9TA-22MP";
   const open = (await joinLinks([HC], henv, Date.now()))[HC];
@@ -271,10 +271,10 @@ assert.match(joinPage(null), /isn't a Room Code/);
     assert.doesNotMatch(page, /<script(?![^>]*\ssrc="\/join\.js")|<style|\son[a-z]+=|\sstyle=/i, `${what} page: nothing inline, the policy would block it`);
   }
 }
-// The menu path the game really has: Multiplayer opens the Friends hub with Join with Room Code (bug-joinpage-online-step).
+// The menu path the game really has: Multiplayer opens the Friends hub with Join with Room Code.
 assert.match(joinPage("ABCD-EFGH-JKMN"), /Multiplayer, then Join with Room Code/);
 assert.doesNotMatch(joinPage("ABCD-EFGH-JKMN"), /Online,/);
-// ---- signed Join links, KV failures (board sec-rally-expiry-quota) ----
+// ---- signed Join links, KV failures ----
 const lenv = { DISCORD_BOT_TOKEN: "tok", CARD_EXPIRE_MIN: "60" };
 const C = "7K3Q-X9TA-22MP";
 const links = await joinLinks([C], lenv, T0);
@@ -318,9 +318,69 @@ assert.equal(buttons(dc.calls[0].body)[0].url, links[C]);
 // Through the Worker with a token: the posted card's button is signed with the post time.
 dc = fakeDiscord();
 globalThis.fetch = dc;
-res = await worker.fetch(await signAny(JSON.stringify(hostI)), { DISCORD_PUBLIC_KEY: pub, DISCORD_BOT_TOKEN: "tok", CARDS: fakeKV() });
+res = await worker.fetch(await signAny(JSON.stringify(hostI)), { DISCORD_PUBLIC_KEY: pub, DISCORD_BOT_TOKEN: "tok", CARDS: fakeKV() },
+  { rateStore: cacheStore(null, new Map()) });
 globalThis.fetch = realFetch;
 assert.equal(await linkState(C, q(buttons(dc.calls[0].body)[0].url), lenv), "open");
+
+// One member can't use up the free plan: a card per CARD_GAP_S, CARD_LIMIT an hour.
+{
+  const st = cacheStore(null, new Map());
+  assert.equal(await cardWait("7", st, T0), 0, "first card");
+  assert.equal(await cardWait("7", st, T0 + 1000), CARD_GAP_S - 1, "too soon after the first");
+  assert.equal(await cardWait("8", st, T0 + 1000), 0, "another member isn't held up");
+  assert.equal(await cardWait("", st, T0 + 1000), 0, "no user id: not limited");
+  let t = T0;
+  for (let k = 1; k < CARD_LIMIT; k++) { t += CARD_GAP_S * 1000; assert.equal(await cardWait("7", st, t), 0, `card ${k + 1}`); }
+  const w = await cardWait("7", st, t + CARD_GAP_S * 1000);
+  assert.ok(w > CARD_GAP_S && w <= CARD_WINDOW_S, `over the hourly limit: ${w} s`);
+  assert.equal(await cardWait("7", st, T0 + CARD_WINDOW_S * 1000 + 1), 0, "the oldest card left the hour");
+  // A refused try isn't counted.
+  const st2 = cacheStore(null, new Map());
+  await cardWait("9", st2, T0);
+  for (let k = 1; k < 20; k++) await cardWait("9", st2, T0 + k * 1000);
+  assert.equal(await cardWait("9", st2, T0 + CARD_GAP_S * 1000), 0, "spamming during the gap doesn't extend it");
+  // The Cache API copy is read back (a new Worker instance in the same data centre).
+  const fakeCache = { m: new Map(), async match(u) { const v = this.m.get(u); return v ? new Response(v) : undefined; },
+    async put(u, resp) { this.m.set(u, await resp.text()); } };
+  await cardWait("10", cacheStore(fakeCache, new Map()), T0);
+  assert.equal(await cardWait("10", cacheStore(fakeCache, new Map()), T0 + 1000), CARD_GAP_S - 1, "remembered through the cache");
+  // Memory forgets a member an hour after their newest card.
+  const mem = new Map();
+  await cardWait("12", cacheStore(null, mem), T0);
+  await cardWait("13", cacheStore(null, mem), T0 + CARD_WINDOW_S * 1000 + 1);
+  assert.deepEqual([...mem.keys()], ["13"], "an hour-old member is forgotten");
+  const brokenCache ={ async match() { throw new Error("down"); }, async put() { throw new Error("down"); } };
+  assert.equal(await cardWait("11", cacheStore(brokenCache, new Map()), T0), 0, "a broken cache never refuses a card");
+  // Through the Worker: the second /host within the gap gets the private "wait" reply and posts nothing.
+  const rs = { rateStore: cacheStore(null, new Map()) };
+  dc = fakeDiscord();
+  globalThis.fetch = dc;
+  const benv = { DISCORD_PUBLIC_KEY: pub, DISCORD_BOT_TOKEN: "tok", CARDS: fakeKV() };
+  await worker.fetch(await signAny(JSON.stringify(hostI)), benv, rs);
+  res = await worker.fetch(await signAny(JSON.stringify({ ...hostI, locale: "de" })), benv, rs);
+  globalThis.fetch = realFetch;
+  r = await res.json();
+  assert.equal(dc.calls.length, 1, "the second card isn't posted");
+  assert.equal(r.data.flags, 64, "only the caller sees it");
+  assert.equal(r.data.content, tr("de", "tooFast", { min: 1 }));
+  // Without the bot token the card is the reply (no KV write, no Discord request): not limited.
+  for (let k = 0; k < 3; k++) {
+    res = await worker.fetch(await signAny(JSON.stringify(hostI)), { DISCORD_PUBLIC_KEY: pub }, rs);
+    assert.equal((await res.json()).data.flags, 1 << 15, "reply card, not limited");
+  }
+}
+
+// The join page's style and script are static assets (no Worker run); the page links them.
+{
+  const fs = await import("node:fs");
+  for (const f of ["join.css", "join.js"]) {
+    assert.ok(fs.readFileSync(new URL(`./public/${f}`, import.meta.url), "utf8").length > 200, `public/${f}`);
+    assert.ok(joinPage("ABCD-EFGH-JKMN").includes(`"/${f}"`), `the page links /${f}`);
+  }
+  assert.match(fs.readFileSync(new URL("./public/join.js", import.meta.url), "utf8"), /getElementById\("open"\)/);
+  assert.match(fs.readFileSync(new URL("./wrangler.jsonc", import.meta.url), "utf8"), /"assets": \{ "directory": "\.\/public" \}/);
+}
 
 // KV put fails (daily write quota): posted, and the reply says honestly that the code stays.
 const kvFull = { ...fakeKV(), async put() { throw new Error("KV put() limit exceeded for the day"); } };
@@ -341,7 +401,7 @@ out = await expireCards(delEnv, dc, T0 + 61 * 60000);
 assert.deepEqual(out, { edited: 2, dropped: 0, kept: 0 }, "both cards edited despite the failed deletes");
 assert.deepEqual(dc.calls.map((c) => c.url.split("/").pop()), ["701", "702"]);
 
-// ---- refused before the body is read (board sec-rally-unsigned-body) ----
+// ---- refused before the body is read ----
 // A body that records whether anyone read it.
 function watchedBody(text) {
   const st = { read: false };
@@ -395,7 +455,7 @@ for (const [what, headers, want] of tries) {
   assert.equal(res.status, 400, "signed but not UTF-8");
 }
 
-// Signed bodies of an unexpected shape never cause an exception (board sec-rally-bad-json): no JSON object = 400, an
+// Signed bodies of an unexpected shape never cause an exception: no JSON object = 400, an
 // object with odd fields = the normal "no Room Code" answer, which only the caller sees.
 for (const body of ["null", "[]", "42", "\"x\""]) {
   res = await worker.fetch(await signAny(body), { DISCORD_PUBLIC_KEY: pub });
@@ -419,7 +479,7 @@ assert.equal(parseCode(123456789012), null, "a number is no Room Code");
 assert.equal(parseCode(["ABCD-EFGH-JKMN"]), null, "an array is no Room Code");
 assert.equal(parseCode(undefined), null);
 
-// board bug-rally-host-reply-after-post: a slow Discord or KV never holds the answer past its budget (Discord gives
+// A slow Discord or KV never holds the answer past its budget (Discord gives
 // up after 3 seconds and the player would run /host again: two cards).
 {
   const pause = (ms) => new Promise((res) => setTimeout(res, ms));
@@ -463,7 +523,7 @@ assert.equal(parseCode(undefined), null);
   assert.equal(later.length, 0, "fast: nothing left in the background");
 }
 
-// ---- languages (ticket rallypoint-translate) ----
+// ---- languages ----
 {
   const holes = (t) => (t.match(/\{\w+\}/g) || []).sort().join();
   const ticks = (t) => (t.match(/`[^`]*`/g) || []).join();

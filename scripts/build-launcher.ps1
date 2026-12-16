@@ -1,10 +1,10 @@
 <#
 .SYNOPSIS
   Builds the Battle Lab launcher (mod/launcher/launcher.c, x86 GUI exe) -> tools/bin/launcher/Battle Lab.exe.
-  It starts Play.cmd with no console window (Syringe's console listed Syringe/Ares/Phobos versions) and shows a
-  "Battle Lab" loading card until the game's window appears (board izndoop). setup.ps1 -Apply installs it.
+  It starts Play.cmd with no console window and shows a
+  "Battle Lab" loading card until the game's window appears. setup.ps1 -Apply installs it.
   Updates are only installed when their signature verifies with Battle Lab's release key, whose public half
-  (mod/launcher/release-pubkey.h, scripts/release-key.ps1) is built in (board sec-update-signing).
+  (mod/launcher/release-pubkey.h, scripts/release-key.ps1) is built in.
 .PARAMETER TestPubKey
   Test builds only (scripts/test-launcher.py): the hex of a throwaway key's 72-byte BCRYPT_ECCPUBLIC_BLOB, built in
   instead of the release key (compile-time YRQOL_TEST_KEY). Needs -OutDir; never writes tools/bin/launcher.
@@ -39,7 +39,7 @@ $vcvars = 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Aux
 # The Battlelab icon (mod/icon/Battlelab.ico, scripts/build-icon.py) as icon 1: Explorer, shortcuts and the window.
 $ico = (Join-Path $Root 'mod/icon/Battlelab.ico').Replace('\', '/')
 $rc = Join-Path $Obj 'icon.rc'
-# Version details (board c89d9sb): what Explorer's Properties > Details, Task Manager and the firewall prompt show.
+# Version details: what Explorer's Properties > Details, Task Manager and the firewall prompt show.
 $vnum = (@($version -split '[^0-9]+' | Where-Object { $_ }) + 0, 0, 0, 0)[0..3] -join ','
 # launcher_gen.h (version, addresses, "What's new") and the fonts (Russo One RCDATA 2, Barlow 3-5).
 $font = & (Join-Path $PSScriptRoot 'skin-gen.ps1') -OutDir $Obj

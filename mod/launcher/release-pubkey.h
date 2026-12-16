@@ -1,4 +1,4 @@
-// Battle Lab release signing key: the PUBLIC half only (written by scripts/release-key.ps1; board sec-update-signing).
+// Battle Lab release signing key: the PUBLIC half only (written by scripts/release-key.ps1).
 // The private half is the non-exportable CNG key "BattleLabRelease" (Microsoft Software Key Storage Provider) in the release
 // PC's user profile; scripts/package-release.ps1 signs each release with it. launcher.c verifies BattleLab-Setup.exe.sig
 // against this key (ECDSA P-256, a BCRYPT_ECCPUBLIC_BLOB: "ECS1", key length 32, then X and Y, big-endian).

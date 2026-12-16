@@ -1,7 +1,7 @@
 /*
- * Friend keys (board mp-zt-friend-keys): one key per friendship, made from both players' ZeroTier identities.
+ * Friend keys: one key per friendship, made from both players' ZeroTier identities.
  *
- * Board mp-zt-spoof-test showed that a modified client can send a frame from a friend's IPv6 address (ZeroTier checks
+ * A test showed that a modified client can send a frame from a friend's IPv6 address (ZeroTier checks
  * the sending node and its MAC, never the IP inside), so the sender address alone can't prove who a friend is.
  * Every ZeroTier node has a Curve25519 key pair; its node ID is a memory-hard hash of the public key, so a public
  * identity string can be checked against the node ID it claims (Identity::locallyValidate). Two nodes that know each
@@ -51,7 +51,7 @@ extern "C" int ztid_load(const char* storage, uint64_t self)
 	return err;
 }
 
-/* Board mp-streamer-mode-throwaway-id part 5: the Open room's throwaway identity, next to the real one, so a joiner's
+/* The Open room's throwaway identity, next to the real one, so a joiner's
    friend request sent to the room node can be checked (its key is made with the room's identity). storage NULL =
    forget it (back on our own ID). */
 static Identity* g_room;
@@ -110,7 +110,7 @@ extern "C" int ztid_room_key(const char* pub, uint64_t node, uint8_t key[32]) { 
 
 /* 1 = libzt holds no node: the last one was stopped and its thread has finished with it. Not the same as what the
    zts_ calls go by: they take a node for stopped as soon as zts_node_stop was called, while its thread can run on for
-   seconds (board bug-open-room-sends-fail-110; zt.c node_swap). libzt has no call for this, so read its own pointer:
+   seconds (zt.c node_swap). libzt has no call for this, so read its own pointer:
    Controls.cpp's service thread sets it to null after deleting the node. */
 namespace ZeroTier { class NodeService; extern NodeService* zts_service; }
 extern "C" int ztid_node_gone(void) { return *(ZeroTier::NodeService* volatile*)&ZeroTier::zts_service == 0; }
@@ -152,7 +152,7 @@ static void wipe(Identity*& which)
 	SecureZeroMemory(key, sizeof *key);
 }
 
-/* Crash scrub: forget our private keys. Overwritten in place, never freed (board bug-crash-scrub-may-hang): the other
+/* Crash scrub: forget our private keys. Overwritten in place, never freed: the other
    threads are suspended while the dump is written, and the one that crashed or any of them may hold the heap lock. */
 extern "C" void ztid_scrub(void)
 {
@@ -203,7 +203,7 @@ static int scrub_region(uint8_t* p, size_t n)
 	return hits;
 }
 
-/* Board bug-fulldump-zt-identity: a full-memory dump also holds the heap, where ZeroTier keeps its own copies of the
+/* A full-memory dump also holds the heap, where ZeroTier keeps its own copies of the
    private key (its node, the text of identity.secret as it read it). Nothing hands those out, so look through all
    writable memory for them. Call after ztid_scrub. Takes a second or two, no locks, no heap. Returns the copies wiped. */
 extern "C" int ztid_scrub_copies(void)

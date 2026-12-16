@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Put the commit a deploy was made from into the files that go live: <folder>/build.txt (ticket wf-ready-to-deploy-list).
+"""Put the commit a deploy was made from into the files that go live: <folder>/build.txt.
 
 scripts/deploy-list.py reads it back from the live address and lists the commits since: the board's "Ready to deploy"
 list. build.py stamps a live / prelaunch build; site/rallypoint/wrangler.jsonc runs this before every Rally Point deploy.

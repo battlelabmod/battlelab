@@ -1,5 +1,5 @@
-"""wavscan: look for a stutter or repeat in a voice line of a game recording (tools/bin/gamerec; board
-lxzdq0nlp84fxpav6sh5, "battle - bat- bat- battle control terminated").
+"""wavscan: look for a stutter or repeat in a voice line of a game recording (tools/bin/gamerec;
+"battle - bat- bat- battle control terminated").
 
     python -I scripts/wavscan.py REC.wav --at SECONDS [--len 4] [--png OUT.png]
 

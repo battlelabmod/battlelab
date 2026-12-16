@@ -1,4 +1,4 @@
-"""netpeer: a stand-in second player for one-PC multiplayer tests (board ticket mp-zt-testpeer).
+"""netpeer: a stand-in second player for one-PC multiplayer tests.
 
 Speaks the game's Network-lobby protocol over UDP, the way our wsock32 layer (mod/engine/net) carries it.
 The game must run with YRQOL_NET_PEERPORT=<our port> so its broadcasts are copied to us (ipxemu-style LAN
@@ -14,12 +14,12 @@ Packet = 20-byte header + payload (475 bytes for lobby messages):
           4 chat announce, ...)
   24      player name (ASCII, zero padded)
 
-Online (board mp-zt-transport): with --zt-join-dir DIR --zt-secret S (join the game's session; DIR = the game's
+Online: with --zt-join-dir DIR --zt-secret S (join the game's session; DIR = the game's
 zerotier identity folder), --zt-code CODE or --zt-host SECRET, netpeer starts tools/bin/net-qol/ztbridge.exe (a
 second ZeroTier identity running our transport, mod/engine/net/zt.c) and talks through it instead of loopback UDP.
 Addresses are then "zt:<virtual address>"; the default destination is every member (the lobby's broadcasts).
 It waits for the bridge's "zt: connected" (joiner) or "waiting for joiners" (host) line before the mode runs.
-Version gate (board mp-zt-versiongate): the bridge tells the host our identity = the game folder's gameplay files
+Version gate: the bridge tells the host our identity = the game folder's gameplay files
 (--zt-game-dir, default the dev folder) + mod/VERSION; --fake-version X / --fake-files GROUP make it differ, and a
 refused bridge prints "zt: the host refused us" (then netpeer ends: nothing more can happen).
 
@@ -154,7 +154,7 @@ class Peer:
             sys.exit(0)
 
     lag = 0.0   # seconds added before each packet we send (artificial lag for ping tests)
-    # A bad link (board test-net-jitter-loss): --jitter adds 0..J s more to each packet we send (packets can overtake
+    # A bad link: --jitter adds 0..J s more to each packet we send (packets can overtake
     # one another, as on the internet), --loss-out / --loss-in drop that share of what we send / hear. They act only
     # once a match starts (impair = True in Match.start), so the lobby's join steps stay clean and the test is about
     # the match. Their own random numbers (--net-seed), so a run can be repeated.
@@ -238,7 +238,7 @@ def game_packet(code: int, pid: int, payload: bytes, magic: int = GAME_MAGIC) ->
     return struct.pack('<I', checksum(body)) + body
 
 
-# The save transfer of a rejoin (board mp-zt-crash-rejoin step 2, mod/engine/net/savexfer.c): "YQSV", type, version,
+# The save transfer of a rejoin (mod/engine/net/savexfer.c): "YQSV", type, version,
 # body length (u16), body, FNV-1a 32 of everything before.
 SX_OFFER, SX_DATA, SX_ACK, SX_GO, SX_GOACK, SX_CANCEL = 1, 2, 3, 4, 5, 6
 # The Ready step after a rejoin's load (step 3b-1): "my player's Ready for the load with this id", repeated until
@@ -250,7 +250,7 @@ SX_READY, SX_READYACK = 7, 8
 # try number, once a second); a player answers 1 dropped, 2 ended or 3 heard (a save is coming).
 SX_ASK, SX_ANSWER = 9, 10
 VERDICTS = {1: 'dropped', 2: 'ended', 3: 'heard'}
-# Chat in the waiting boxes (step 3b-2 part 7, board mp-waitbox-chat): CHAT number (u32) + printable text (at most 80),
+# Chat in the waiting boxes (step 3b-2 part 7): CHAT number (u32) + printable text (at most 80),
 # repeated until CHATACK number; the game shows a line once per sender and number.
 SX_CHAT, SX_CHATACK = 11, 12
 SX_CHUNK = 1024
@@ -263,7 +263,7 @@ def read_match_file(path):
             data = f.read()
     except OSError:
         return None
-    # version 1 = a LAN match; version 2 = an online match, the same plus 16 bytes of room code (mp-zt-rejoin-online)
+    # version 1 = a LAN match; version 2 = an online match, the same plus 16 bytes of room code
     if (len(data), data[4:5]) not in ((12 + 8 * 48, b'\x01'), (12 + 8 * 48 + 16, b'\x02')) or data[:4] != b'BLMF':
         return None
     return struct.unpack_from('<I', data, 8)[0], data[5]
@@ -302,7 +302,7 @@ def marker_for(rid: int) -> int:
 
 # ------------------------------------------------------------------ Match
 class Match:
-    """The in-match side of a null player (board mp-nullpeer).
+    """The in-match side of a null player.
 
     After the host's start (cmd 11) both sides load and report progress (cmd 15, u32 percent at offset 67; 100 sent
     with an ack = loaded). Then the lockstep: every packet carries one 14-byte frame event first (the game's
@@ -410,6 +410,23 @@ class Match:
             if self.unacked.pop(pid, None):
                 print('match: events acked', flush=True)
             return
+        no_ack = getattr(self, 'no_ack', None)
+        if no_ack and self.t_match is not None:
+            m = time.time() - self.t_match
+            if no_ack[0] <= m < no_ack[0] + no_ack[1]:
+                if not getattr(self, 'no_ack_said', False):
+                    self.no_ack_said = True
+                    print(f'match: acks off (host at frame {self.frame})', flush=True)
+                if code == 0:
+                    seen = self.__dict__.setdefault('no_ack_seen', set())
+                    if pid in seen:
+                        return   # the host's resend of a packet we already took (a game drops it by its id)
+                    seen.add(pid)
+                    code = -1   # --match-no-ack: no ack, the packet still counts
+            elif m >= no_ack[0] + no_ack[1] and not getattr(self, 'no_ack_back', False):
+                self.no_ack_back = True
+                print(f'match: acks on again (host at frame {self.frame}, {getattr(self, "host_moves", 0)} host move '
+                      f'order(s) taken so far)', flush=True)
         if code == 0:   # wants an ack: the header alone with code 2 and the packet's id
             body = struct.pack('<HBBI', self.magic, 2, 0, pid) + b'\0' * 6
             self.peer._out(struct.pack('<I', checksum(body)) + body, addr)
@@ -423,7 +440,7 @@ class Match:
             self.host_house = house
             print(f'in match: host house {house}, frame {frame}, delay {delay}', flush=True)
         if self.frame is not None and frame + 30 < self.frame:
-            # the host loaded a save in place (board mp-zt-crash-rejoin): its lockstep starts over at the saved frame
+            # the host loaded a save in place: its lockstep starts over at the saved frame
             # with every order count at 0 (Queue_AI_Network's re-init, 0x647825), so ours does too. A real second
             # game would have loaded the same save; we hold no game state, so following its frames is enough.
             print(f'match: followed the host back to frame {frame} (was {self.frame})', flush=True)
@@ -449,7 +466,7 @@ class Match:
             elif getattr(self, 'surrender_moving', None) is not None:
                 self.surrender_at = (time.time() - self.t_match) + self.surrender_moving
         if count != getattr(self, 'host_count', 0) or (kind == 0x1C and len(pl) > 14):
-            # the host's own orders: its command count moved, or this frame event carries events (bug-quit-match-hangs-others)
+            # the host's own orders: its command count moved, or this frame event carries events
             self.host_count = count
             print(f'match: host events at frame {frame}: count {count}, crc {crc:08X}, bytes {pl[14:].hex() or "-"}', flush=True)
             if pl[14:] in (b'\x08\x13', b'\x13'):   # Quit: DESTRUCT + EXIT, or EXIT alone; they run `delay` frames on
@@ -465,6 +482,18 @@ class Match:
         if frame >= 300 and not getattr(self, 'said_running', False):
             self.said_running = True
             print(f'match running: frame {frame}', flush=True)
+        if kind == 0x1C and len(pl) > 14:
+            # --match-no-ack: count the host's move orders (MEGAMISSION) that reach us, and those after the acks came
+            # back, which are the ones its game held while its send queue to us was full (20b). A resend of a packet
+            # we already took while not acking carries old orders: the game drops it by its id, so don't count it.
+            moves = sum(1 for k, _ in orders_in(pl[14:]) if k == 4)
+            resend = code != -1 and pid in getattr(self, 'no_ack_seen', ())
+            if moves and not resend:
+                self.host_moves = getattr(self, 'host_moves', 0) + moves
+                if getattr(self, 'no_ack_back', False):
+                    self.host_moves_after = getattr(self, 'host_moves_after', 0) + moves
+                    print(f'match: held orders arrived: {self.host_moves_after} host move order(s) after the acks came '
+                          f'back (host at frame {frame})', flush=True)
         if kind == 0x1C:
             # The host dropped a player: every game that plays on drops them too and sends its own order, and the drop
             # needs them all (Reconnect.cpp, DropOrdered). Once per player; a load starts over (resume).
@@ -474,9 +503,9 @@ class Match:
                     self.drops_due.append(out)
             if self.forge_units is not None:
                 # --match-forge-units: we hold no game state, but the host's own orders name its units
-                for kind, data in orders_in(pl[14:]):
-                    if kind in (4, 9):   # the host's own missions and deploys, as bytes (board test-forged-orders-effect)
-                        print(f'match: host order {kind:02X} {data.hex()}', flush=True)
+                for order, data in orders_in(pl[14:]):   # not `kind`: our answer below starts with the packet's
+                    if order in (4, 9):   # the host's own missions and deploys, as bytes
+                        print(f'match: host order {order:02X} {data.hex()}', flush=True)
                 for unit in units_in(pl[14:]):
                     if unit not in self.host_units:
                         self.host_units.add(unit)
@@ -507,7 +536,7 @@ class Match:
                 and not getattr(self, 'surrendered', False) and time.time() - getattr(self, 'process_at', 0) > 4):
             # PROCESS_TIME (0x21, u16 ms per frame), as every game sends every ~4 s: the host's
             # Generate_Real_Timing_Event (0x647BB4) waits until every player has reported one (player +0x73 != -1)
-            # before it sends any TIMING event (board mp-net-input-delay). 5 ms = a fast PC.
+            # before it sends any TIMING event. 5 ms = a fast PC.
             self.process_at = time.time()
             events += bytes([0x21]) + struct.pack('<H', 5)
             n_events += 1
@@ -533,10 +562,17 @@ class Match:
             # ours (0x64BF63). A list past the table's end lands on the frames' checksums (0xB04474, 4 bytes each, a ring
             # of 256), so it is sent while the ring's start is in use: a game that stores it sees a desync.
             left = self.forge_targets[1]
-            events, n_events = left.pop(0)
+            item = left.pop(0)
+            events, n_events = item[:2]
+            if len(item) > 2:
+                # packets of their own, stamped with frames far past ours: the game treats their orders as late
+                for far in item[2]:
+                    self.game_send(0, struct.pack('<BBBIIHB', 0x1C, 0, sender, far, 0, self.sent, delay) + events, addr)
+                    self.sent += n_events
+                events, n_events = b'', 0
             if not left:
                 self.forge_targets = None
-                # Last, a packet of 14 bytes that starts with an order of 104 (0x25; board bug-orders-short-packet). The
+                # Last, a packet of 14 bytes that starts with an order of 104 (0x25). The
                 # game stops reading there, so it isn't one of the orders we sent.
                 self.game_send(0, bytes([0x25, 0, self.house]) + bytes(11), addr)
                 print('match: sent orders with impossible target lists', flush=True)
@@ -578,8 +614,8 @@ class Match:
     def forge_deploy_step(self):
         """--match-forge-units: DEPLOY for the host's units in one packet, 5 s after the last one was learned. The host's
         player scatters them (N + X), and a moving MCV doesn't deploy, so a DEPLOY sent with the other orders did nothing
-        even with the refusal switched off (board test-forged-orders-effect). The host starts with four units and the
-        test's N presses don't always reach the MCV (board bug-test35-scatter-unit-missed), so the numbers right next to
+        even with the refusal switched off. The host starts with four units and the
+        test's N presses don't always reach the MCV, so the numbers right next to
         the learned ones get a DEPLOY too: the game numbers a player's starting units in a row. One learned later gets its
         own then. Returns (orders, how many)."""
         if self.forge_units or not self.forge_deploys or time.time() < self.forge_deploy_at:
@@ -593,7 +629,7 @@ class Match:
         return b''.join(bytes([0x09]) + struct.pack('<I', n) + tail for n in numbers), len(numbers)
 
     def forge_place_step(self):
-        """--match-forge-place (board sec-one-order-check, part 3): build a building and place it far from our base, as a
+        """--match-forge-place: build a building and place it far from our base, as a
         modified client could; the game must refuse each such place. We hold no game state, so: once the host's three
         units are known and their orders sent (--match-forge-units), DEPLOY goes to the numbers around theirs (the game
         numbers every player's starting units in a row: ours deploys our MCV; the host's are left out; a gone player's
@@ -644,7 +680,7 @@ class Match:
         self.move_from = None
         # The host's game is busy with the load now: its first packet on the new marker comes about 3.5 s after the go
         # (both directions, 2026-11-30). The "host is gone" clock (6 s, save-serve) starts here, not at its last packet
-        # before the transfer, or a slower load counts as a crash (board bug-inplace-load-match-stalls).
+        # before the transfer, or a slower load counts as a crash.
         self.last_host = time.time()
         print(f'match: marker {self.magic:04X} ({why})', flush=True)
         # The Ready step: a real game's player presses Ready once the load is done and everyone has arrived.
@@ -798,7 +834,7 @@ class Match:
                 print(f'ask: answered {what} (match {mid:08X}, house {house})', flush=True)
 
     def endless_tick(self):
-        """--offer-endless FROM:TO (board bug-drop-locked-by-endless-transfer): the player being waited for offers a save
+        """--offer-endless FROM:TO: the player being waited for offers a save
         from FROM to TO seconds after going silent and sends only its first chunk, again and again."""
         if not self.offer_endless or self.state != 'silent':
             return
@@ -869,7 +905,7 @@ class Match:
             if now - tx['progress'] > 0.3:
                 offer = tx['base'] >= tx['n']
                 if now - tx.get('heard', now) > 2.0:
-                    # as savexfer.c (board bug-cold-rejoin-save-not-received): the game that answered is gone (a
+                    # as savexfer.c: the game that answered is gone (a
                     # stalled game's network thread answered, then it was ended and started again); the new one
                     # ignores chunks of a transfer it was never offered: offer again, from the first chunk
                     offer, tx['base'], tx['heard'] = True, 0, now
@@ -893,7 +929,7 @@ class Match:
         if p and p['code'] != 2 and getattr(self, 'surrendered', False) and not getattr(self, 'lobby_said', False):
             # The match is over and the host's game talks in the lobby again. Every lobby packet carries the game's
             # "product" (0xAA04, offset 18) and games drop one that carries anything else: a marker left over from
-            # a load must not show up here (board mp-zt-crash-rejoin, fresh-eyes review of step 2).
+            # a load must not show up here (fresh-eyes review of step 2).
             self.lobby_said = True
             print(f"lobby: the host is heard again, product {struct.unpack_from('<H', data, 18)[0]:04X}", flush=True)
         sx = sx_parse(data) if not p else None
@@ -901,7 +937,7 @@ class Match:
             self.on_save(sx[0], sx[1], addr)
             return
         if p and p['code'] != 2 and p.get('cmd') == 12 and self.t_match is not None:
-            # chat typed in the match (board chvzmo4arfsnvfulwk8y): the game's global cmd 12 packet, sent to each
+            # chat typed in the match: the game's global cmd 12 packet, sent to each
             # recipient's address (0x55EFAF); wide text at packet offset 68
             print(f'match chat heard: {wide_text(data).strip()}', flush=True)
         if p and p['code'] != 2 and p.get('cmd') == 0x1C and self.state == 'playing' and len(data) >= HEADER_LEN + 0x37:
@@ -1135,7 +1171,7 @@ class Match:
             if self.peer.impair and (self.peer.dropped_out or self.peer.dropped_in):   # only once some are lost
                 print(f'bad link dropped out={self.peer.dropped_out} in={self.peer.dropped_in}', flush=True)
             if self.state == 'playing' and self.frame is not None and last_frame is not None and last:
-                # the host's frame rate over the last ~5 s (board mp-net-latency: a laggy link must not crawl)
+                # the host's frame rate over the last ~5 s (a laggy link must not crawl)
                 fps = (self.frame - last_frame) / (now - last)
                 ok = fps >= getattr(self, 'expect_fps', 1e9)
                 print(f'match fps {"ok " if ok else ""}{fps:.0f}', flush=True)
@@ -1182,7 +1218,7 @@ def units_in(orders: bytes) -> list:
 def orders_for(unit: bytes) -> list:
     """Every order that names the unit or building carrying it out, for this one: (packet's orders, how many). DETONATE
     isn't there: it needs a bomb. DEPLOY isn't either: it comes later, once the units stand still (forge_deploy_step). Ares's 0x60 (soldiers move between garrisoned
-    buildings: a cell, then the building they leave; board sec-one-order-check) comes last: it is not in ORDER_SIZES."""
+    buildings: a cell, then the building they leave) comes last: it is not in ORDER_SIZES."""
     nobody = struct.pack('<iB', 0x7FFFFFF0, 0)
     plain = [bytes([kind]) + unit for kind in (0x01, 0x02, 0x06, 0x07, 0x11, 0x15, 0x16)]
     move = unit + bytes([2, 0]) + nobody * 3 + bytes(1)
@@ -1195,7 +1231,7 @@ def orders_for(unit: bytes) -> list:
 def wide_text(data: bytes, base: int = 68) -> str:
     """Room texts (slots, chat) are wide strings that start at packet offset 67 or 68 depending on the message:
     take the alignment whose first character is printable ASCII. A leading U+2060 (the mark of a line the game says,
-    not a player: the Start countdown, board qlgqyt1792bo2t0cd4hs) is dropped."""
+    not a player: the Start countdown) is dropped."""
     for start in (base, base - 1, base + 1):
         t = data[start:].decode('utf-16-le', 'replace').split('\0', 1)[0].lstrip('⁠')
         if t and 32 <= ord(t[0]) < 127:
@@ -1249,7 +1285,7 @@ def lobby_payload(cmd: int, name: str, chat_id: int = 0) -> bytes:
 def main():
     sys.stdout.reconfigure(encoding='utf-8', errors='replace')   # room texts are wide strings
     ap = argparse.ArgumentParser()
-    ap.add_argument('mode', choices=['announce', 'listen', 'query', 'host', 'join', 'remove'])
+    ap.add_argument('mode', choices=['announce', 'listen', 'query', 'host', 'join', 'remove', 'signoff'])
     ap.add_argument('--bind', default='127.0.0.1', help='local address to send from (127.0.0.2 etc.: another player on '
                     'the LAN as the game sees it)')
     ap.add_argument('args', nargs='*')
@@ -1267,17 +1303,17 @@ def main():
     ap.add_argument('--say', help='join: send this chat line once joined')
     ap.add_argument('--chat-at', action='append', help='join: TEXT@S = S seconds after joining, send room chat TEXT (_ = space; repeatable; the website loop 9i)')
     ap.add_argument('--spoof-chat', action='store_true', help='join, with --say: after it, two lines that pass as Battle '
-                    'Lab lines: one with the U+2060 marker in front, one under the name "Battle Lab" (board '
-                    'bug-chat-system-line-spoof: the host must drop both)')
-    ap.add_argument('--say-more', action='append', help='join, with --say: after it (and --spoof-chat), say this line too (_ = space; repeatable; board feat-chat-word-filter)')
+                    'Lab lines: one with the U+2060 marker in front, one under the name "Battle Lab" '
+                    '(the host must drop both)')
+    ap.add_argument('--say-more', action='append', help='join, with --say: after it (and --spoof-chat), say this line too (_ = space; repeatable)')
     ap.add_argument('--say-flood', type=int, default=0, help='join, with --say: after the other lines, this many '
-                    'lines of 55 one-letter words at once (board bug-chat-filter-cpu-flood: the game lets 3 lines per 2 s '
+                    'lines of 55 one-letter words at once (the game lets 3 lines per 2 s '
                     'from one sender through and drops the rest)')
     ap.add_argument('--say-raw', action='store_true', help='join, with --say: after the other lines, one chat line '
-                    'with no end: 112 wide letters and no zero, a 4-byte colour and nonzero padding to 475 bytes (board '
-                    'bug-chat-unterminated-room-line: the game must drop it and stay up)')
+                    'with no end: 112 wide letters and no zero, a 4-byte colour and nonzero padding to 475 bytes '
+                    '(the game must drop it and stay up)')
     ap.add_argument('--go', action='store_true', help='announce: after the first announce, send the match start (cmd 11) '
-                                                    'as if we hosted the room the game is in (board bug-rematch-go-from-anyone)')
+                                                    'as if we hosted the room the game is in')
     ap.add_argument('--freeze-after-accept', type=float, help='join: right after the accept (cmd 7, acked) read and send '
                     'nothing for this many seconds, as a slow PC building its Join screen does')
     ap.add_argument('--leave-after', type=float, help='join: sign off this many seconds after joining')
@@ -1286,7 +1322,7 @@ def main():
     ap.add_argument('--silent-after', type=float, help='join: stop answering this many seconds after joining; '
                     'host --room: this many seconds after a player joined, stop sending anything (no options, no '
                     'broadcasts, no acks) but keep listening, as a host the joiner no longer hears '
-                    '(board bug-room-joiner-loses-host-silent)')
+                    '')
     ap.add_argument('--learn', help="file for the join request's version/rules fields: 'host' saves the game's, "
                                     "'join' sends them (they differ per install)")
     ap.add_argument('--zt-join-dir', help="online: join the session hosted by the identity in this folder (the game's "
@@ -1296,58 +1332,60 @@ def main():
     ap.add_argument('--zt-code', help='online: join this invite code')
     ap.add_argument('--zt-id', help="online: our own ZeroTier identity folder (default tools/bin/net-qol/zt-peer; made on "
                                     "first use). Several netpeers at once each need their own, plus their own "
-                                    "--zt-port and --port (board test-4p-online-match)")
+                                    "--zt-port and --port")
     ap.add_argument('--zt-port', type=int, default=9995, help="online: our ZeroTier node's UDP port")
-    ap.add_argument('--zt-idle', action='store_true', help='online, no session: only presence (friends, board '
-                                                          'mp-zt-codebox step 2)')
+    ap.add_argument('--zt-idle', action='store_true', help='online, no session: only presence (friends'
+                                                          ')')
     ap.add_argument('--presence', help='online: tell --friend-dir this status (_ = space: Online, Friend_request, "Hosting..." carries our '
                                        'code); presence heard from anyone is logged as "zt: presence NAME | STATUS"')
     ap.add_argument('--friend-dir', help="online: the friend's identity folder ({game}/zerotier = the game)")
     ap.add_argument('--friend-token', help="online: the friend token our friend request carries (default: the "
-                                           "--friend-dir folder's friend.token; board mp-friendcode-token)")
+                                           "--friend-dir folder's friend.token)")
     ap.add_argument('--no-token', action='store_true', help='online: send our friend request without a token (the '
                                                           'game drops it: "without our token dropped")')
     ap.add_argument('--name', help="our player name where the mode doesn't take one (listen: 'peer'; the website's Friends hub still, test 9l)")
     ap.add_argument('--zt-host', help='online: host a session with this 4-character secret')
     ap.add_argument('--zt-open', action='store_true', help='online host with --presence Hosting: an Open room, under its '
-                    "own short-lived ID, opened once the friend has been heard (board bug-joinlink-open-friend-unnamed)")
+                    "own short-lived ID, opened once the friend has been heard")
     ap.add_argument('--zt-game-dir', help='online: game folder whose gameplay files the bridge reports (version gate)')
     ap.add_argument('--fake-version', help='online: report this Battle Lab version instead of mod/VERSION')
-    ap.add_argument('--fake-files', help='online: report this file group as changed (rules, art, ai, engine)')
+    ap.add_argument('--fake-files', help='online: report this file group as changed (rules, art, ai, engine; hooks = the loaded hook DLL list)')
     ap.add_argument('--door', help='online host: strangers wait at the door; allow:SECS / deny:SECS answers each after SECS '
-                    '(board mp-zt-host-approval)')
+                    '')
     ap.add_argument('--zt-match', action='store_true', help='online: the bridge counts everything we send as match '
-                    'packets (a joiner whose match is running; board bug-host-quit-others-dropped)')
+                    'packets (a joiner whose match is running)')
     ap.add_argument('--friends-only', action='store_true', help='online host: only friends get in, everyone else is '
-                    'turned away at once (board 7oa10x7ua7y2vc83a6le)')
+                    'turned away at once')
     ap.add_argument('--zt-inject', help="online joiner: once the host refused us, send a room data frame straight to the "
-                                        "node of this identity folder, 15 times (bridge env ZTB_INJECT; board "
-                                        "bug-net-joiner-takes-data-from-anyone)")
+                                        "node of this identity folder, 15 times (bridge env ZTB_INJECT"
+                                        ")")
     ap.add_argument('--zt-poke', help='online join: SECS:PORT = SECS after joining, send every member one datagram for '
-                                      'IPX socket PORT (board bug-net-relay-any-local-port: the game must drop it '
+                                      'IPX socket PORT (the game must drop it '
                                       'unless it bound that socket)')
     ap.add_argument('--ping-delay', help='online: the bridge answers pings this many ms late (a slow link)')
     ap.add_argument('--door-stall', help='online host with --door allow: after letting a player in, answer nothing for SECS '
-                    '(the let-in answer arrives late, as over a slow relay; board bug-join-gives-up-slow-link)')
+                    '(the let-in answer arrives late, as over a slow relay)')
     ap.add_argument('--reject', default='256', help='host without --room: the reason(s) a join is turned away with, '
                     "one per join request in turn (the game's reject codes: 0 name already used, 1 game full; the default 256 is no reason the game knows: only \"Request denied.\" in its chat), e.g. 1,0")
     ap.add_argument('--no-answer', action='store_true', help='host: stay listed but never answer a join request')
     ap.add_argument('--pick', action='append', help='join: SECS:R<country>,<colour>,<start>,<team>, our own row change '
                                                     'SECS after joining (repeatable; -3 = Observer, -2 = Random)')
     ap.add_argument('--pick-as', action='append', help='join: SECS:NAME:R<country>,<colour>,<start>,<team>, a row change '
-                    'sent under another player\'s NAME, as a modified client could (board bug-room-options-by-name: '
+                    'sent under another player\'s NAME, as a modified client could ('
                     'the host must drop it)')
     ap.add_argument('--signoff-on-reject', action='store_true', help='join: sign off when the host removes us, as a real game does')
+    ap.add_argument('--say-after-reject', metavar='TEXT', help='join: once the host removes us, post this chat line in '
+                    'its room anyway (_ = space), as a modified client could; the host must drop it')
     ap.add_argument('--ask-again-after-reject', type=float, help='join: this many seconds after the host removes us, ask '
-                    'to join its room again from the same session (still a ZeroTier member; board bug-kick-rejoin-skips-door)')
+                    'to join its room again from the same session (still a ZeroTier member)')
     ap.add_argument('--ask-again-after-deny', type=float, help='join, with --ask-again-after-reject: turned away at the '
                     'door, keep polling the room (cmd 0 every 2 s, as the room list of a real game does) and ask once more '
-                    'after SECS; the second answer ends it (board bug-door-rejoin-no-feedback)')
+                    'after SECS; the second answer ends it')
     ap.add_argument('--room', action='store_true', help='host: run a real game room (confirm the join, send slots and '
                                                         'options, replayed from room-templates.json) instead of '
                                                         'turning joiners away')
     ap.add_argument('--fake-map', nargs='?', const='BLNOMAPX.MAP', metavar='NAME',
-                    help='host --room: advertise a map the joiner does not have (board bug-map-from-host-unreviewed). '
+                    help='host --room: advertise a map the joiner does not have. '
                          "Rewrites the options (cmd 23) map file to NAME (default BLNOMAPX.MAP) and its hash to a "
                          'different value, both same-length so the packet keeps its size, so the joiner fails its '
                          'local map check and would download the file from us.')
@@ -1355,19 +1393,23 @@ def main():
                     help='host --room: broadcast the match start GO (cmd 11) this many seconds after a player joined, '
                          "as the host's Start Game does. With --fake-map this drives the joiner into its download "
                          'path, so a map-transfer block can be tested.')
+    ap.add_argument('--press-start', metavar='SECS:READY', help="host --room: press Start Game as a Battle Lab host does, "
+                         'SECS seconds after a player joined and again READY seconds after each time they say Ready. '
+                         'Not ready: they are asked to press Ready (cmd 0x28). Ready: the countdown runs in the room chat '
+                         '("5..." to "1...", "Countdown stopped: ..." when they say Not Ready), then GO. With --play we '
+                         'stay in the match as its host (house 0); --match-quit-after leaves it again')
     ap.add_argument('--kick-after', type=float, help='host --room: remove the joiner this many seconds after it '
                                                      "joined, as the game's host does when it sets the joiner's row to "
-                                                     'Open / Closed (cmd 8, reason 0: board x7nplk)')
+                                                     'Open / Closed (cmd 8, reason 0)')
     ap.add_argument('--close-after', type=float, help='host --room: close the room (sign off) this many seconds after '
                                                       'a player joined')
     ap.add_argument('--ready', action='store_true', help="join: check in like a real joiner (tell the host we have "
                                                           "the map and accept its options), so the host's Start Game "
                                                           "works; once the host starts the match, go silent (the "
-                                                          "game's own disconnect handling drops us: board "
-                                                          "mp-zt-matchpeer)")
+                                                          "game's own disconnect handling drops us"
+                                                          ")")
     ap.add_argument('--ready-after', type=float, help="join --ready: wait this many seconds after joining before "
-                                                      "the first check-in (the room shows us unready meanwhile: "
-                                                      "board j3wtn72)")
+                                                      "the first check-in (the room shows us unready meanwhile)")
     ap.add_argument('--accept-after', type=float, help="join --ready: check in with 'K1' (has the map) at once but "
                                                        "send 'A1' (ready) only this many seconds after joining")
     ap.add_argument('--unaccept-on-chat', help="join --ready: once a room chat line contains this text (_ = space), "
@@ -1377,11 +1419,11 @@ def main():
     ap.add_argument('--rejoin-after', type=float, help="join --ready: after going silent at the match start, come back "
                                                        "once this many seconds have passed and the host's game is in "
                                                        "the lobby again (it announces itself): find its game and join "
-                                                       "and check in again (board mp-zt-roomstays). --leave-after then "
+                                                       "and check in again. --leave-after then "
                                                        "counts from the rejoin")
     ap.add_argument('--play', action='store_true', help="join --ready: don't go silent at the match start: load "
                                                          "with the host and play as a player who gives no orders "
-                                                         "(board mp-nullpeer)")
+                                                         "")
     ap.add_argument('--house', type=int, default=1, help='join --play: our house index in the match (the host is 0 '
                                                          'in a 2-player room)')
     ap.add_argument('--match-silent-after', type=float, help='join --play: go silent (no replies, no acks) this many '
@@ -1391,53 +1433,56 @@ def main():
                     'says are printed as "chat heard: ..."')
     ap.add_argument('--match-silent-for', type=float, help='join --play: ... and come back after this many seconds '
                                                            '(without it: silent for good)')
+    ap.add_argument('--match-no-ack', metavar='FROM:FOR', help='join --play: FROM seconds into the match, stop acking '
+                    "the host's packets for FOR seconds while still sending our frames (a link that loses the acks "
+                    "only): the host's send queue to us fills")
     ap.add_argument('--match-say', help='join --play: TEXT@S = S seconds into the match, chat TEXT (_ = space) to the '
                     "host as the game's in-match chat does (cmd 12); chat the host types in the match is printed as "
-                    '"match chat heard: ..." (board chvzmo4arfsnvfulwk8y)')
+                    '"match chat heard: ..."')
     ap.add_argument('--late-progress', action='store_true', help='join --play: while the host loads, report 100%% once '
-                                                                 'and then a late 98%% (board bug-lan-match-start-split)')
+                                                                 'and then a late 98%%')
     ap.add_argument('--match-vote-after', type=float, help='join --play, with --match-silent-after: this many seconds '
                                                            "after going silent, cast the game's Drop vote against the "
-                                                           'host (as a player who no longer hears it would; board '
-                                                           'bug-drop-live-player-plays-alone)')
+                                                           'host (as a player who no longer hears it would'
+                                                           ')')
     ap.add_argument('--match-vote-bad', type=int, metavar='N', help='join --play, with --match-vote-after: 4 s before '
                     'that vote, send two with the made-up player number N (outside 0-7), which the game must ignore '
-                    '(board bug-drop-vote-house-unchecked)')
+                    '')
     ap.add_argument('--match-agree-after', type=float, metavar='S', help="join --play: agree to the host's Drop vote only "
                     'after S seconds, as a player who still hears the one being dropped and has to press Drop')
     ap.add_argument('--match-forge-drop', metavar='H@S', help="join --play: S seconds into the match, order house H "
                     "dropped (the game's event 0x23), though it is still there, in our own and every other player's name, "
-                    'as a modified client could (board bug-drop-order-forged: the game must not drop it)')
+                    'as a modified client could (the game must not drop it)')
     ap.add_argument('--match-forge-late', metavar='S', type=float, help='join --play: S seconds into the match, send an '
-                    'order of a type no game has (0x50) for a frame 60 frames past (board sec-one-order-check: the '
+                    'order of a type no game has (0x50) for a frame 60 frames past (the '
                     "game's late-order log line)")
     ap.add_argument('--match-forge-targets', metavar='S', type=float, help='join --play: S seconds into the match, send '
                     'orders whose list of targets lies outside the table or is longer than the packet, as a modified '
-                    'client could (board bug-orders-target-list-bounds), an ADDPLAYER order longer than the packet '
-                    '(board bug-orders-addplayer-length), orders with a number outside the table it is looked up in '
-                    '(board bug-orders-index-unchecked), orders of a type or with a value no game sends (board '
-                    'sec-one-order-check), and orders the packet ends in the middle of (board bug-orders-short-packet): '
+                    'client could, an ADDPLAYER order longer than the packet '
+                    ', orders with a number outside the table it is looked up in '
+                    ', orders of a type or with a value no game sends'
+                    ', and orders the packet ends in the middle of: '
                     'the match must carry on')
     ap.add_argument('--match-honest-orders', metavar='S', type=float, help='join --play: S seconds into the match, send '
                     'honest orders of the kinds the game checks the values of (production with a valid and a negative '
-                    'number, missions -1 and 31), which do nothing for a player without a factory (board '
-                    'sec-one-order-check: the game must not refuse them)')
+                    'number, missions -1 and 31), which do nothing for a player without a factory '
+                    '(the game must not refuse them)')
     ap.add_argument('--match-forge-units', action='store_true', help="join --play: each time the host's player orders a "
-                    'unit for the first time, give that unit every kind of order too, as a modified client could (board '
-                    'bug-orders-other-players-units: the game must ignore them)')
+                    'unit for the first time, give that unit every kind of order too, as a modified client could '
+                    '(the game must ignore them)')
     ap.add_argument('--match-forge-place', metavar='N[,N...]', help='join --play, with --match-forge-units: once the '
                     "host's units are known, deploy ours, build building number N (its [BuildingTypes] entry minus 1; the first "
                     'one the game starts) and place it far from our base again and again, as a modified client could '
-                    '(board sec-one-order-check: the game must refuse each place)')
+                    '(the game must refuse each place)')
     ap.add_argument('--match-forge-place-at', metavar='X,Y[:X,Y...][/B]', help='with --match-forge-place: the cells to '
                     'place at, in turn (default: six cells far apart); /B sends B of them in each try (a sweep: once one '
-                    'works the building is gone, so the game logs no more refusals; board test-forged-orders-effect)')
+                    'works the building is gone, so the game logs no more refusals)')
     ap.add_argument('--match-forge-leave', metavar='H@S', help='join --play: S seconds after the match has carried on '
                     'from a wait, surrender and leave in the name of house H, who is still there, as a modified client '
-                    'could (board bug-orders-forged-sender: nothing may happen to that player)')
+                    'could (nothing may happen to that player)')
     ap.add_argument('--match-vote-house', type=int, metavar='H', help='join --play, with --match-vote-after: vote out the '
-                    'player of house H instead of the host, who is still there, in every player\'s name (board '
-                    'bug-drop-vote-healthy-player: the game must not drop them)')
+                    'player of house H instead of the host, who is still there, in every player\'s name '
+                    '(the game must not drop them)')
     ap.add_argument('--match-surrender-after', type=float, help='join --play: surrender (the DESTRUCT event, as the '
                                                                 "game's Surrender: the house blows up) this many seconds "
                                                                 'into the match; netpeer plays on as a defeated house')
@@ -1445,16 +1490,16 @@ def main():
                                                                   'rate reaches this as "match fps ok N"')
     ap.add_argument('--process-time', action='store_true', help='join --play: report a PROCESS_TIME event every 4 s '
                                                                 "until we surrender, as a real game does, so the host's "
-                                                                'TIMING events run (board mp-net-input-delay)')
+                                                                'TIMING events run')
     ap.add_argument('--save-rejoin', action='store_true', help="join --play: while silent (--match-silent-after), still "
-                    "take a save the host sends (board mp-zt-crash-rejoin); its GO brings us back into the match, as a "
+                    "take a save the host sends; its GO brings us back into the match, as a "
                     "player whose game crashed and who rejoins")
     ap.add_argument('--save-send-back', type=float, help='join --play: this many seconds after a save was received and '
                     'its GO came, go silent again (the host takes a save only while its match waits), send the same '
                     'save back to the host and tell it to load (the host as the receiver)')
     ap.add_argument('--send-back-note', action='store_true', help="join --play, with --save-send-back: the save carries "
-                    "its note, as a rejoin's save for our own house does; refused once, it is sent again (board "
-                    "bug-rejoin-go-acked-then-refused)")
+                    "its note, as a rejoin's save for our own house does; refused once, it is sent again"
+                    "")
     ap.add_argument('--save-corrupt', action='store_true', help='join --play, with --save-send-back: first send a copy '
                     'with one byte changed (the host must refuse it: the hash differs), then the real one')
     ap.add_argument('--save-stall', action='store_true', help='join --play, with --save-rejoin: take the save the host '
@@ -1479,19 +1524,19 @@ def main():
                     'seconds after the frames move after the last load (with --match-silent-again: after load 2)')
     ap.add_argument('--note-bad-mode', nargs='?', type=int, const=1, default=0, metavar='N',
                     help='join --play, with --save-serve: on serve N (default 1) send the note with a game mode index '
-                    'out of range (board bug-rejoin-note-options-unchecked): the restarted game must refuse it')
+                    'out of range: the restarted game must refuse it')
     ap.add_argument('--note-bad-house', type=int, default=0, metavar='N', help='join --play, with --save-serve: on serve N '
-                    'the note says we are house 8 (board bug-rejoin-saver-race; players are 0 to 7): the restarted game must '
+                    'the note says we are house 8 (players are 0 to 7): the restarted game must '
                     'refuse it')
     ap.add_argument('--serve-again', action='store_true', help='join --play, with --save-serve: when the game that took '
                     'the served save is gone again (6 s), serve the save once more (each restart of one match gets it)')
     ap.add_argument('--save-serve', action='store_true', help="join --play: when the host's game is gone (no match "
                     "packet for 6 s) after a save was received, be the PC that waits: offer that save, with its note, "
-                    "to the host's address until its restarted game takes it (board mp-zt-crash-rejoin, step 3a)")
+                    "to the host's address until its restarted game takes it")
     ap.add_argument('--serve-surrender-after', type=float, help='join --play, with --save-serve: surrender this many '
                     'seconds after the served save runs on the host')
     ap.add_argument('--match-file', help="join --play: the game's match file ({game}/BLMATCH.NET): the match id an ask "
-                    "carries and the one a game's ask must carry (board mp-zt-crash-rejoin, step 3b-1)")
+                    "carries and the one a game's ask must carry (step 3b-1)")
     ap.add_argument('--ask-after-silent', type=float, help='join --play, with --match-silent-after and --save-rejoin: '
                     'this many seconds after going silent, ask the host to get back in (as a restarted game does), once '
                     'a second until a save is offered')
@@ -1516,7 +1561,7 @@ def main():
     globals()['STOP_FILE'] = a.stop_file or ''
     if a.args and a.mode in ('host', 'join'):
         # %XX in the player name is that character (test scripts split on spaces and lines): a name with a line feed,
-        # "bob%0Azz" (board bug-friends-name-newline-in-file)
+        # "bob%0Azz"
         import re
         a.args[0] = re.sub(r'%([0-9A-Fa-f]{2})', lambda m: chr(int(m.group(1), 16)), a.args[0])
     if a.zt_join_dir:   # {root} = this repository (47-host-bye-match joins another netpeer's identity)
@@ -1569,8 +1614,8 @@ def main():
 
         # answer player (cmd 3) as the game's own host sends it (0x5DFF6E): name, byte 45 = 0x38, u32 at 75 = the room
         # id of our name. A joiner ignores an answer whose id isn't that of the game it asked about (0x5E0532), so the
-        # host never gets into its player list and every room packet after it is dropped (board
-        # bug-netpeer-room-joiner-options; the old fixed 0x04AE is the id of "test" only).
+        # host never gets into its player list and every room packet after it is dropped
+        # (the old fixed 0x04AE is the id of "test" only).
         player = bytearray(lobby_payload(3, name))
         player[45 - HEADER_LEN] = 0x38
         struct.pack_into('<I', player, 75 - HEADER_LEN, room_id(name))
@@ -1594,7 +1639,56 @@ def main():
                 body = body.replace(b'C2h6TheqfHMLTJaV8cg+x/hXq9Q=', b'BLnomapBLnomapBLnomapBLnom0=', 1)
             return body
 
+        def room_say(text: str):
+            # A line of the game's own in the room chat (RoomReady.cpp SayToRoom: U+2060 in front, no "[name] " shown)
+            msg = bytearray(lobby_payload(12, name))
+            line = ('\u2060' + text + '\r\n').encode('utf-16-le')
+            msg[68 - HEADER_LEN:68 - HEADER_LEN + len(line)] = line
+            msg[292 - HEADER_LEN:294 - HEADER_LEN] = b'\xf0\xf0'
+            struct.pack_into('<I', msg, 296 - HEADER_LEN, room_id(name))
+            peer.send(0, bytes(msg), room['joiner'])
+            print(f'room: said {text}', flush=True)
+
+        def send_go():
+            # Westwood NET_GO: the host pressed Start Game. The real host broadcasts cmd 11; we also send it to the
+            # joiner so it is not missed on one PC.
+            go = lobby_payload(11, name)
+            peer.send(0, go, room['joiner'])
+            peer.send(1, go)
+            room['started'] = True
+            print('room: started (go)', flush=True)
+            if a.play:
+                match.start(None, room['joiner'])
+
+        def press_start():
+            # --press-start, once per pass of the loop below
+            first, _, after = a.press_start.partition(':')
+            now = time.time()
+            if room.get('count') is not None:
+                if now >= room['count_at']:
+                    if room['count'] == 0:
+                        room['count'] = None
+                        send_go()
+                    else:
+                        room_say(f"{room['count']}...")
+                        room.update(count=room['count'] - 1, count_at=now + 1.0)
+            elif not room.get('pressed') and now - room['at'] >= float(first) and not room.get('ready'):
+                room['pressed'] = True
+                peer.send(0, lobby_payload(0x28, name), room['joiner'])   # the game's own nudge (0x5E3630)
+                print('room: start refused, asked for Ready', flush=True)
+            elif room.get('press') and room.get('ready') and now - room['ready'] >= float(after or 2):
+                room.update(press=False, count=5, count_at=now)
+                print('room: start pressed, countdown', flush=True)
+
+        # the match with --play: we are its host, house 0 (a joiner's game is house 1), and play it as the null player
+        match = Match(peer, name, a.dump, 0, a.match_silent_after, a.match_silent_for, a.match_quit_after,
+                      a.match_surrender_after)
+        match.expect_fps = a.expect_fps
+
         def on_packet(p, data, addr):
+            if a.play and room.get('started'):
+                match.on_packet(p, data, addr)
+                return
             if p['code'] == 2:
                 return
             if room.get('silent'):   # --silent-after: only listen for the joiner's sign-off
@@ -1617,9 +1711,15 @@ def main():
                 return
             if a.room and p.get('cmd') == 23 and addr == room['joiner']:
                 # the joiner's answer to our options: 'K1' has the map, 'K0' / 'K2' not (gamemd 0x5E55E4 / 0x5E567E),
-                # 'A1' / 'A0' ready or not. Before the room-id fix above none came (board bug-netpeer-room-joiner-options)
+                # 'A1' / 'A0' ready or not. Before the room-id fix above none came
                 text = data[67:].split(b'\0', 1)[0].decode('latin-1')
                 print(f"room: {room['name']} sent {text[:40]!r}", flush=True)
+                if text[:2] in ('A0', 'A1') and (text[1] == '1') != bool(room.get('ready')):
+                    room['ready'] = time.time() if text[1] == '1' else None
+                    room['press'] = bool(room['ready'])   # --press-start: Start again once ready for a while
+                    if room.get('count') is not None and not room['ready']:
+                        room['count'] = None
+                        room_say(f"Countdown stopped: {room['name']} is not ready.")
                 return
             if p.get('cmd') == 0:
                 peer.send(0, bytes(answer), addr)
@@ -1647,6 +1747,10 @@ def main():
         start = time.time()
         end = start + secs
         while running(end):
+            if a.play and room.get('started'):
+                match.tick()
+                peer.pump(min(end, time.time() + 0.02), on_packet)
+                continue
             if room.get('silent'):   # --silent-after: the joiner hears nothing from us any more; we still listen
                 peer.pump(min(end, time.time() + 1.0), on_packet)
                 continue
@@ -1658,7 +1762,7 @@ def main():
                 continue
             peer.send(1, lobby_payload(4, name, chat_id))
             if not a.room and a.vanish_after is not None and time.time() - start >= a.vanish_after:
-                # lobby only: a host that crashes while listed (board mp-lobby-vanish): no sign off, no goodbye
+                # lobby only: a host that crashes while listed: no sign off, no goodbye
                 print('lobby: vanished (no sign off, no goodbye)', flush=True)
                 for b in BRIDGES:
                     b.kill()
@@ -1669,16 +1773,14 @@ def main():
                 peer.send(0, room_packet('23'), room['joiner'])   # the game's host repeats its options every ~2 s
                 since = time.time() - room['at']
                 if a.start_after is not None and since >= a.start_after and not room.get('started'):
-                    # Westwood NET_GO (board bug-map-from-host-unreviewed): the host pressed Start Game. The real
-                    # host broadcasts cmd 11; we also send it to the joiner so it is not missed on one PC.
-                    go = lobby_payload(11, name)
-                    peer.send(0, go, room['joiner'])
-                    peer.send(1, go)
-                    room['started'] = True
-                    print('room: started (go)', flush=True)
+                    send_go()
+                if a.press_start and not room.get('started'):
+                    press_start()
+                    if room.get('started'):
+                        continue
                 if a.kick_after is not None and since >= a.kick_after and not room.get('kicked'):
                     kick = bytearray(lobby_payload(8, ''))   # the game's own: 0x5DB600 (from 0x5EC9F0) sends cmd 8
-                    struct.pack_into('<I', kick, 67 - HEADER_LEN, 4)   # with reason 4 (board bug-eject-reads-as-kick)
+                    struct.pack_into('<I', kick, 67 - HEADER_LEN, 4)   # with reason 4
                     peer.send(0, bytes(kick), room['joiner'])
                     room['kicked'] = True
                     print(f"room: kicked {room['name']}", flush=True)
@@ -1698,7 +1800,7 @@ def main():
                     BRIDGES.clear()
                     print('netpeer done', flush=True)
                     os._exit(0)
-            peer.pump(min(end, time.time() + 1.0), on_packet)
+            peer.pump(min(end, room['count_at'] if room.get('count') is not None else end, time.time() + 1.0), on_packet)
         return
     if a.mode == 'join':
         # join [NAME] [SECONDS]: find the player's game (query game -> answer game) and ask to join it (cmd 6,
@@ -1709,11 +1811,11 @@ def main():
 
         def checkin_tags():
             # --accept-after: 'K1' (has the map) at once, 'A1' (ready) only this many seconds after joining, so the
-            # host's Start Game meets a player who has the map but isn't ready (board 9dif18xc9qeof2ft4ns8)
+            # host's Start Game meets a player who has the map but isn't ready
             if a.accept_after and not (state['joined'] and time.time() - state['joined'] >= a.accept_after):
                 return ('K1',)
             # --unaccept-on-chat / --reaccept-after: 'A0' (not ready, the game's own un-accept) from the chat line
-            # on, so the host's Start countdown meets a player who takes Ready back (board fhzg5bm8bfdg7j1ng7t6)
+            # on, so the host's Start countdown meets a player who takes Ready back
             ua = state.get('unaccepted_at')
             if ua and not (a.reaccept_after is not None and time.time() - ua >= a.reaccept_after):
                 return ('K1', 'A0')
@@ -1735,15 +1837,16 @@ def main():
             def move(where, n, sent):
                 return bytes([0x04, n]) + nobody + struct.pack('<BB', 2, where) + nobody * 3 + bytes(1) + nobody * sent
             # Twice past the table; more targets than the packet holds; a stored list past the table; an order of type 0.
-            # Then ADDPLAYER (0x1F: a length, then that much data; board bug-orders-addplayer-length), in one packet: one
-            # that holds its 3 bytes and one that claims 2 GB. Then numbers outside their tables (board
-            # bug-orders-index-unchecked), too high and negative: ALLY's house, SPECIAL_PLACE's superweapon, ANIMATION's both.
-            # Each counts as one order. Then orders of a type or with a value no game sends (board sec-one-order-check), three
+            # Then ADDPLAYER (0x1F: a length, then that much data), in one packet: one
+            # that holds its 3 bytes and one that claims 2 GB. Then numbers outside their tables,
+            # too high and negative: ALLY's house, SPECIAL_PLACE's superweapon, ANIMATION's both.
+            # Each counts as one order. Then orders of a type or with a value no game sends, three
             # packets: production with a number outside its list, a negative one for PRODUCE and an unknown kind of thing;
             # types the game never sends in a LAN or online match (SPECIAL, RESPONSE_TIME, ABOUTTOEXIT, FALLBACKHOST),
             # two SAVEGAMEs in a row (no bytes: the first runs, the second comes too soon) and 0x50, nobody's (no bytes,
-            # last); speed, latency and TIMING values out of range (rate 0 and 11, delay 400, 0 frames a second) and
-            # missions 40 and -128. Last, 14 bytes of an order of 65 (0x26) after a 0x19, which count as none (board bug-orders-short-packet; on_game sends another). First two honest ones, for three
+            # last); speed, latency and TIMING values out of range (rate 0 and 11, delay 400, 0 frames a second), one
+            # TIMING in range, which only the master's game sends (we never are: the host's house comes first), and
+            # missions 40 and -128. Last, 14 bytes of an order of 65 (0x26) after a 0x19, which count as none (on_game sends another). First two honest ones, for three
             # units: list 7, then the same as it is stored.
             far = 0x10000000
             made_up = [struct.pack('<B3i2h', 0x0B, 7, far, 0, 0, 0)] + [
@@ -1751,9 +1854,10 @@ def main():
                 for kind, rtti, n in ((0x0E, 40, -1), (0x0E, 99, 0), (0x0E, 40, far), (0x0F, 7, far), (0x10, 16, far),
                                       (0x2E, 3, far))]
             never = [struct.pack('<Bi', 0x18, 0), bytes([0x1B, 1, 0x27]), struct.pack('<Bi', 0x28, 7), bytes([0x1D, 0x1D, 0x50])]
-            values = [struct.pack('<Bi', 0x0D, 9), struct.pack('<Bi', 0x24, 9)] + [
+            # latency 1 is in range, but the game sends it only in internet mode (rooms run in LAN mode)
+            values = [struct.pack('<Bi', 0x0D, 9), struct.pack('<Bi', 0x24, 9), struct.pack('<Bi', 0x24, 1)] + [
                 struct.pack('<BHHB', 0x20, fps, ahead, rate) for fps, ahead, rate in ((30, 200, 0), (30, 20, 11),
-                                                                                   (30, 400, 2), (0, 20, 2))] + [
+                                                                                   (30, 400, 2), (0, 20, 2), (30, 20, 2))] + [
                 bytes([0x04, 1]) + nobody + bytes([40, 0]) + nobody * 3 + bytes(1),
                 bytes([0x05]) + nobody + bytes([0x80]) + nobody * 2 + bytes(8)]
             match.forge_targets = (a.match_forge_targets, [
@@ -1761,12 +1865,19 @@ def main():
                 (move(0, 200, 0), 1), (move(100, 0, 0), 1), (bytes(1), 1),
                 (struct.pack('<BI3xBI', 0x1F, 3, 0x1F, 0x7FFFFFF0), 2),
                 (b''.join(struct.pack('<BiBi4xB4i', 0x03, n, 0x12, n, 0x14, n, n, 0, 0) for n in (far, -1)), 6),
-                # Honest ones of the same kinds: ally with the host, one's first superweapon (not ready), and the alliance off again.
+                # Ally with the host and the alliance off again: honest, they run. Between them our first superweapon, which isn't
+                # charged: in range, but refused (the game itself would skip it).
                 (struct.pack('<BiBi4xBi', 0x03, 0, 0x12, 0, 0x03, 0), 3),
                 (b''.join(made_up), len(made_up)), (b''.join(never), 7), (b''.join(values), len(values)),
+                # An alliance with our own house, and ChronoWarp (superweapon 4) with no charged Chronosphere.
+                # Then a speed order in two packets of its own stamped
+                # far past every PC's frame (0x7FFFFFF0, and 0x90000000, past the signed range): the game takes
+                # them as late, so they neither hold its order list nor run.
+                (struct.pack('<BiBi4x', 0x03, a.house, 0x12, 4), 2),
+                (struct.pack('<Bi', 0x0D, 6), 1, (0x7FFFFFF0, 0x90000000)),
                 (bytes([0x19, 0x26]) + bytes(13), 0)])
         if a.match_honest_orders is not None:
-            # Honest orders of the kinds whose values the game checks (board sec-one-order-check), in one packet: build the
+            # Honest orders of the kinds whose values the game checks, in one packet: build the
             # first unit type, hold it, cancel it, cancel all of a kind (number -1), place a building with number -1 (as the
             # game does), and two missions for nobody: -1 (none) and 31. Without a factory they do nothing.
             nobody = struct.pack('<iB', 0x7FFFFFF0, 0)
@@ -1801,6 +1912,8 @@ def main():
             match.chat_say = (text.replace('_', ' '), float(at))   # the test scripts split on spaces
         match.save_rejoin, match.send_back, match.save_corrupt = a.save_rejoin, a.save_send_back, a.save_corrupt
         match.save_stall = a.save_stall
+        if a.match_no_ack:
+            match.no_ack = tuple(float(x) for x in a.match_no_ack.split(':'))
         match.back_note = 2 if a.send_back_note else 0   # how many times the save with its note is sent
         if a.offer_endless:
             match.offer_endless = tuple(float(x) for x in a.offer_endless.split(':'))
@@ -1843,7 +1956,7 @@ def main():
                 state['joined'] = time.time()
                 print('rejoined' if state.get('round') else 'joined', flush=True)
                 if a.freeze_after_accept and not state.get('round'):
-                    # board bug-online-joiner-dropped-room-open-freeze: a game that builds its Join screen acks cmd 7
+                    # A game that builds its Join screen acks cmd 7
                     # (done above, in pump) and then reads and sends nothing for a while; the host's packets wait in
                     # the socket and are answered after
                     try:   # the host resends its options all the while: room for 40 s of them
@@ -1858,6 +1971,14 @@ def main():
                 if a.signoff_on_reject and state.get('host'):   # a real game signs off at once when removed
                     peer.send(0, lobby_payload(10, name), state['host'])
                     print('signed off after the reject', flush=True)
+                if a.say_after_reject and state.get('host'):   # as a modified client could: post in the room anyway
+                    msg = bytearray(lobby_payload(12, name))
+                    text = (a.say_after_reject.replace('_', ' ') + '\r\n').encode('utf-16-le')
+                    msg[68 - HEADER_LEN:68 - HEADER_LEN + len(text)] = text
+                    msg[292 - HEADER_LEN:294 - HEADER_LEN] = b'\xf0\xf0'
+                    struct.pack_into('<I', msg, 296 - HEADER_LEN, room_id(state.get('host_name') or 'test'))
+                    peer.send(0, bytes(msg), state['host'])
+                    print('said after the reject ' + a.say_after_reject, flush=True)
                 if a.ask_again_after_reject is not None:
                     state['again_at'] = time.time() + a.ask_again_after_reject
             elif cmd == 12:   # chat: wide text at packet offset 68
@@ -1911,7 +2032,7 @@ def main():
                 peer.mute = True   # silent, but still listening for the host's lobby announce
                 peer.pump(min(end, time.time() + 1.0), on_packet)
                 continue
-            if state.get('started') and a.play:   # a null player: keep the match going (board mp-nullpeer)
+            if state.get('started') and a.play:   # a null player: keep the match going
                 match.tick()
                 peer.pump(min(end, time.time() + 0.02), on_packet)
                 continue
@@ -1956,7 +2077,7 @@ def main():
                 break
             if not state['asked']:
                 peer.send(1, lobby_payload(0, name))
-            # --pick SECS:TEXT (board mp-observer-lobby): a joiner's own Side / Colour / Start / Team change, as the
+            # --pick SECS:TEXT: a joiner's own Side / Colour / Start / Team change, as the
             # game's Join screen sends it (cmd 0x18, "R<country>,<colour>,<start>,<team>" at packet offset 67;
             # gamemd 0x5E21CD / 0x5E3850). Country -3 = Observer, -2 = Random.
             for k, pick in enumerate(a.pick or []):
@@ -1975,7 +2096,7 @@ def main():
                     msg[67 - HEADER_LEN:67 - HEADER_LEN + len(text)] = text.encode('latin-1')
                     peer.send(0, bytes(msg), state['host'])
                     print(f'picked as {other} {text}', flush=True)
-            # --zt-poke SECS:PORT (board bug-net-relay-any-local-port): SECS after joining, one datagram to every member
+            # --zt-poke SECS:PORT: SECS after joining, one datagram to every member
             # with IPX destination socket PORT, as a modified client could send it. The receiving game may hand it
             # only to a socket it bound itself, never to another program's UDP port on its PC.
             if a.zt_poke and state['joined'] and not state.get('poked'):
@@ -1985,7 +2106,7 @@ def main():
                     peer._out(b'BLTEST-POKE'.ljust(40, b'\0'), ('zt:ffffffff', int(port_s)))
                     print(f'poked port {port_s}', flush=True)
             # A game in a room asks about the other players about once a second (cmd 2, query player: the name
-            # in it is the player asked about, not the sender; board twopc-small-findings-1123 #4).
+            # in it is the player asked about, not the sender).
             if state['joined']:
                 for other in state.get('others', []):
                     peer.send(1, lobby_payload(2, other))
@@ -2007,7 +2128,7 @@ def main():
                 text = (a.say + '\r\n').encode('utf-16-le')
                 msg[68 - HEADER_LEN:68 - HEADER_LEN + len(text)] = text
                 msg[292 - HEADER_LEN:294 - HEADER_LEN] = b'\xf0\xf0'
-                # the room id of the host's name (a joining game checks it; board bug-chatline-roomid-test-only)
+                # the room id of the host's name (a joining game checks it)
                 struct.pack_into('<I', msg, 296 - HEADER_LEN, room_id(state.get('host_name') or 'test'))
                 peer.send(0, bytes(msg), state['host'])
                 print(f'said {a.say}', flush=True)
@@ -2020,9 +2141,9 @@ def main():
                     peer.send(0, bytes(msg), state['host'])
                 if a.spoof_chat:
                     print('said the spoofed lines', flush=True)
-                for line in a.say_more or ():   # board feat-chat-word-filter: _ = space
+                for line in a.say_more or ():   # _ = space
                     line = line.replace('_', ' ')
-                    time.sleep(0.7)   # the game takes 3 chat lines per 2 s from one sender (bug-chat-filter-cpu-flood)
+                    time.sleep(0.7)   # the game takes 3 chat lines per 2 s from one sender
                     msg = bytearray(lobby_payload(12, name))
                     text = (line + '\r\n').encode('utf-16-le')
                     msg[68 - HEADER_LEN:68 - HEADER_LEN + len(text)] = text
@@ -2030,7 +2151,7 @@ def main():
                     struct.pack_into('<I', msg, 296 - HEADER_LEN, room_id(state.get('host_name') or 'test'))
                     peer.send(0, bytes(msg), state['host'])
                     print(f'said {line}', flush=True)
-                if a.say_flood:   # board bug-chat-filter-cpu-flood: one burst, no pause
+                if a.say_flood:   # One burst, no pause
                     time.sleep(2.1)   # the lines above don't count against it
                     for _ in range(a.say_flood):
                         msg = bytearray(lobby_payload(12, name))
@@ -2040,7 +2161,7 @@ def main():
                         struct.pack_into('<I', msg, 296 - HEADER_LEN, room_id(state.get('host_name') or 'test'))
                         peer.send(0, bytes(msg), state['host'])
                     print(f'said {a.say_flood} flood lines', flush=True)
-                if a.say_raw:   # board bug-chat-unterminated-room-line
+                if a.say_raw:
                     msg = bytearray(lobby_payload(12, name))
                     n = len(msg)
                     msg[68 - HEADER_LEN:292 - HEADER_LEN] = ('A' * 112).encode('utf-16-le')
@@ -2057,7 +2178,7 @@ def main():
                 peer.pump(time.time() + 1.0, on_packet)
                 return
             if state['joined'] and a.vanish_after is not None and time.time() - state['joined'] >= a.vanish_after:
-                # board bug-online-joiner-no-host-packets: the joiner's PC is gone (crash, pulled cable): no sign off,
+                # The joiner's PC is gone (crash, pulled cable): no sign off,
                 # and online no ZeroTier frames either, unlike --silent-after (its bridge keeps the PC heard)
                 print('vanished (no sign off, no goodbye)', flush=True)
                 for b in BRIDGES:
@@ -2068,12 +2189,12 @@ def main():
             if state['joined'] and a.silent_after is not None and time.time() - state['joined'] >= a.silent_after:
                 print('going silent (no acks, no replies)', flush=True)
                 # still read, never answer: a Battle Lab host that drops us for silence says so with a 6-byte
-                # YQDROP (board bug-silent-joiner-left-in-room)
+                # YQDROP
                 told = False
                 asked = 0.0
                 while running(end):
                     # --silent-lobby: a game that left the room and sits on the lobby screen keeps asking for games
-                    # (cmd 0); the host must not take that for a room member (board bug-silent-joiner-lobby-heard)
+                    # (cmd 0); the host must not take that for a room member
                     if a.silent_lobby and time.time() - asked >= 1.0:
                         asked = time.time()
                         peer.send(0, lobby_payload(0, name), state['host'])
@@ -2088,7 +2209,7 @@ def main():
             peer.pump(min(end, time.time() + 1.0), on_packet)
         return
     if a.mode == 'remove':
-        # remove [NAME] [SECONDS] (board bug-room-remove-from-anyone): as a modified client in the same room could,
+        # remove [NAME] [SECONDS]: as a modified client in the same room could,
         # send the game a room removal (cmd 8, reason 4: what only the room's host sends) once a second. Run it with
         # --bind 127.0.0.2 so it comes from an address that is not the room's host; the game must stay in the room.
         name = a.args[0] if a.args else 'netpeer'
@@ -2099,6 +2220,19 @@ def main():
             struct.pack_into('<I', kick, 67 - HEADER_LEN, 4)
             peer.send(0, bytes(kick))
             print('sent removal', flush=True)
+            peer.pump(min(end, time.time() + 1.0))
+        print('netpeer done', flush=True)
+        return
+    if a.mode == 'signoff':
+        # signoff NAME [SECONDS]: as a modified client in the same room could, send the game a sign-off (cmd 10) in
+        # another player's name (the host's, say) once a second. Run it with --bind 127.0.0.2: a joining game must
+        # only take such a packet from its room's host, or for the sender's own name, and stay in the room.
+        name = a.args[0] if a.args else 'netpeer'
+        secs = float(a.args[1]) if len(a.args) > 1 else 3
+        end = time.time() + secs
+        while time.time() < end:
+            peer.send(0, lobby_payload(10, name))
+            print('sent sign-off as ' + name, flush=True)
             peer.pump(min(end, time.time() + 1.0))
         print('netpeer done', flush=True)
         return

@@ -1,4 +1,4 @@
-/* Who stays a match peer by talking to savexfer.c (board bug-savexfer-heard-keeps-dropped-alive): a dropped player must not,
+/* Who stays a match peer by talking to savexfer.c: a dropped player must not,
  * a player in a long transfer or Ready step must. The real savexfer.c with a faked clock; no sockets, no game.
  * scripts/test-net-layer.ps1 */
 #define WIN32_LEAN_AND_MEAN

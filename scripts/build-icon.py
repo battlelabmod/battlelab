@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds the Battlelab icon (board launcher-logo): mod/icon/battlelab-icon.js -> mod/icon/Battlelab.ico.
+"""Builds the Battlelab icon: mod/icon/battlelab-icon.js -> mod/icon/Battlelab.ico.
 
   python -I scripts/build-icon.py            # render with headless Chrome (or Edge), write the .ico and the 256 PNG
   python -I scripts/build-icon.py --sheet    # also save a contact sheet (tests/out/icon-sheet.png) to check by eye

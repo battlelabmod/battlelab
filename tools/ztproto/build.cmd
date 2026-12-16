@@ -1,5 +1,5 @@
 @echo off
-rem Prototype build of libzt + ztping with plain cl.exe (no CMake). Ticket mp-zerotier-proto.
+rem Prototype build of libzt + ztping with plain cl.exe (no CMake).
 rem Usage: build.cmd [x64|x86]   (from the repo root; needs src\libzt cloned)
 setlocal enabledelayedexpansion
 set ARCH=%1
@@ -13,7 +13,7 @@ set LW=%Z%\ext\lwip\src
 set PORT=%Z%\ext\lwip-contrib\ports\win32
 set OUT=%R%\tools\bin\ztproto-%ARCH%
 set OBJ=%OUT%\obj
-rem Every .obj in this folder goes into libzt.lib, so it starts empty (board bug-libzt-build-leftover-obj).
+rem Every .obj in this folder goes into libzt.lib, so it starts empty.
 if exist "%OBJ%" rd /s /q "%OBJ%"
 if not exist "%OBJ%" mkdir "%OBJ%"
 

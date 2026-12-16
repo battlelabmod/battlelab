@@ -107,8 +107,8 @@
   "Taunts": "Sprüche",
   "Game": "Spiel",
   "Development": "Entwicklung",
-  "Click a command, press its new key (Esc cancels). Right-click a command to clear its key.": "Befehl anklicken, neue Taste drücken (Esc bricht ab). Rechtsklick löscht.",
-  "Q W E R pick a build tab; A S D F G / Z X C V B build that icon; Esc cancels the last one.": "Q W E R wählen den Baureiter; A S D F G / Z X C V B bauen das Symbol; Esc bricht den letzten Auftrag ab.",
+  "Click a command, press its new key (Esc cancels). Right-click clears its key.": "Befehl anklicken, neue Taste drücken (Esc bricht ab). Rechtsklick löscht.",
+  "Q W E R pick a build tab; A S D F G / Z X C V B build the icon; Esc cancels.": "Q W E R wählen den Reiter; A S D F G / Z X C V B bauen; Esc bricht ab.",
   "While Build keys is on, each build icon shows its key.": "Bei aktiven Bautasten zeigt jedes Bausymbol seine Taste.",
   "Classic: original keys. Modern: adds Build keys. Custom: your own keys.": "Classic: Originaltasten. Modern: mit Bautasten. Eigene: deine Tasten.",
   "Show all commands, one category, or only this mod's commands.": "Alle Befehle, eine Kategorie oder nur die Befehle dieser Mod.",
@@ -137,6 +137,7 @@
   "Modern: the original keys with Build keys on. Press Save to keep it.": "Modern: Originaltasten mit Bautasten. Speichern, um es zu behalten.",
   "Classic: the original keys, Build keys off. Press Save to keep it.": "Classic: Originaltasten ohne Bautasten. Speichern, um es zu behalten.",
   "Original keys restored. Press Save to keep them.": "Originaltasten wiederhergestellt. Speichern, um sie zu behalten.",
+  "Couldn't save your settings: the file is read-only or in use.": "Einstellungen konnten nicht gespeichert werden: Die Datei ist schreibgeschützt oder in Gebrauch.",
   "Key style": "Tasten",
   "Show:": "Zeigen:",
   "Build keys": "Bautasten",
@@ -158,6 +159,7 @@
   "Click the cameo in this slot of the current sidebar tab (1 = top left, 2 = top right, 3 = second row left, ...).": "Klickt das Symbol auf diesem Platz des Reiters (1 = oben links, 2 = oben rechts, 3 = zweite Reihe links ...).",
   "No quicksave to load.": "Kein Schnellspeicherstand vorhanden.",
   "Load your last quicksave? Progress since then will be lost.": "Letzten Schnellspeicherstand laden? Der Fortschritt seitdem geht verloren.",
+  "Your last quicksave was made with a different game setup and can't be loaded.": "Dein letzter Schnellspeicherstand stammt aus einem anderen Spiel-Setup und kann nicht geladen werden.",
   "Load": "Laden",
   "Quickload": "Schnellladen",
   "Load the last quicksave (asks first).": "Lädt den letzten Schnellspeicherstand (fragt vorher).",
@@ -459,6 +461,7 @@
   "ALLIED": "ALLIIERT",
   "SOVIET": "SOWJET",
   "YURI": "YURI",
-  "CONST.\nYARD": "BAUHOF"
+  "CONST.\nYARD": "BAUHOF",
+  "(not sent)": "(nicht gesendet)"
  }
 }

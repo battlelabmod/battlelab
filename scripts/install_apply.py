@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Battle Lab installer: the install step (board 6rm29s6y11kkdiz6ecph). Stdlib only.
+"""Battle Lab installer: the install step. Stdlib only.
 
 Run by "Battle Lab Setup.exe" (mod/installer/installer.c) with the Python it carries, from the unpacked payload
 (scripts/package-release.ps1 builds it):
@@ -7,7 +7,7 @@ Run by "Battle Lab Setup.exe" (mod/installer/installer.c) with the Python it car
   python -I install_apply.py --game "<the player's Yuri's Revenge folder>" --dest "<new Battle Lab folder>"
                              --payload "<unpacked payload>" [--preset classic|hybrid|modern] [--screen WxH]
   python -I install_apply.py check --game "<folder>"     # is this a usable Yuri's Revenge folder? (exit 0 = yes)
-  ... --repair   (board rzhfoxz5gybw28oejtdk: Setup's Repair / update) copies only game files that are missing or
+  ... --repair   (Setup's Repair / update) copies only game files that are missing or
                  changed, puts every Battle Lab file back, and keeps the player's controls choices (no --preset).
 
 What it does, in order (the same result as scripts/setup.ps1 -Install -Apply, without the dev-only parts):
@@ -25,23 +25,32 @@ What it does, in order (the same result as scripts/setup.ps1 -Install -Apply, wi
 Progress goes to stdout as lines the installer shows: "STEP <text>", "PROGRESS <done> <total>", "WARN <text>",
 "ERROR <text>" (then exit 1), "DONE".
 """
-import argparse, filecmp, os, shutil, struct, subprocess, sys, tempfile
+import argparse, filecmp, importlib.util, os, shutil, stat, struct, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GAME_SWITCHES = '-HideVersionWarning=0.5.0.0-alpha2'   # same as scripts/setup.ps1 $GameSwitches
-# The engine DLLs in a fixed order, as setup.ps1 writes it (board bug-dll-load-order): the folder's own order
+# The engine DLLs in a fixed order, as setup.ps1 writes it: the folder's own order
 # differs between file systems, and it decides the hook order and so the layout of a save.
 # setup.ps1's dev copy also loads CnCNet-Spawner.dll between them (tests start skirmishes from SPAWN.INI); the
 # player package doesn't ship the spawner (players start from the main menu, where it does nothing they need), so
-# it is left out here (board bug-installer-spawner-dll-missing). test-installer.py checks every DLL named here
+# it is left out here. test-installer.py checks every DLL named here
 # is in the payload.
-DLL_ORDER = '-i=Ares.dll -i=Phobos.dll'
+DLL_ORDER = '-i=Phobos.dll'   # no Ares.dll since 0.3.0
+# Play.cmd starts gamemd.exe itself and our ddraw.dll places the hooks of the DLLs named
+# in BATTLELAB_HOOK_DLLS (the same DLLs in the same order). The player package has no Syringe.exe since 0.3.0 (the
+# dev copy keeps setup.ps1's Play-classic.cmd for the hook parity check).
+HOOK_DLLS = ','.join(a[3:] for a in DLL_ORDER.split())
+# Play.cmd's Wine line: the same DLLs mod/linux/play.sh overrides; setup.ps1
+# writes the same line into the dev copy's Play.cmd.
+PLAY_WINE = 'set "WINEDLLOVERRIDES=ddraw,wsock32=n,b;%WINEDLLOVERRIDES%"'
 SKIP_DIRS = {'savesdir', 'rmcache', 'debug', 'screenshots', 'saved games', 'zerotier'}
 SKIP_FILES = {'steam_autocloud.vdf'}
-# The player's own settings: never overwritten by the game's copy once Battle Lab has them (repair, reinstall).
-PLAYER_FILES = {'ra2md.ini', 'keyboardmd.ini'}
+# The player's own settings: never overwritten by the game's copy once Battle Lab has them (repair, reinstall,
+# update). ddraw.ini too: an original folder with its own cnc-ddraw would otherwise replace Battle Lab's display
+# settings on every repair and update.
+PLAYER_FILES = {'ra2md.ini', 'keyboardmd.ini', 'ddraw.ini'}
 
-# The Battle Lab folder's layout (board kcb2032m7eatab19bjt0, the user's option B, 2026-12-01): the folder the player
+# The Battle Lab folder's layout (the user's option B, 2026-12-01): the folder the player
 # opens holds only the launcher, the setup's own copy, the launcher's settings, Licenses and Game; the game copy and
 # every file that must sit next to gamemd.exe go in Game. GAME_DIR is that subfolder's name (installer.c and
 # launcher.c use the same name).
@@ -49,11 +58,18 @@ GAME_DIR = 'Game'
 LICENSES_DIR = 'Licenses'
 TOP_NAMES = {'battle lab.exe', 'repair or uninstall.exe', 'battlelablauncher.ini', LICENSES_DIR.lower(), GAME_DIR.lower()}
 TOP_FILES = {'battle lab.exe'}                                        # payload/bin files that go at the top
-LICENSE_FILES = {'battle lab third-party licenses.txt', 'license_ares.txt'}   # payload files that go in Licenses
+LICENSE_FILES = {'battle lab third-party licenses.txt'}   # payload files that go in Licenses
+# Files an earlier Battle Lab shipped that this one doesn't (Ares and Syringe, and cnc-ddraw's config tool, up to
+# 0.2.x). An update removes them from Game (and Licenses): nothing loads them any more (the fingerprint, ModVersion.cpp,
+# no longer counts an Ares.dll on disk since 0.3.0; only a loaded one changes the hook list). An earlier Shaders folder
+# stays: it is harmless, and a player may point ddraw.ini's shader= at one of its files.
+OLD_GAME_FILES = ('Ares.dll', 'Ares.dll.inj', 'ares.mix', 'license_ares.txt', 'Syringe.exe', 'Play-classic.cmd',
+                  'cnc-ddraw config.exe')
+OLD_LICENSE_FILES = ('license_ares.txt',)
 
-# Controls presets (board 6rm29s6y11kkdiz6ecph, the player picks one in the installer; every key stays a choice in
+# Controls presets (the player picks one in the installer; every key stays a choice in
 # QoL Settings afterwards). Read from mod/files/QoLPresets.ini, the same file the QoL Settings page's "Control style"
-# drop-down reads in the game folder (board zvhtp70kiygjrtv4lxww), so the two can't drift apart.
+# drop-down reads in the game folder, so the two can't drift apart.
 PRESET_NAMES = ('classic', 'hybrid', 'modern')
 
 
@@ -82,7 +98,8 @@ def say(kind, text=''):
 
 
 def fail(text):
-    say('ERROR', text)
+    # Setup reads one line per message: a reason that spans lines would show only its first
+    say('ERROR', re.sub(r'\s*[\r\n]+\s*', ' ', str(text)).strip())
     sys.exit(1)
 
 
@@ -129,12 +146,38 @@ def read_lines(path):
     if not os.path.exists(path):
         return []
     with open(path, 'r', encoding='latin-1', newline='') as f:   # every byte survives (game INIs are cp1252)
-        return f.read().splitlines()
+        # Line ends only: str.splitlines() also breaks at 0x85, 0x0B, 0x0C and 0x1C-0x1E, bytes that turn up inside
+        # non-English values (0x85 is the cp1252 ellipsis and a trail byte in GBK, cp949 and Shift-JIS).
+        text = f.read()
+    lines = re.split(r'\r\n|\n|\r', text)
+    if lines and lines[-1] == '':
+        lines.pop()   # the file's last line end, as splitlines() had it
+    return lines
 
 
 def write_lines(path, lines):
-    with open(path, 'w', encoding='latin-1', newline='') as f:
-        f.write('\r\n'.join(lines) + '\r\n')
+    # Written next to the file, then swapped in: a Setup that is killed mid-write,
+    # or a power cut, leaves the old file whole, never a truncated RA2MD.INI or KeyboardMD.ini.
+    # A read-only file (a common way to keep settings) can't be swapped out: the mark goes for the swap and comes back.
+    tmp = path + '.battlelab-tmp'
+    read_only = os.path.isfile(path) and not os.stat(path).st_mode & stat.S_IWRITE
+    try:
+        with open(tmp, 'w', encoding='latin-1', newline='') as f:
+            f.write('\r\n'.join(lines) + '\r\n')
+            f.flush()
+            os.fsync(f.fileno())
+        if read_only:
+            os.chmod(path, 0o666)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+    finally:
+        if read_only:
+            os.chmod(path, 0o444)
 
 
 def parse_overlay(path_or_dict):
@@ -184,7 +227,7 @@ def merge_ini(target, overlay, add_only=False):
     write_lines(target, lines)
 
 
-# Keyboards of other countries (board ox2elbdq71j34fawnc0d): hotkeys go by the letter on the key, as in the original
+# Keyboards of other countries: hotkeys go by the letter on the key, as in the original
 # game, whose default keys are the same in every language edition. Letters, digits and F keys exist on every
 # keyboard the game is translated for (Korean and Chinese keyboards are the US layout). Punctuation keys don't: French
 # AZERTY has no "-" key of its own (it is Shift-less on the 6 key), so Zoom Out's Ctrl+- would never fire. A default
@@ -234,7 +277,7 @@ def add_default_hotkeys(target, defaults, override=False, remap=None):
     lines = read_lines(target)
     start = next((i for i, l in enumerate(lines) if l.strip().lower() == '[hotkey]'), -1)
     if start < 0:
-        say('WARN', 'no [Hotkey] section in the keyboard file; default hotkeys not added')
+        say('WARN', "Your keys file has no hotkey list, so Battle Lab's default keys weren't added.")
         return
     end = next((i for i in range(start + 1, len(lines)) if re.match(r'^\s*\[', lines[i])), len(lines))
     bound, used, where = set(), {}, {}
@@ -305,8 +348,8 @@ def is_same_path(a, b):
 
 def folders_overlap(a, b):
     """True when folder a and folder b are the same or one holds the other, compared by where they really are
-    (os.path.realpath: junctions, subst drives and 8.3 aliases resolved), not by their path text
-    (board bug-install-game-folder-inside-dest)."""
+    (os.path.realpath: junctions, subst drives and 8.3 aliases resolved), not by their path text.
+   """
     ra, rb = (os.path.normcase(os.path.realpath(p)) for p in (a, b))
     if ra == rb or ra.startswith(rb.rstrip(os.sep) + os.sep) or rb.startswith(ra.rstrip(os.sep) + os.sep):
         return True
@@ -315,9 +358,9 @@ def folders_overlap(a, b):
 
 def copy_file(src, out):
     """A plain read / write copy that keeps the file's time (repair compares it). Not shutil.copy2: Python 3.12 calls
-    Windows' CopyFile2 there, which Wine doesn't have (board bug-installer-wine-linux), and it also copies a
+    Windows' CopyFile2 there, which Wine doesn't have, and it also copies a
     read-only mark that would get in a later repair's way. Refuses to copy a file onto itself: opening the target
-    'wb' would cut the source to 0 bytes (board bug-install-game-folder-inside-dest)."""
+    'wb' would cut the source to 0 bytes."""
     if os.path.exists(out) and is_same_path(src, out):
         raise RuntimeError(f'refusing to copy {src} onto itself')
     try:
@@ -345,11 +388,13 @@ def copy_game(game, dest, repair=False):
                 continue
             src = os.path.join(root, n)
             out = os.path.join(dest, os.path.relpath(src, game))
-            if n.lower() in PLAYER_FILES and root == game and os.path.exists(out):
+            # The same for saved games next to gamemd.exe (SAVE0001.SAV, the campaign's ALL01UMD.SAV): both games name
+            # them alike, so the original's would replace what the player saved in Battle Lab.
+            if (n.lower() in PLAYER_FILES or n.lower().endswith('.sav')) and root == game and os.path.exists(out):
                 continue
             if repair and same_file(src, out):
                 # gamemd.exe by its bytes: one an older Battle Lab re-branded (exe_brand.py, retired) comes back as
-                # the player's own even if size and time happen to match (board game-icon-original)
+                # the player's own even if size and time happen to match
                 if not (n.lower() == 'gamemd.exe' and root == game) or filecmp.cmp(src, out, shallow=False):
                     continue
             files.append(src)
@@ -369,32 +414,62 @@ def copy_game(game, dest, repair=False):
     return len(files)
 
 
-def move_into(src, out):
+def move_into(src, out, replace=True):
     """Moves src to out on the same drive (a rename: nothing is copied or deleted). A folder already at out gets
     src's contents merged into it; a file already at out is replaced by src (the older layout's copy is the live
-    one). Safe to run again after a stop half way."""
+    one), or with replace=False both stay where they are. Safe to run again after a stop half way."""
     if os.path.isdir(src) and not os.path.islink(src) and os.path.isdir(out):
         for n in os.listdir(src):
-            move_into(os.path.join(src, n), os.path.join(out, n))
-        os.rmdir(src)
-    else:
+            move_into(os.path.join(src, n), os.path.join(out, n), replace)
+        if not os.listdir(src):
+            os.rmdir(src)
+    elif replace or not os.path.lexists(out):
         if os.path.isfile(out):
             os.chmod(out, 0o666)
         os.replace(src, out)
 
 
+# What only the older layout (everything next to Battle Lab.exe) has at the top: the game itself, its start file, and
+# what Battle Lab up to 0.2.x shipped. Without one of these (or the shape an uninstall leaves, below) nothing at the
+# top is moved, so a player's own folder or a saves backup there stays put.
+OLD_LAYOUT_MARKERS = {'gamemd.exe', 'play.cmd'} | {n.lower() for n in OLD_GAME_FILES}
+SETTINGS_NAMES = {'ra2md.ini', 'keyboardmd.ini'}
+
+
+def kept_name(n):
+    """What an uninstall keeps unless the player asks for everything to go (installer.c KeptName)."""
+    n = n.lower()
+    return n in {'saved games', 'screenshots'} | SETTINGS_NAMES or (len(n) > 4 and n.endswith('.sav'))
+
+
+def needs_move(top):
+    """True when the top of the Battle Lab folder holds an earlier layout to move into Game: one of its markers, or
+    exactly what an uninstall of it kept (only kept names, at least one settings file; installer.c LeftByUninstall)
+    while Game holds no game: an uninstall takes the game away, so next to one those files are the player's backup.
+    Anything else at the top (a player's folder, a saves backup next to a current install) is left alone."""
+    names = [n for n in os.listdir(top) if n.lower() not in TOP_NAMES]
+    if not names:
+        return False
+    if any(n.lower() in OLD_LAYOUT_MARKERS for n in names):
+        return True
+    if os.path.exists(os.path.join(top, GAME_DIR, 'gamemd.exe')):
+        return False
+    return all(kept_name(n) for n in names) and any(n.lower() in SETTINGS_NAMES and os.path.isfile(os.path.join(top, n))
+                                                   for n in names)
+
+
 def move_to_game_folder(dest, game_dir):
     """An earlier Battle Lab (everything next to Battle Lab.exe), or what its uninstall kept (saves and settings at
     the top), moves into Game once: saves, settings, hotkeys and the game copy go along, so the repair after it
-    only copies what changed. Returns how many entries moved."""
-    moved = 0
-    for n in sorted(os.listdir(dest)):
+    only copies what changed. What needs_move goes by goes last (the settings files, then the layout's markers), so a
+    move stopped half way is still found and finished by the next run. Without a marker, a file that Game already has
+    is never replaced: the one at the top stays there."""
+    old_layout = any(n.lower() in OLD_LAYOUT_MARKERS for n in os.listdir(dest))
+    for n in sorted(os.listdir(dest), key=lambda n: (n.lower() in OLD_LAYOUT_MARKERS, n.lower() in SETTINGS_NAMES, n.lower())):
         if n.lower() in TOP_NAMES:
             continue
         os.makedirs(game_dir, exist_ok=True)
-        move_into(os.path.join(dest, n), os.path.join(game_dir, n))
-        moved += 1
-    return moved
+        move_into(os.path.join(dest, n), os.path.join(game_dir, n), replace=old_layout)
 
 
 def run_py(script, *args):
@@ -403,8 +478,26 @@ def run_py(script, *args):
     r = subprocess.run([sys.executable, '-I', '-X', 'utf8', os.path.join(HERE, script), *args], capture_output=True,
                        text=True, encoding='utf-8', errors='replace')
     if r.returncode:
-        raise RuntimeError(f'{script} failed: {(r.stderr or r.stdout).strip()[-400:]}')
+        # A Python traceback's reason is its last line ("ValueError: ..."); the frames above it mean nothing to a
+        # player
+        lines = [l.strip() for l in (r.stderr or r.stdout or '').splitlines() if l.strip()]
+        reason = lines[-1][-300:] if lines else f'exit code {r.returncode}'
+        raise RuntimeError(f'{os.path.basename(script)} failed: {reason}')
     return r.stdout
+
+
+def extract_base_from_mixes(game, names, out):
+    """What mix.py extract-base writes for these names, from the MIX files alone. Battle Lab's own copy of the game has
+    our merged INIs loose next to them, which extract-base would take for the base; they are only read past here,
+    never moved or deleted, so an update that stops leaves them as they were."""
+    spec = importlib.util.spec_from_file_location('mix', os.path.join(HERE, 'mix.py'))
+    mix = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mix)
+    for name in names:
+        hits = mix.find_all(game, name)
+        if hits:
+            with open(os.path.join(out, name), 'wb') as f:
+                f.write(hits[0].read(name))
 
 
 def install(a):
@@ -412,28 +505,40 @@ def install(a):
     why = check_game(game)
     if why:
         fail(why)
-    if folders_overlap(game, top):
+    # An update whose original game is gone (uninstalled from Steam, its drive unplugged) runs from Battle Lab's own
+    # copy in Game: its MIX files are the game's, so the copy step is skipped and the base INIs come from its MIX files.
+    real = lambda p: os.path.normcase(os.path.realpath(p))
+    from_copy = a.repair and real(game) == real(os.path.join(top, GAME_DIR))
+    if not from_copy and folders_overlap(game, top):
         fail('Pick a Battle Lab folder outside your game folder, and a game folder outside Battle Lab\'s: '
              'your game stays as it is.')
     a.made_dest = not os.path.exists(top)   # ours to take away again if the install fails
     os.makedirs(top, exist_ok=True)
-    # Everything below works in Game; only the launcher and the licences go at the top. The setup only installs into
-    # an empty folder, an earlier Battle Lab or what its uninstall kept (installer.c DestNeedsOwnFolder), so whatever
-    # is at the top that isn't one of the top names is Battle Lab's own and moves into Game.
+    # Everything below works in Game; only the launcher and the licences go at the top. An earlier layout, or what
+    # its uninstall kept, moves into Game; anything else at the top is the player's and stays (needs_move).
     dest = os.path.join(top, GAME_DIR)
-    if any(n.lower() not in TOP_NAMES for n in os.listdir(top)):
+    moving = needs_move(top)
+    # A first install into a folder that was already there (empty, or with the player's own things): what it adds is
+    # taken away again if it fails, so Setup still sees that folder as before and a retry installs into it. Not when
+    # an earlier layout or an uninstall's kept saves moved into Game: those are the player's.
+    if not a.repair and not a.made_dest and not moving and not os.path.exists(dest):
+        a.made_in = set(os.listdir(top))
+    if moving:
         say('STEP', 'Moving Battle Lab into its Game folder')
         move_to_game_folder(top, dest)
     os.makedirs(dest, exist_ok=True)
 
     say('STEP', 'Checking your game files' if a.repair else 'Copying your game')
-    copy_game(game, dest, a.repair)
+    if from_copy:
+        say('INFO', 'the original game folder is not there: updating from the game copy in Battle Lab')
+    else:
+        copy_game(game, dest, a.repair)
 
     say('STEP', 'Installing Battle Lab')
     binp = os.path.join(payload, 'bin')
     # The launcher goes in last, with the version file (end of install): it shows the version built into it, so a new
     # Battle Lab.exe on top of an update that stopped half way said "up to date" over old game files. Left until the
-    # end, a stopped update keeps the old launcher, which still offers the update (ticket bug-update-half-done-says-up-to-date).
+    # end, a stopped update keeps the old launcher, which still offers the update.
     last = []
     for root, dirs, names in os.walk(binp):
         for n in names:
@@ -462,9 +567,17 @@ def install(a):
     for n in os.listdir(dest):
         if n.lower() in LICENSE_FILES or n.lower() in TOP_FILES:
             os.remove(os.path.join(dest, n))
+    for folder, names in ((dest, OLD_GAME_FILES), (os.path.join(top, LICENSES_DIR), OLD_LICENSE_FILES)):
+        for n in names:
+            if os.path.isfile(os.path.join(folder, n)):
+                os.remove(os.path.join(folder, n))
+                say('INFO', f'removed {n} (an earlier version needed it)')
+    # PLAY_WINE: under Wine (Linux players run Setup and Battle Lab.exe there) the game must load our ddraw.dll, which
+    # places the hooks, and our wsock32.dll, not Wine's builtins; Wine reads WINEDLLOVERRIDES from the environment a
+    # program starts with, and Windows ignores it. The player's own overrides come after ours, so theirs still win.
     with open(os.path.join(dest, 'Play.cmd'), 'w', encoding='ascii', newline='') as f:
-        f.write(f'@echo off\r\ncd /d "%~dp0"\r\n"%~dp0Syringe.exe" "gamemd.exe" {DLL_ORDER} --args="{GAME_SWITCHES} %*"\r\n')
-    # The copy's gamemd.exe stays exactly the player's own (its icon and name everywhere; board game-icon-original,
+        f.write(f'@echo off\r\ncd /d "%~dp0"\r\n{PLAY_WINE}\r\nset BATTLELAB_HOOK_DLLS={HOOK_DLLS}\r\n"%~dp0gamemd.exe" {GAME_SWITCHES} %*\r\n')
+    # The copy's gamemd.exe stays exactly the player's own (its icon and name everywhere,
     # 2026-11-28 policy): copy_game puts back one an older Battle Lab re-branded. Battlelab.ico next to the game was
     # only for that branding and the game window; an older install's copy goes.
     old_ico = os.path.join(dest, 'Battlelab.ico')
@@ -475,17 +588,27 @@ def install(a):
     run_py('makeart.py', '--out', dest, '--game', game)
     overlays = os.path.join(payload, 'mod', 'overlays')
     with tempfile.TemporaryDirectory() as tmp:
-        run_py('mix.py', 'extract-base', '--game', game, '--out', tmp)
-        for name in ('rulesmd.ini', 'artmd.ini', 'aimd.ini', 'thememd.ini'):
+        names, ready = ('rulesmd.ini', 'artmd.ini', 'aimd.ini', 'thememd.ini'), []
+        if from_copy:
+            extract_base_from_mixes(game, names, tmp)
+        else:
+            run_py('mix.py', 'extract-base', '--game', game, '--out', tmp)
+        for name in names:
             ov = os.path.join(overlays, name)
             if not os.path.exists(ov):
                 continue
             base = os.path.join(tmp, name)
             if not os.path.exists(base):
-                say('WARN', f'{name} not found in the game files')
+                # Without rulesmd.ini the mod's rules are missing and the version check differs from friends': never
+                # "done". The words are check_game's, so every language has them.
+                if name == 'rulesmd.ini':
+                    fail(f'Some game files are missing there ({name}). Repair or reinstall the game, then try again.')
+                say('WARN', f"A game file ({name}) wasn't found, so Battle Lab's changes to it are missing. Repair or reinstall the game, then run Repair in the launcher.")
                 continue
-            copy_file(base, os.path.join(dest, name))
-            merge_ini(os.path.join(dest, name), ov)
+            merge_ini(base, ov)
+            ready.append(name)
+        for name in ready:   # only now, with all of them made: a stop before this leaves the old ones in place
+            copy_file(os.path.join(tmp, name), os.path.join(dest, name))
 
     say('STEP', 'Applying your settings')
     ra2md = os.path.join(dest, 'RA2MD.INI')
@@ -507,12 +630,12 @@ def install(a):
     # Restore Defaults on the QoL Settings page reads its [Phobos] defaults from this copy (setup.ps1 does the same).
     copy_file(os.path.join(overlays, 'RA2MD.ini'), os.path.join(dest, 'QoLDefaults.ini'))
     kb = os.path.join(dest, 'KeyboardMD.ini')
-    remap = layout_remap(keyboard_layout())   # keys the player's keyboard lacks: board ox2elbdq71j34fawnc0d
+    remap = layout_remap(keyboard_layout())   # keys the player's keyboard lacks
     if not os.path.exists(kb):   # the game writes it on its first start; start from its own defaults instead
         try:
             run_py('mix.py', 'extract', os.path.join(game, 'langmd.mix', 'keyboardmd.ini'), kb)
         except RuntimeError:
-            say('WARN', "couldn't read the game's default keys; Battle Lab's default keys come on the next install")
+            say('WARN', "Setup couldn't read the game's default keys. Battle Lab's default keys are added the next time you run Repair.")
     if os.path.exists(kb):
         add_default_hotkeys(kb, os.path.join(overlays, 'KeyboardMD.ini'), remap=remap)
     kbd = os.path.join(dest, 'KeyboardQoLDefaults.ini')
@@ -520,12 +643,18 @@ def install(a):
         run_py('mix.py', 'extract', os.path.join(game, 'langmd.mix', 'keyboardmd.ini'), kbd)
         add_default_hotkeys(kbd, os.path.join(overlays, 'KeyboardMD.ini'), override=True, remap=remap)
     except RuntimeError:
-        say('WARN', 'Restore Defaults on the Keyboard page will not work')
+        say('WARN', "Restore Defaults on the Keyboard page won't work, because Setup couldn't read the game's default keys.")
     ddraw = os.path.join(dest, 'ddraw.ini')
     if os.path.exists(ddraw):
         merge_ini(ddraw, os.path.join(overlays, 'ddraw.ini'))
     for src, out in last:
-        copy_file(src, out)
+        try:
+            copy_file(src, out)
+        except PermissionError:   # Setup asks for an open launcher to be closed before it starts: this one was opened since
+            if not a.repair:
+                raise
+            fail("The launcher was opened during the update, so it couldn't be replaced. Close it, then run Repair from "
+                 '"Repair or Uninstall.exe" in your Battle Lab folder (or Settings > Apps) to finish the update.')
     ver = os.path.join(payload, 'VERSION')
     if os.path.exists(ver):
         copy_file(ver, os.path.join(dest, 'Battle Lab version.txt'))
@@ -560,13 +689,35 @@ def main():
         return
     if not (a.game and a.dest):
         ap.error('--game and --dest are needed')
-    a.made_dest = False
+    a.made_dest, a.made_in = False, None
+
+    def undo_first_install():
+        """A failed first install leaves no half-made folder behind; True when it was one."""
+        top = os.path.abspath(a.dest)
+        if a.made_dest:
+            shutil.rmtree(top, ignore_errors=True)
+        elif a.made_in is not None and os.path.isdir(top):   # the folder was there: only what this install added goes
+            for n in set(os.listdir(top)) - a.made_in:
+                p = os.path.join(top, n)
+                if os.path.isdir(p) and not os.path.islink(p):
+                    shutil.rmtree(p, ignore_errors=True)
+                else:
+                    try:
+                        os.remove(p)
+                    except OSError:
+                        pass
+        else:
+            return False
+        return True
+
     try:
         install(a)
+    except SystemExit as e:   # a reason install() gave itself (fail): the same clean-up
+        if e.code:
+            undo_first_install()
+        raise
     except Exception as e:   # whatever it is, the player gets the reason, not a silent stop
-        if a.made_dest:      # a failed first install leaves no half-made folder behind
-            shutil.rmtree(os.path.abspath(a.dest), ignore_errors=True)
-        if a.made_dest:
+        if undo_first_install():
             fail(f'Installation stopped and nothing was installed: {e}')
         # An update or repair that stopped half way leaves some new files and some old ones: say how to finish it.
         fail(f'Installation stopped: {e}. Battle Lab may be only partly updated: run Repair from '
