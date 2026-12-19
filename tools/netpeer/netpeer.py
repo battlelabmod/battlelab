@@ -948,6 +948,12 @@ class Match:
             if out != self.house and out not in agreed:
                 agreed.add(out)
                 self.agree_at = (time.time() + (getattr(self, 'vote_agree_after', None) or 0), out)
+        if p and p['code'] != 2 and p.get('cmd') in (0x20, 0x21) and self.t_match is not None \
+                and len(data) >= HEADER_LEN + 0x3D:
+            # The game's beacons (BeaconManagerClass::PlaceBeacon 0x430BA0 / DeleteBeacon 0x4311C0): a global packet,
+            # cmd 0x20 place, 0x21 delete; the beacon's slot at +0x3B and its house at +0x3C (place: X, Y, Z at +0x2F).
+            what = 'place' if p['cmd'] == 0x20 else 'delete'
+            print(f'match beacon heard: {what} house {data[HEADER_LEN + 0x3C]} id {data[HEADER_LEN + 0x3B]}', flush=True)
         if (not p and len(data) >= GAME_HEADER and struct.unpack_from('<I', data)[0] == checksum(data[4:])):
             magic = struct.unpack_from('<H', data, 4)[0]
             self.last_any = time.time()   # the host's game is alive, whatever marker its packets carry
@@ -1103,6 +1109,36 @@ class Match:
             self.sx_send(SX_CHAT, struct.pack('<I', c['seq']) + c['text'].encode('latin-1')[:80])
         if self.t_match is not None:
             m = time.time() - self.t_match
+            beacons = getattr(self, 'match_beacon', None)
+            if beacons and self.state == 'playing' and m >= beacons[0][0]:
+                # --match-beacon S: place a beacon as a game does (BeaconManagerClass::PlaceBeacon 0x430BA0, the send
+                # loop at 0x430E0C): global cmd 0x20, our name at +4, X, Y, Z at +0x2F, slot at +0x3B, our house at
+                # +0x3C (our --house unless the option names one). Cell 40,40 (lepton 256 a cell, its middle), slot 0;
+                # with a count, one a second, slots 0, 1, 2, 0, ... at cells 40,40, 45,45, 50,50, ... A SLOT puts
+                # that slot in every one (a forged packet: an honest game sends 0-2). Several specs run one after another.
+                # KIND delete (0x21) has the same two bytes; text (0x22) has slot at +0x2F, house at +0x30 and wide text
+                # from +0x31 (EditBeaconMessage).
+                at, house, count, done, slot, kind = beacons[0]
+                house = self.house if house is None else house
+                msg = bytearray(lobby_payload({'place': 0x20, 'delete': 0x21, 'text': 0x22}[kind], ''))
+                msg[4:4 + 20] = self.name.encode('latin-1')[:19].ljust(20, b'\0')
+                cell = 40 + 5 * done
+                beacon = (done % 3 if slot is None else slot) & 0xFF
+                if kind == 'text':
+                    msg[0x2F], msg[0x30] = beacon, house & 0xFF
+                    msg[0x31:0x31 + 8] = 'BL!\0'.encode('utf-16-le')
+                else:
+                    struct.pack_into('<iii', msg, 0x2F, cell * 256 + 128, cell * 256 + 128, 0)
+                    msg[0x3B], msg[0x3C] = beacon, house & 0xFF
+                self.peer.send(0, bytes(msg), self.host)
+                done += 1
+                if done < count:
+                    beacons[0] = (at + 1.0, beacons[0][1], count, done, slot, kind)
+                else:
+                    beacons.pop(0)
+                did = {'place': 'placed a beacon', 'delete': 'deleted a beacon', 'text': 'wrote on a beacon'}[kind]
+                print(f'match: {did} as house {house}' + (f' slot {slot}' if slot is not None else '')
+                      + (f' ({done} of {count})' if count > 1 else ''), flush=True)
             say = getattr(self, 'match_say', None)
             if say and self.state == 'playing' and m >= say[1]:
                 # --match-say TEXT@S: chat to the host as a game does in a match (0x55EDC8..0x55F02B): global cmd 12,
@@ -1237,6 +1273,17 @@ def wide_text(data: bytes, base: int = 68) -> str:
         if t and 32 <= ord(t[0]) < 127:
             return t.replace('�', '')
     return ''
+
+
+def option_rows(text: str):
+    """The rows of a room's options text ("...:name,side,colour,start,team,0,0,0,...:@:AI rows"): what a joiner
+    compares to decide whether it is still ready. Players without their colour, then the AI rows as they are."""
+    _, _, rows = text.partition(':')
+    people, sep, ai = rows.partition(':@:')
+    if not sep:
+        return None
+    f = people.split(',')
+    return [(f[i], f[i + 1], f[i + 3], f[i + 4]) for i in range(0, len(f) - 7, 8)], ai
 
 
 def room_id(name: str) -> int:
@@ -1403,6 +1450,16 @@ def main():
                                                      'Open / Closed (cmd 8, reason 0)')
     ap.add_argument('--close-after', type=float, help='host --room: close the room (sign off) this many seconds after '
                                                       'a player joined')
+    ap.add_argument('--options-long', action='store_true',
+                    help='host --room: 6 more players with 19-character names in the options (about 520 bytes, more '
+                         'than the packet\'s 400-byte field), sent in pieces "BLO1,<id>,<piece>,<pieces>,<bytes>" as a '
+                         'Battle Lab host sends long options (RoomOptions.cpp)')
+    ap.add_argument('--options-after', type=float, help='host --room: send the first room options only this many '
+                    'seconds after a player joined (a slow link)')
+    ap.add_argument('--options-hostile', action='store_true',
+                    help='host --room --options-long: first send two made-up options texts in pieces that no game can '
+                         'build, as a modified host could: one over 1024 bytes, then one with a 420-byte name (under '
+                         '1024 in all). The joiner must drop both and still take the real ones after them')
     ap.add_argument('--ready', action='store_true', help="join: check in like a real joiner (tell the host we have "
                                                           "the map and accept its options), so the host's Start Game "
                                                           "works; once the host starts the match, go silent (the "
@@ -1436,6 +1493,11 @@ def main():
     ap.add_argument('--match-no-ack', metavar='FROM:FOR', help='join --play: FROM seconds into the match, stop acking '
                     "the host's packets for FOR seconds while still sending our frames (a link that loses the acks "
                     "only): the host's send queue to us fills")
+    ap.add_argument('--match-beacon', metavar='S[:HOUSE[:N[:SLOT[:KIND]]]][,...]', help='join --play: S seconds into the '
+                    'match, place a beacon (the game\'s global cmd 0x20) at cell 40,40, as a player pressing B and '
+                    'clicking does; as HOUSE (default --house; empty = default); N beacons, one a second (slots 0, 1, '
+                    '2, 0, ...); SLOT forces that slot (a forged packet); KIND place (default), '
+                    'delete (cmd 0x21) or text (cmd 0x22). Several specs, comma-separated, run in turn')
     ap.add_argument('--match-say', help='join --play: TEXT@S = S seconds into the match, chat TEXT (_ = space) to the '
                     "host as the game's in-match chat does (cmd 12); chat the host types in the match is printed as "
                     '"match chat heard: ..."')
@@ -1639,6 +1701,46 @@ def main():
                 body = body.replace(b'C2h6TheqfHMLTJaV8cg+x/hXq9Q=', b'BLnomapBLnomapBLnomapBLnom0=', 1)
             return body
 
+        def send_options(to):
+            if a.options_after and time.time() - room['at'] < a.options_after:
+                return
+            if a.options_after and not room.get('after_said'):
+                room['after_said'] = True
+                print('room: first options sent', flush=True)
+            if not a.options_long:
+                peer.send(0, room_packet('23'), to)
+                return
+            if a.options_hostile and time.time() - room['at'] < 3:
+                return   # the game takes no options in the moment it joins: the hostile ones must not get lost there
+            # --options-long: 6 more players before the AI slots (':@:'), then the text in 360-byte pieces
+            body = room_packet('23')
+            at = 67 - HEADER_LEN
+            text = body[at:].split(b'\0', 1)[0]
+            extra = b''.join(f'Longnameplayer{k:05d},-2,{k + 2},-2,-2,0,0,0,'.encode() for k in range(6))
+            head, sep, tail = text.partition(b':@:')
+            if not sep:
+                sys.exit('netpeer: the options template has changed')
+
+            def send_pieces(whole):
+                pieces = [whole[i:i + 360] for i in range(0, len(whole), 360)]
+                room['options_id'] = (room.get('options_id', 0) + 1) % 1000
+                for k, piece in enumerate(pieces):
+                    t = f"BLO1,{room['options_id']},{k},{len(pieces)},".encode() + piece
+                    peer.send(0, body[:at] + t + b'\0' * (len(body) - at - len(t)), to)
+                return pieces
+
+            if a.options_hostile and not room.get('hostile_said'):
+                room['hostile_said'] = True
+                for what, players in (('over 1024 bytes', extra * 4), ('a 420-byte name', b'N' * 420 + b',-2,2,-2,-2,0,0,0,')):
+                    bad = head + b',' + players[:-1] + sep + tail
+                    send_pieces(bad)
+                    print(f'room: hostile options sent, {what}, {len(bad)} bytes', flush=True)
+            long_text = head + b',' + extra[:-1] + sep + tail
+            pieces = send_pieces(long_text)
+            if not room.get('options_said'):
+                room['options_said'] = True
+                print(f'room: options sent long, {len(long_text)} bytes in {len(pieces)} pieces', flush=True)
+
         def room_say(text: str):
             # A line of the game's own in the room chat (RoomReady.cpp SayToRoom: U+2060 in front, no "[name] " shown)
             msg = bytearray(lobby_payload(12, name))
@@ -1702,7 +1804,8 @@ def main():
                     print(f'learned join fields -> {a.learn}', flush=True)
                 room.update(joiner=addr, at=time.time(), name=p.get('name', ''))
                 for cmd in ('7', '23', '22'):
-                    peer.send(0, room_packet(cmd), addr)
+                    if cmd != '23' or not a.options_after:
+                        peer.send(0, room_packet(cmd), addr)
                 print(f"room: {room['name']} joined", flush=True)
                 return
             if a.room and p.get('cmd') == 10 and addr == room['joiner']:
@@ -1720,6 +1823,11 @@ def main():
                     if room.get('count') is not None and not room['ready']:
                         room['count'] = None
                         room_say(f"Countdown stopped: {room['name']} is not ready.")
+                return
+            if a.room and p.get('cmd') == 24 and addr == room['joiner']:
+                # the joiner's own row as it picked it: 'R<side>,<colour>,<start>,<team>'
+                text = data[67:].split(b'\0', 1)[0].decode('latin-1')
+                print(f"room: {room['name']} picks {text[:40]!r}", flush=True)
                 return
             if p.get('cmd') == 0:
                 peer.send(0, bytes(answer), addr)
@@ -1770,7 +1878,7 @@ def main():
                 print('netpeer done', flush=True)
                 os._exit(0)
             if room['joiner']:
-                peer.send(0, room_packet('23'), room['joiner'])   # the game's host repeats its options every ~2 s
+                send_options(room['joiner'])   # the game's host repeats its options every ~2 s
                 since = time.time() - room['at']
                 if a.start_after is not None and since >= a.start_after and not room.get('started'):
                     send_go()
@@ -1904,6 +2012,15 @@ def main():
             match.forge_leave = (int(out), float(at))
         match.vote_agree_after = a.match_agree_after
         match.late_progress = a.late_progress
+        if a.match_beacon:
+            match.match_beacon = []
+            for spec in a.match_beacon.split(','):
+                at, h, n, s, kind = (spec.split(':') + ['', '', '', ''])[:5]
+                if kind not in ('', 'place', 'delete', 'text'):
+                    sys.exit(f'netpeer: --match-beacon: unknown kind {kind!r}')
+                match.match_beacon.append((float(at), int(h) if h else None, int(n) if n else 1, 0,
+                                           int(s) if s else None, kind or 'place'))
+            match.match_beacon.sort(key=lambda b: b[0])
         if a.match_say:
             text, _, at = a.match_say.rpartition('@')
             match.match_say = (text.replace('_', ' '), float(at))   # the test scripts split on spaces
@@ -1996,7 +2113,32 @@ def main():
                 # (accepted: player +0x77, 0x5DBE20). Options that change reset the host's accept marks, so we
                 # check in again whenever they differ. The host's Start Game then sends cmd 11 (below).
                 text = data[67:].split(b'\0', 1)[0].decode('latin-1')
+                if text.startswith('BLO1,'):
+                    # a Battle Lab host's options of 400+ bytes, in pieces (RoomOptions.cpp): put them back together
+                    f = text.split(',', 4)
+                    ok = len(f) == 5 and all(x.isdigit() for x in f[1:4]) and int(f[2]) < int(f[3]) <= 6
+                    if not ok:
+                        print(f'room: options piece bad {text[:40]!r}', flush=True)
+                    else:
+                        oid, k, n = int(f[1]), int(f[2]), int(f[3])
+                        got = state.setdefault('pieces', {})
+                        if got.get('id') != (oid, n):
+                            got.clear()
+                            got['id'] = (oid, n)
+                        got[k] = f[4]
+                        if all(i in got for i in range(n)):
+                            text = ''.join(got[i] for i in range(n))
+                            got.clear()
+                            if text != state.get('joined_text'):
+                                state['joined_text'] = text
+                                print(f'room: options joined {len(text)} bytes from {n} pieces', flush=True)
                 if text[:1].isdigit() and text != state.get('options'):
+                    # A real joiner that is ready takes it back ("A0") when a row changes: a player's side, start or
+                    # team (not the colour), or anything of an AI row (gamemd 0x5E3D10 -> 0x5E3AB0). We stay ready
+                    # and only say so.
+                    old = option_rows(state.get('options', ''))
+                    if old and option_rows(text) != old:
+                        print('room: a real joiner would not be ready any more (a row changed)', flush=True)
                     state['options'] = text
                     tags = checkin_tags()
                     for tag in tags:

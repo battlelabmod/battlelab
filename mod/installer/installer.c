@@ -71,7 +71,8 @@ enum {
 	ID_PROGRESS, ID_STEP, ID_PLAYNOW, ID_REPAIR, ID_REPAIRT, ID_UNINSTALL, ID_UNINSTALLT, ID_WIPE,
 	ID_WEB, ID_GIT, ID_MIN, ID_XCLOSE, ID_DISCORD, ID_FWNOTE,  // the window's own: website, GitHub, minimise, close, Discord; the firewall's result (last page)
 	ID_DESTDRIVES,  // the folder page: free space on each drive
-	ID_DESTHINT     // the folder page: Browse makes a folder of its own inside the one picked
+	ID_DESTHINT,    // the folder page: Browse makes a folder of its own inside the one picked
+	ID_GAMECLEAN    // the game page: use the clean game Setup also found (the one picked looks like another mod's)
 };
 #define REG_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\BattleLab"
 #define MAINT_EXE L"Repair or Uninstall.exe"
@@ -80,6 +81,7 @@ enum {
 // (install_apply.py GAME_DIR, launcher.c GAME_DIR). An earlier Battle Lab had it all at the top; install_apply.py moves
 // that into Game on its next repair, so every check here looks in both places.
 #define GAME_DIR L"Game"
+#define PRESETS_DIR L"Keyboard Presets"   // key presets (install_apply.py PRESETS_DIR)
 // battlelab://join/<Room Code>: Rally Point's Join buttons open it through
 // join.battlelab.games. Per user, like the Apps entry; uninstall removes it.
 #define LINK_KEY L"Software\\Classes\\battlelab"
@@ -103,7 +105,11 @@ static int g_page;
 static wchar_t g_payload[MAX_PATH];   // unpacked payload folder
 static wchar_t g_tempDir[MAX_PATH];   // ours to delete at the end ("" = a --payload-dir was given)
 static BOOL g_gameOk;
+static wchar_t g_gameNotes[1200];      // the game page's warnings on a usable folder (install_apply.py game_notes), translated
+static BOOL g_gameModded;              // ... and it looks like another mod's (its archives, its INIs, sizes not the stock game's)
+static wchar_t g_gameClean[MAX_PATH];  // a clean Yuri's Revenge Setup also found ("" = none): offered on the game page
 static BOOL g_notFound;                // the search found no Yuri's Revenge: the game page shows how to find it
+static BOOL g_gameThere;               // ... but the picked folder has gamemd.exe: the right folder, whatever is wrong with it
 static BOOL g_noDetect;                // --no-detect: skip the search (to see the not-found page)
 static BOOL g_installing, g_installed;
 // The firewall step: while it only waits for Windows' prompt the window can be closed (ASK_SHOWN -> ASK_CLOSED), but not
@@ -121,6 +127,7 @@ static BOOL g_fromCopy;                // this update runs from the Game copy (t
 static wchar_t g_selfDelete[MAX_PATH]; // this exe, when it is our own temp copy (deleted at the end)
 static BOOL g_keptFiles;               // uninstall kept saves / settings in the folder
 static BOOL g_keptSaves;               // ... and among them saved games or screenshots, not only the two settings files
+static BOOL g_keptPresets;             // ... and among them key presets (a Keyboard Presets folder with files in it)
 // From the launcher (mod/launcher/launcher.c), which has already asked the player:
 static BOOL g_now;                     // --now: skip the maintenance page (repair, or with --uninstall the removal)
 static BOOL g_update;                  // --update: a repair with a newer setup, worded as an update (implies --now)
@@ -697,16 +704,34 @@ static void PostLine(const wchar_t* text)
 	PostMessageW(g_wnd, WM_APP_LINE, 0, (LPARAM)w);
 }
 
-// Kept unless the player asks for everything to go: saved games, screenshots and settings. A game started from the
+// Kept unless the player asks for everything to go: saved games, screenshots, settings and key presets (the Keyboard
+// Presets folder: the player's own or a friend's, not Battle Lab's; DeleteContents removes it when empty, as every
+// install makes it). A game started from the
 // main menu (Play.cmd, no spawner) saves as SAVExxxx.SAV in the game folder itself, and the campaign keeps its
 // mission saves (ALL01UMD.SAV ...) there too, so every *.SAV at the top level stays
 // (the game ships no .SAV file).
 static BOOL KeptName(const wchar_t* name)
 {
-	static const wchar_t* keep[] = { L"Saved Games", L"Screenshots", L"RA2MD.INI", L"KeyboardMD.ini" };
-	for (int i = 0; i < 4; i++) if (!_wcsicmp(name, keep[i])) return TRUE;
+	static const wchar_t* keep[] = { L"Saved Games", L"Screenshots", L"RA2MD.INI", L"KeyboardMD.ini", PRESETS_DIR };
+	for (int i = 0; i < (int)(sizeof keep / sizeof keep[0]); i++) if (!_wcsicmp(name, keep[i])) return TRUE;
 	size_t const n = wcslen(name);
 	return n > 4 && !_wcsicmp(name + n - 4, L".sav");
+}
+
+// A folder with nothing in it (or one that can't be listed: then it isn't taken for empty).
+static BOOL EmptyFolder(const wchar_t* dir, const wchar_t* name)
+{
+	wchar_t pat[MAX_PATH];
+	if (!PathPrintf(pat, MAX_PATH, L"%s\\%s\\*", dir, name)) return FALSE;
+	WIN32_FIND_DATAW fd;
+	HANDLE h = FindFirstFileW(pat, &fd);
+	if (h == INVALID_HANDLE_VALUE) return FALSE;
+	BOOL empty = TRUE;
+	do {
+		if (wcscmp(fd.cFileName, L".") && wcscmp(fd.cFileName, L"..")) { empty = FALSE; break; }
+	} while (FindNextFileW(h, &fd));
+	FindClose(h);
+	return empty;
 }
 
 static BOOL SettingsName(const wchar_t* name)
@@ -753,7 +778,10 @@ static int DeleteContents(const wchar_t* dir, BOOL top, BOOL keep, const wchar_t
 	int failed = 0;
 	do {
 		if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
-		if (top && keep && KeptName(fd.cFileName)) {
+		// an empty Keyboard Presets folder is only the one every install makes: it goes
+		BOOL emptyPresets = !_wcsicmp(fd.cFileName, PRESETS_DIR) && (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && EmptyFolder(dir, fd.cFileName);
+		if (top && keep && KeptName(fd.cFileName) && !emptyPresets) {
+			if (!_wcsicmp(fd.cFileName, PRESETS_DIR)) { g_keptFiles = g_keptPresets = TRUE; continue; }   // not saves (end page)
 			g_keptFiles = TRUE;
 			if (!SettingsName(fd.cFileName)) g_keptSaves = TRUE;
 			continue;
@@ -1248,18 +1276,35 @@ static BOOL CheckGame(const wchar_t* dir, wchar_t* why, int size)
 	}
 	HANDLE proc, out;
 	if (!RunPython(args, &proc, &out)) { TrF(why, size, L"Setup couldn't check the folder."); return FALSE; }
-	char text[1024] = { 0 };
+	char text[4096] = { 0 };
 	DWORD n = 0, total = 0;
 	while (total < sizeof text - 1 && ReadFile(out, text + total, sizeof text - 1 - total, &n, NULL) && n) total += n;
+	// More than fits (a folder with hundreds of another mod's files): read on to the end. Closing the pipe early made
+	// the check end with an error, and a usable folder was refused.
+	for (char rest[512]; total == sizeof text - 1 && ReadFile(out, rest, sizeof rest, &n, NULL) && n;) {}
 	CloseHandle(out);
 	WaitForSingleObject(proc, 10000);
 	DWORD code = 1;
 	GetExitCodeProcess(proc, &code);
 	CloseHandle(proc);
 	while (total && (text[total - 1] == '\n' || text[total - 1] == '\r')) text[--total] = 0;
-	if (code == 0) return TRUE;
-	wchar_t said[1024], buf[1024];
-	MultiByteToWideChar(CP_UTF8, 0, text, -1, said, 1024);
+	wchar_t said[4096], buf[1024];
+	MultiByteToWideChar(CP_UTF8, 0, text, -1, said, 4096);
+	if (code == 0) {
+		// "OK", then a "WARN <text>" line per warning and "MODDED" when the folder looks like another mod's
+		g_gameNotes[0] = 0;
+		g_gameModded = FALSE;
+		wchar_t* next = NULL;
+		for (wchar_t* line = wcstok_s(said, L"\r\n", &next); line; line = wcstok_s(NULL, L"\r\n", &next)) {
+			if (wcscmp(line, L"MODDED") == 0) g_gameModded = TRUE;
+			else if (wcsncmp(line, L"WARN ", 5) == 0) {
+				if (g_gameNotes[0]) wcscat_s(g_gameNotes, 1200, L"\n\n");
+				const wchar_t* t = TrLine(line + 5, buf, 1024);
+				if (wcslen(g_gameNotes) + wcslen(t) < 1190) wcscat_s(g_gameNotes, 1200, t);
+			}
+		}
+		return TRUE;
+	}
 	wcsncpy_s(why, size, TrLine(said, buf, 1024), _TRUNCATE);
 	return FALSE;
 }
@@ -1392,10 +1437,14 @@ static BOOL FindLinuxSteam(wchar_t* out)
 	return FALSE;
 }
 
-static BOOL FindGame(wchar_t* out)
+// Every Yuri's Revenge Setup can find, the most likely first: `skip` of them are passed over (0 = the first one).
+static BOOL FindGameAt(int skip, wchar_t* out)
 {
-	wchar_t v[MAX_PATH];
-	if (FindSteam(out) || FindLinuxSteam(out)) return TRUE;
+	wchar_t v[MAX_PATH], seen[8][MAX_PATH];
+	int n = 0;
+#define FOUND(dir) do { BOOL again = FALSE; for (int j = 0; j < n; j++) again |= _wcsicmp(seen[j], dir) == 0; \
+		if (!again && n < 8) { wcscpy_s(seen[n++], MAX_PATH, dir); if (skip-- == 0) return PathCopy(out, MAX_PATH, dir); } } while (0)
+	if (FindSteam(v) || FindLinuxSteam(v)) FOUND(v);
 	static const struct { HKEY root; const wchar_t* key; const wchar_t* value; } keys[] = {
 		{ HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Steam App 2229850", L"InstallLocation" },
 		{ HKEY_LOCAL_MACHINE, L"SOFTWARE\\Westwood\\Yuri's Revenge", L"InstallPath" },
@@ -1404,8 +1453,9 @@ static BOOL FindGame(wchar_t* out)
 		{ HKEY_LOCAL_MACHINE, L"SOFTWARE\\Electronic Arts\\EA Games\\Command and Conquer Red Alert II", L"Install Dir" },
 		{ HKEY_LOCAL_MACHINE, L"SOFTWARE\\EA Games\\Command and Conquer The Ultimate Collection", L"Install Dir" },
 	};
+	wchar_t d[MAX_PATH];
 	for (int i = 0; i < (int)(sizeof keys / sizeof keys[0]); i++)
-		if (RegString(keys[i].root, keys[i].key, keys[i].value, v, MAX_PATH) && TryDir(v, out)) return TRUE;
+		if (RegString(keys[i].root, keys[i].key, keys[i].value, v, MAX_PATH) && TryDir(v, d)) FOUND(d);
 	// Usual folders of the EA app / Origin and the Ultimate Collection.
 	static const wchar_t* dirs[] = {
 		L"%ProgramFiles(x86)%\\Origin Games\\Command and Conquer Red Alert II",
@@ -1418,9 +1468,25 @@ static BOOL FindGame(wchar_t* out)
 	};
 	for (int i = 0; i < (int)(sizeof dirs / sizeof dirs[0]); i++) {
 		ExpandEnvironmentStringsW(dirs[i], v, MAX_PATH);
-		if (TryDir(v, out)) return TRUE;
+		if (TryDir(v, d)) FOUND(d);
 	}
+#undef FOUND
 	return FALSE;
+}
+
+static BOOL FindGame(wchar_t* out) { return FindGameAt(0, out); }
+
+// The picked folder looks like another mod's: the first other folder found that is a clean, usable game ("" = none).
+static void FindCleanGame(const wchar_t* picked)
+{
+	wchar_t cand[MAX_PATH], why[600], notes[1200];
+	BOOL modded = g_gameModded;
+	g_gameClean[0] = 0;
+	wcscpy_s(notes, 1200, g_gameNotes);   // CheckGame writes the candidate's: the picked folder's go back after
+	for (int i = 0; i < 8 && !g_noDetect && FindGameAt(i, cand); i++)
+		if (_wcsicmp(cand, picked) && CheckGame(cand, why, 600) && !g_gameModded) { wcscpy_s(g_gameClean, MAX_PATH, cand); break; }
+	wcscpy_s(g_gameNotes, 1200, notes);
+	g_gameModded = modded;
 }
 
 // Where Windows' folder picker opens for a folder box's text: that folder, or
@@ -1562,17 +1628,31 @@ static void GameStatus(const wchar_t* why)
 		L"Copy the folder's address (it starts with /home/...) and paste it in the box above: Battle Lab finds it through Wine's Z: drive.");
 	const wchar_t* tip = Tr(UnderWine() ? tipsLinux : tips);
 	wchar_t text[1600];
-	if (g_gameOk) TrF(text, 1600, L"Found Yuri's Revenge here. Battle Lab only reads this folder: your game stays as it is.\n\n"
+	if (g_gameOk && g_gameClean[0]) {   // the first warning only, then the offer: the button needs the room below
+		wchar_t clean[600];
+		const wchar_t* end = wcsstr(g_gameNotes, L"\n\n");
+		TrF(clean, 600, L"A clean Yuri's Revenge is also on this PC: %s. Battle Lab runs best on that one.", g_gameClean);
+		_snwprintf_s(text, 1600, _TRUNCATE, L"%.*s\n\n%s", end ? (int)(end - g_gameNotes) : (int)wcslen(g_gameNotes), g_gameNotes, clean);
+	}
+	else if (g_gameOk && g_gameNotes[0]) _snwprintf_s(text, 1600, _TRUNCATE, L"%s", g_gameNotes);
+	else if (g_gameOk) TrF(text, 1600, L"Found Yuri's Revenge here. Battle Lab only reads this folder: your game stays as it is.\n\n"
 		L"Battle Lab will be in the same language as this game. To change it later, change the game's language in Steam, then run Setup again.");
-	else _snwprintf_s(text, 1600, _TRUNCATE, L"%s%s%s", why, g_notFound && why[0] ? L"\n\n" : L"", g_notFound ? tip : L"");
+	else {
+		BOOL const how = g_notFound && !g_gameThere;
+		_snwprintf_s(text, 1600, _TRUNCATE, L"%s%s%s", why, how && why[0] ? L"\n\n" : L"", how ? tip : L"");
+	}
 	SetWindowTextW(Ctl(ID_GAMESTATUS), text);
+	ShowWindow(Ctl(ID_GAMECLEAN), g_page == P_GAME && g_gameOk && g_gameClean[0] ? SW_SHOW : SW_HIDE);
 }
 
 static void ValidateGame(void)
 {
-	wchar_t dir[MAX_PATH], why[600];
+	wchar_t dir[MAX_PATH], why[600], exe[MAX_PATH];
 	FieldPath(ID_GAMEPATH, dir);
+	g_gameThere = dir[0] && PathPrintf(exe, MAX_PATH, L"%s\\gamemd.exe", dir) && GetFileAttributesW(exe) != INVALID_FILE_ATTRIBUTES;
+	g_gameNotes[0] = g_gameClean[0] = 0;
 	g_gameOk = CheckGame(dir, why, 600);
+	if (g_gameOk && g_gameModded) FindCleanGame(dir);
 	GameStatus(g_notFound && !dir[0] ? L"" : why);
 	EnableWindow(Ctl(ID_NEXT), g_gameOk);
 	if (g_gameOk && LangPick(dir)) Relabel();   // from here on Setup speaks the game's language
@@ -1618,10 +1698,12 @@ static void ShowPage(int page)
 	}
 	if (page == P_DONE && g_mode == M_UNINSTALL) {
 		SetWindowTextW(Ctl(ID_HEAD), Tr(L"Battle Lab was removed"));
-		if (g_keptFiles && !g_keptSaves)
+		if (g_keptFiles && !g_keptSaves && g_keptPresets)
+			TrF(t, 900, L"Your settings and key presets are still in %s, in case you come back. Delete that folder if you don't need them.", g_inst);
+		else if (g_keptFiles && !g_keptSaves)
 			TrF(t, 900, L"Your settings are still in %s, in case you come back. Delete that folder if you don't need them.", g_inst);
 		else if (g_keptFiles)
-			TrF(t, 900, L"Your saved games, screenshots and settings are still in %s, in case you come back. Delete that folder if you don't need them.", g_inst);
+			TrF(t, 900, L"Your saved games, screenshots, settings and key presets are still in %s, in case you come back. Delete that folder if you don't need them.", g_inst);
 		else
 			TrF(t, 900, L"Battle Lab and everything it kept are gone. Your own Yuri's Revenge is as it was.");
 		SetWindowTextW(Ctl(ID_TEXT), t);
@@ -1644,6 +1726,7 @@ static void ShowPage(int page)
 	else SetWindowTextW(Ctl(ID_FWNOTE), fw);
 	for (int i = 0; i < (int)(sizeof k_members / sizeof k_members[0]); i++)
 		ShowWindow(Ctl(k_members[i].id), k_members[i].page == page ? SW_SHOW : SW_HIDE);
+	ShowWindow(Ctl(ID_GAMECLEAN), page == P_GAME && g_gameOk && g_gameClean[0] ? SW_SHOW : SW_HIDE);   // only with a clean game to offer
 	// A fresh install that stopped (nothing installed) offers Back to the folder page
 	BOOL const retry = page == P_DONE && g_mode == M_INSTALL && g_error[0] && !g_installed;
 	ShowWindow(Ctl(ID_BACK), (page > P_WELCOME && page < P_INSTALL && g_mode == M_INSTALL) || (page == P_GAME && g_mode == M_REPAIR) || retry ? SW_SHOW : SW_HIDE);
@@ -1703,7 +1786,7 @@ static void StartUninstall(void)
 	const wchar_t* running = CloseFirst(g_inst, TRUE);
 	if (running) { MessageBoxW(g_wnd, running, TITLE, MB_ICONINFORMATION); return; }
 	BOOL wipe = SendMessageW(Ctl(ID_WIPE), BM_GETCHECK, 0, 0) == BST_CHECKED;
-	if (wipe && MessageBoxW(g_wnd, Tr(L"Also delete your saved games, settings and online identity? Your friends would have to add you again. This can't be undone."),
+	if (wipe && MessageBoxW(g_wnd, Tr(L"Also delete your saved games, settings, key presets and online identity? Your friends would have to add you again. This can't be undone."),
 			TITLE, MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) != IDYES)
 		return;
 	uninst_t* job = (uninst_t*)malloc(sizeof *job);
@@ -1816,6 +1899,7 @@ static void Build(void)
 	Add(L"EDIT", L"", ES_AUTOHSCROLL, SCR_X + 10, FIELD_Y + 9, FIELD_W - 20, 22, ID_GAMEPATH);
 	Add(L"BUTTON", L"Browse...", BS_PUSHBUTTON, SCR_X + SCR_W - 130, FIELD_Y - 2, 130, 44, ID_GAMEBROWSE);
 	Add(L"STATIC", L"", 0, 0, 0, 0, 0, ID_GAMESTATUS);
+	Add(L"BUTTON", L"Use that one", BS_PUSHBUTTON, SCR_X, SCR_BOT - 44, 200, 44, ID_GAMECLEAN);
 	Add(L"EDIT", L"", ES_AUTOHSCROLL, SCR_X + 10, FIELD_Y + 9, FIELD_W - 20, 22, ID_DESTPATH);
 	Add(L"BUTTON", L"Browse...", BS_PUSHBUTTON, SCR_X + SCR_W - 130, FIELD_Y - 2, 130, 44, ID_DESTBROWSE);
 	Add(L"STATIC", L"Needs about 2 GB of free space.", 0, 0, 0, 0, 0, ID_DESTNOTE);
@@ -1840,7 +1924,7 @@ static void Build(void)
 	Add(L"BUTTON", L"Repair or update", BS_AUTORADIOBUTTON | WS_GROUP, OPT_X, 190, OPT_W, 38, ID_REPAIR);
 	Add(L"STATIC", L"Puts back missing or broken files (and updates them to this version). Your settings, saved games and friends stay.", 0, 0, 0, 0, 0, ID_REPAIRT);
 	Add(L"BUTTON", L"Uninstall", BS_AUTORADIOBUTTON, OPT_X, 286, OPT_W, 38, ID_UNINSTALL);
-	Add(L"STATIC", L"Removes Battle Lab, its shortcuts and its entry in Settings > Apps. Everything in the Battle Lab folder goes, except your saved games, screenshots and settings. Your own Yuri's Revenge isn't touched.", 0, 0, 0, 0, 0, ID_UNINSTALLT);
+	Add(L"STATIC", L"Removes Battle Lab, its shortcuts and its entry in Settings > Apps. Everything in the Battle Lab folder goes, except your saved games, screenshots, settings and key presets. Your own Yuri's Revenge isn't touched.", 0, 0, 0, 0, 0, ID_UNINSTALLT);
 	Add(L"BUTTON", L"Also delete my saved games, settings and online identity", BS_AUTOCHECKBOX, OPT_X + 32, 400, OPT_W - 32, 44, ID_WIPE);
 	SendMessageW(Ctl(ID_REPAIR), BM_SETCHECK, BST_CHECKED, 0);
 	SendMessageW(Ctl(ID_PLAYNOW), BM_SETCHECK, BST_CHECKED, 0);
@@ -1902,7 +1986,8 @@ static void PaintMain(HDC dc)
 	PageText(dc, ID_HEAD, g_fBig, C_GOLD, SCR_X, top, SCR_W, 0);
 	PageText(dc, ID_TEXT, g_fBody, C_TEXT, SCR_X, top + 46, SCR_W, SCR_BOT - top - 46);
 	if (Shown(ID_GAMEPATH) || Shown(ID_DESTPATH)) Field(dc, S(SCR_X), S(FIELD_Y), S(FIELD_W), S(40));
-	PageText(dc, ID_GAMESTATUS, g_fBody, g_gameOk ? C_GOLD : C_TEXT, SCR_X, FIELD_Y + 58, SCR_W, SCR_BOT + 18 - FIELD_Y - 58);
+	PageText(dc, ID_GAMESTATUS, g_fBody, g_gameOk ? C_GOLD : C_TEXT, SCR_X, FIELD_Y + 58, SCR_W,
+		(Shown(ID_GAMECLEAN) ? SCR_BOT - 52 : SCR_BOT + 18) - FIELD_Y - 58);
 
 	PageText(dc, ID_DESTHINT, g_fSmall, C_MUTED, SCR_X, FIELD_Y + 46, FIELD_W, 0);   // one line under the box
 	PageText(dc, ID_DESTNOTE, g_fBody, C_MUTED, SCR_X, FIELD_Y + 72, SCR_W, 0);
@@ -1995,7 +2080,7 @@ static void DrawAll(HDC mem)
 
 static void RenderAll(const wchar_t* dir)
 {
-	enum { V_FOUND = 1, V_WRONG, V_LINUX, V_REMOVE, V_FAILED, V_SAVES, V_SETTINGS, V_NOTE, V_WARN };   // variants of a page
+	enum { V_FOUND = 1, V_WRONG, V_LINUX, V_REMOVE, V_FAILED, V_SAVES, V_SETTINGS, V_NOTE, V_WARN, V_MODDED, V_DISC };   // variants of a page
 	static const struct { const wchar_t* name; int page, mode, variant; } k[] = {
 		{ L"setup-welcome", P_WELCOME, M_INSTALL }, { L"setup-game", P_GAME, M_INSTALL }, { L"setup-dest", P_DEST, M_INSTALL },
 		{ L"setup-controls", P_CONTROLS, M_INSTALL }, { L"setup-shortcuts", P_SHORTCUTS, M_INSTALL },
@@ -2005,6 +2090,7 @@ static void RenderAll(const wchar_t* dir)
 		{ L"setup-dest-note", P_DEST, M_INSTALL, V_NOTE }, { L"setup-maint-remove", P_MAINT, M_INSTALL, V_REMOVE }, { L"setup-updated", P_DONE, M_REPAIR },
 		{ L"setup-failed", P_DONE, M_INSTALL, V_FAILED }, { L"setup-removed-saves", P_DONE, M_UNINSTALL, V_SAVES },
 		{ L"setup-removed-settings", P_DONE, M_UNINSTALL, V_SETTINGS }, { L"setup-done-warn", P_DONE, M_INSTALL, V_WARN },
+		{ L"setup-game-modded", P_GAME, M_INSTALL, V_MODDED }, { L"setup-game-disc", P_GAME, M_REPAIR, V_DISC },
 	};
 	SkinLintStart(dir);
 	g_fakeDrives = TRUE;
@@ -2030,8 +2116,20 @@ static void RenderAll(const wchar_t* dir)
 		if (v == V_FAILED) TrF(g_error, 600, L"The install step stopped unexpectedly and nothing was installed. Run Setup again; if it stops again, download the installer again.");
 		SendMessageW(Ctl(ID_REPAIR), BM_SETCHECK, v != V_REMOVE, 0);
 		SendMessageW(Ctl(ID_UNINSTALL), BM_SETCHECK, v == V_REMOVE, 0);
-		g_notFound = v != V_FOUND;
+		g_notFound = v != V_FOUND && v != V_MODDED;
+		g_gameOk = FALSE;
+		g_gameThere = FALSE;
+		g_gameNotes[0] = g_gameClean[0] = 0;
 		ShowPage(k[i].page);
+		if (v == V_MODDED) {   // the three longest notes, a clean game found
+			g_gameOk = TRUE;
+			SetWindowTextW(Ctl(ID_GAMEPATH), L"C:\\Games\\Red Alert 2 Mods");
+			_snwprintf_s(g_gameNotes, 1200, _TRUNCATE, L"%s\n\n", TrLine(L"Files of another mod are in your game folder (expandmd06.mix, expandmd07.mix, rulesmd.ini). Battle Lab leaves them out of its copy and uses the game's own files.", buf, 600));
+			wcscat_s(g_gameNotes, 1200, TrLine(L"Some game files differ from the Steam / EA app release (ra2md.mix, multimd.mix). If the game doesn't start, use a clean install of the game.", buf, 600));
+			wcscpy_s(g_gameClean, MAX_PATH, L"C:\\Program Files (x86)\\Steam\\steamapps\\common\\Command & Conquer Red Alert II");
+			GameStatus(L"");
+			EnableWindow(Ctl(ID_NEXT), TRUE);
+		}
 		if (v == V_FOUND) {
 			g_gameOk = TRUE;
 			SetWindowTextW(Ctl(ID_GAMEPATH), L"C:\\Games\\Red Alert 2");
@@ -2041,8 +2139,14 @@ static void RenderAll(const wchar_t* dir)
 		if (v == V_WRONG || v == V_LINUX) {
 			if (v == V_LINUX) { SetEnvironmentVariableW(L"YRQOL_TEST_OFFSCREEN", L"1"); SetEnvironmentVariableW(L"YRQOL_TEST_WINE", L"1"); }
 			g_gameOk = FALSE;
-			GameStatus(TrLine(L"This Yuri's Revenge is a version Battle Lab can't run on (it needs the 1.001 game, as sold on Steam and the EA app). Update the game, or use the Steam / EA app version.", buf, 600));
+			GameStatus(TrLine(L"That's Red Alert 2 without Yuri's Revenge. Pick the folder that has gamemd.exe (Yuri's Revenge).", buf, 600));
 			SetEnvironmentVariableW(L"YRQOL_TEST_WINE", NULL);
+		}
+		if (v == V_DISC) {   // the longest reason install_apply.py check_game gives for a folder that has the game
+			SetWindowTextW(Ctl(ID_GAMEPATH), L"C:\\Games\\Red Alert 2");
+			g_gameThere = TRUE;   // after the path: setting it checks the folder
+			GameStatus(TrLine(L"Some game files are missing there (multimd.mix, mapsmd03.mix, movmd03.mix). If you installed the game from CDs, copy them from the Yuri's Revenge disc into that folder. "
+				L"Otherwise repair or reinstall the game. Then try again.", buf, 600));
 		}
 		if (v == V_NOTE) SetWindowTextW(Ctl(ID_DESTNOTE), Tr(L"That folder already has other things in it, so Battle Lab gets a folder of its own inside it. Press Next to go on."));
 		if (k[i].page == P_INSTALL) {
@@ -2051,7 +2155,8 @@ static void RenderAll(const wchar_t* dir)
 		}
 		swprintf_s(path, MAX_PATH, L"%s\\%s.bmp", dir, k[i].name);
 		SkinRenderTo(path, DrawAll);
-		if (v == V_FOUND) SetWindowTextW(Ctl(ID_GAMEPATH), L"");
+		if (v == V_FOUND || v == V_MODDED || v == V_DISC) SetWindowTextW(Ctl(ID_GAMEPATH), L"");
+		if (v == V_MODDED) { g_gameNotes[0] = g_gameClean[0] = 0; ShowWindow(Ctl(ID_GAMECLEAN), SW_HIDE); }
 	}
 	SkinLintEnd();
 }
@@ -2203,6 +2308,13 @@ static LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 			}
 			break;
 		}
+		case ID_GAMECLEAN: {
+			wchar_t clean[MAX_PATH];
+			wcscpy_s(clean, MAX_PATH, g_gameClean);
+			SetWindowTextW(Ctl(ID_GAMEPATH), clean);
+			ValidateGame();
+			break;
+		}
 		case ID_GAMEPATH:
 			if (HIWORD(wp) == EN_CHANGE && g_page == P_GAME) SetTimer(hwnd, TIMER_VALIDATE, 400, NULL);
 			break;
@@ -2336,7 +2448,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdLine, int show)
 			BOOL foreign;
 			int failed = RemoveInstallFiles(argv[i + 1], TRUE, NULL, &foreign);
 			wchar_t line[80];
-			swprintf_s(line, 80, L"DELETE failed=%d kept=%d saves=%d foreign=%d", failed, g_keptFiles ? 1 : 0, g_keptSaves ? 1 : 0, foreign ? 1 : 0);
+			swprintf_s(line, 80, L"DELETE failed=%d kept=%d saves=%d presets=%d foreign=%d", failed, g_keptFiles ? 1 : 0, g_keptSaves ? 1 : 0, g_keptPresets ? 1 : 0, foreign ? 1 : 0);
 			Say(line, MB_ICONINFORMATION);
 			return 0;
 		}

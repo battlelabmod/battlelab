@@ -110,7 +110,7 @@ Battle Lab is free software under the [GNU GPL version 3](LICENSE). The licences
 
 ## How this was made
 
-Battle Lab is built with AI help. Most of the code, tests and docs were written by Anthropic's Claude (through Claude Code) working from my design and direction, then tested in the game. Commits it wrote carry a `Co-Authored-By: Claude` line, and `CLAUDE.md` holds the project notes it works from. The engine work builds on Phobos, Ares, cnc-ddraw and the other community projects listed above, whose authors did the heavy lifting.
+Battle Lab is built with AI help. Most of the code, tests and docs were written by Anthropic's Claude (through Claude Code) working from my design and direction, then tested in the game. Commits it wrote carry a `Co-Authored-By: Claude` line, and `CLAUDE.md` holds the project notes it works from. The engine work builds on Phobos, cnc-ddraw and the other community projects listed above, whose authors did the heavy lifting.
 
 ## For developers
 

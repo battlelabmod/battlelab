@@ -59,6 +59,9 @@ def install_step() -> tuple[list[str], list[str]]:
                 reasons.append(n.args[0])
         elif isinstance(n, ast.FunctionDef) and n.name == 'check_game':
             reasons += [r.value for r in ast.walk(n) if isinstance(r, ast.Return)]
+        elif isinstance(n, ast.FunctionDef) and n.name == 'game_notes':   # the game page's warnings (check's WARN lines)
+            reasons += [c.args[0] for c in ast.walk(n) if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute)
+                        and c.func.attr == 'append' and c.args]
     return tuple([re.sub(r'(%s)+', '%s', spoken(n)) for n in said] for said in (steps, reasons))
 
 

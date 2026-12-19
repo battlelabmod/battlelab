@@ -4,6 +4,8 @@ rem Usage: build.cmd [x64|x86]   (from the repo root; needs src\libzt cloned)
 setlocal enabledelayedexpansion
 set ARCH=%1
 if "%ARCH%"=="" set ARCH=x64
+rem vcvarsall runs vswhere.exe from PATH and says "not recognized" when the Installer folder is not on it
+set "PATH=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer;%PATH%"
 call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvarsall.bat" %ARCH% >nul || exit /b 1
 
 set R=%~dp0..\..

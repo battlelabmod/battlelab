@@ -499,6 +499,8 @@ int main(int argc, char** argv)
 		}
 	}
 	zt_presence_bye();   /* friends see us offline at once, as the game does on exit */
+	/* a status that is due right after the goodbye (a changed one goes out at once) must stay unsent: 19-friends-hub */
+	if (presence[0] && friendNode) zt_presence_set(&friendNode, 1, 0, "peer\tStill here\t", friendTok);
 	zt_set_active(0);   /* goodbye to every member */
 	Sleep(200);
 	ExitProcess(0);

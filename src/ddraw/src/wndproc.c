@@ -330,6 +330,8 @@ LRESULT CALLBACK fake_WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
         return vin_stall(wParam);
     case WM_YRQOL_VAWAY:
         return vin_away(hWnd, wParam != 0);
+    case WM_YRQOL_VRESIZE:
+        return vin_resize(hWnd, (int)wParam, (int)lParam);
     case WM_YRQOL_VRELEASE:
         vin_release();
         return 0;

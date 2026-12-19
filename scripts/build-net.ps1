@@ -47,6 +47,8 @@ $libs = 'ws2_32.lib mswsock.lib bcrypt.lib shlwapi.lib iphlpapi.lib shell32.lib 
 $bat = Join-Path $Obj 'build.cmd'
 @"
 @echo off
+rem vcvarsall runs vswhere.exe from PATH and says "not recognized" when the Installer folder is not on it
+set "PATH=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer;%PATH%"
 call "$vcvars" x86 >nul || exit /b 1
 rem /MAP files (obj\): scripts/threaddump.py names our functions in a stalled test's stacks
 rem ztid.cpp (friend keys) uses ZeroTierOne's own C++ inside libzt.lib

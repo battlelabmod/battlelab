@@ -1,8 +1,8 @@
 diff --git a/Phobos.vcxproj b/Phobos.vcxproj
-index b848a70..2d7b2e6 100644
+index b848a70..c36d22f 100644
 --- a/Phobos.vcxproj
 +++ b/Phobos.vcxproj
-@@ -32,6 +32,56 @@
+@@ -32,6 +32,59 @@
      <ClCompile Include="src\Blowfish\Hooks.Blowfish.cpp" />
      <!-- src\Commands -->
      <ClCompile Include="src\Commands\Commands.cpp" />
@@ -10,6 +10,7 @@ index b848a70..2d7b2e6 100644
 +    <ClCompile Include="src\Commands\CycleTypeSelection.cpp" />
 +    <!-- YR QoL -->
 +    <ClCompile Include="src\QoL\QoL.cpp" />
++    <ClCompile Include="src\QoL\TeamPing.cpp" />
 +    <ClCompile Include="src\QoL\ModVersion.cpp" />
 +    <ClCompile Include="src\QoL\NetNotice.cpp" />
 +    <ClCompile Include="src\QoL\NetMapBlock.cpp" />
@@ -52,6 +53,8 @@ index b848a70..2d7b2e6 100644
 +    <ClCompile Include="src\QoL\MainMenu.cpp" />
 +    <ClCompile Include="src\QoL\CrashReport.cpp" />
 +    <ClCompile Include="src\QoL\MenuDpi.cpp" />
++    <ClCompile Include="src\QoL\RoomOptions.cpp" />
++    <ClCompile Include="src\QoL\RetailExe.cpp" />
 +    <ClCompile Include="src\QoL\RoomReady.cpp" />
 +    <ClCompile Include="src\QoL\Lang.cpp" />
 +    <ClCompile Include="src\QoL\DefenseRange.cpp" />
@@ -59,7 +62,7 @@ index b848a70..2d7b2e6 100644
      <ClCompile Include="src\Commands\DamageDisplay.cpp" />
      <ClCompile Include="src\Commands\DeselectObject.cpp" />
      <ClCompile Include="src\Commands\DeselectObject5.cpp" />
-@@ -307,6 +357,11 @@
+@@ -307,6 +360,11 @@
      <ClInclude Include="src\Blowfish\blowfish.h" />
      <!-- src\Commands\ -->
      <ClInclude Include="src\Commands\Commands.h" />
@@ -71,7 +74,7 @@ index b848a70..2d7b2e6 100644
      <ClInclude Include="src\Commands\DamageDisplay.h" />
      <ClInclude Include="src\Commands\DeselectObject.h" />
      <ClInclude Include="src\Commands\DeselectObject5.h" />
-@@ -449,4 +504,4 @@
+@@ -449,4 +507,4 @@
      <ClInclude Include="src\Utilities\Template.h" />
      <ClInclude Include="src\Utilities\TemplateDef.h" />
    </ItemGroup>
@@ -1256,6 +1259,22 @@ index 2142d95..f8166df 100644
  	static void InvalidateTechnoPointers(TechnoClass* pTechno);
  	static void InvalidateParticleSystemPointers(ParticleSystemClass* pParticleSystem);
  	static void CreateRandomAnim(const std::vector<AnimTypeClass*>& AnimList, CoordStruct coords, TechnoClass* pTechno = nullptr, HouseClass* pHouse = nullptr, bool invoker = false, bool ownedObject = false);
+diff --git a/src/Ext/Beacon/Hooks.cpp b/src/Ext/Beacon/Hooks.cpp
+index f69792e..1fdab0c 100644
+--- a/src/Ext/Beacon/Hooks.cpp
++++ b/src/Ext/Beacon/Hooks.cpp
+@@ -1,7 +1,11 @@
+ #include <Ext/Rules/Body.h>
++#include <QoL/QoL.h>
+ 
+ DEFINE_HOOK(0x5370A0, BeaconPlacementCommandClass_ExecuteSub_Start, 0x5)
+ {
++	// YR QoL: B arms a team ping (QoL/TeamPing.cpp).
++	QoL::TeamPingKey();
++
+ 	if (RulesExt::Global()->AllowBeaconHotKeyInSinglePlayer)
+ 		return 0x5370AE;
+ 
 diff --git a/src/Ext/BuildingType/Body.cpp b/src/Ext/BuildingType/Body.cpp
 index b3e48e1..7c85818 100644
 --- a/src/Ext/BuildingType/Body.cpp
@@ -1300,6 +1319,125 @@ index 90d457e..b41262a 100644
  	// No extension while a savegame is loading: either it comes from the extension
  	// stream, or the bullet is one the game is creating as part of the load and its
  	// extension - and this initialization with it - follows once the load settles.
+diff --git a/src/Ext/EBolt/Body.cpp b/src/Ext/EBolt/Body.cpp
+index e4450f2..37f7189 100644
+--- a/src/Ext/EBolt/Body.cpp
++++ b/src/Ext/EBolt/Body.cpp
+@@ -7,11 +7,31 @@ EBoltExt::ExtContainer EBoltExt::ExtMap;
+ EBolt* EBoltExt::CreateEBolt(WeaponTypeClass* pWeapon)
+ {
+ 	const auto pBolt = GameCreate<EBolt>();
++	EBoltExt::InitEBolt(pBolt, pWeapon);
++	return pBolt;
++}
++
++// Battle Lab: the colours, arcs and lifetime of a new bolt from its weapon. Was inside CreateEBolt only, which runs
++// for the game's own bolts only through Ares; without Ares (since Battle Lab 0.3.0) the game's bolts kept colour 0 =
++// black. TechnoClass_FireEBolt_SetExtMap_AfterAres (Hooks.cpp) calls this for them now.
++void EBoltExt::InitEBolt(EBolt* pBolt, WeaponTypeClass* pWeapon)
++{
+ 	const auto pBoltExt = EBoltExt::ExtMap.Find(pBolt);
+ 
+-	const int alternateIdx = pWeapon->IsAlternateColor ? 5 : 10;
++	if (!pBoltExt)
++		return;
++
++	const int alternateIdx = (pWeapon && pWeapon->IsAlternateColor) ? 5 : 10;
+ 	const int defaultAlternate = EBoltExt::GetDefaultColor_Int(FileSystem::PALETTE_PAL, alternateIdx);
+ 	const int defaultWhite = EBoltExt::GetDefaultColor_Int(FileSystem::PALETTE_PAL, 15);
++
++	if (!pWeapon)
++	{
++		for (int idx = 0; idx < 3; ++idx)
++			pBoltExt->Color[idx] = Drawing::Int_To_RGB(idx < 2 ? defaultAlternate : defaultWhite);
++		return;
++	}
++
+ 	const auto pWeaponExt = WeaponTypeExt::Fetch(pWeapon);
+ 	const auto& boltDisable = pWeaponExt->Bolt_Disable;
+ 	const auto& boltColor = pWeaponExt->Bolt_Color;
+@@ -28,7 +48,6 @@ EBolt* EBoltExt::CreateEBolt(WeaponTypeClass* pWeapon)
+ 
+ 	pBoltExt->Arcs = pWeaponExt->Bolt_Arcs;
+ 	pBolt->Lifetime = 1 << (std::clamp(pWeaponExt->Bolt_Duration.Get(), 1, 31) - 1);
+-	return pBolt;
+ }
+ 
+ // =============================
+diff --git a/src/Ext/EBolt/Body.h b/src/Ext/EBolt/Body.h
+index 5af7c33..ccde872 100644
+--- a/src/Ext/EBolt/Body.h
++++ b/src/Ext/EBolt/Body.h
+@@ -56,6 +56,7 @@ public:
+ 	}
+ 
+ 	static EBolt* CreateEBolt(WeaponTypeClass* pWeapon);
++	static void InitEBolt(EBolt* pBolt, WeaponTypeClass* pWeapon);   // Battle Lab: colours etc. of a bolt the game made
+ 	static DWORD _cdecl _EBolt_Draw_Colors(REGISTERS* R);
+ };
+ 
+diff --git a/src/Ext/EBolt/Hooks.cpp b/src/Ext/EBolt/Hooks.cpp
+index 750b142..305f7de 100644
+--- a/src/Ext/EBolt/Hooks.cpp
++++ b/src/Ext/EBolt/Hooks.cpp
+@@ -2,6 +2,8 @@
+ 
+ #include <Ext/Techno/Body.h>
+ #include <Ext/WeaponType/Body.h>
++#include <Utilities/AresHelper.h>
++#include <QoL/QoL.h>
+ 
+ namespace BoltTemp
+ {
+@@ -18,6 +20,20 @@ DEFINE_HOOK(0x6FD494, TechnoClass_FireEBolt_SetExtMap_AfterAres, 0x7)
+ {
+ 	GET(TechnoClass*, pThis, EDI);
+ 	GET(EBolt*, pBolt, EAX);
++	GET_STACK(WeaponTypeClass*, pWeapon, STACK_OFFSET(0x30, 0x8));
++
++	// Battle Lab: without Ares the game made this bolt itself (operator new + the EBolt constructor above), so
++	// EBoltExt::CreateEBolt never set its colours: they stayed 0 and every Tesla bolt was drawn black.
++	// YRQOL_TEST_NOBOLTFIX=1 leaves them unset as before (test 04f must then fail).
++	static int noFix = -1;
++	if (noFix < 0)
++	{
++		char buf[8];
++		noFix = GetEnvironmentVariableA("YRQOL_TEST_NOBOLTFIX", buf, sizeof buf) > 0 ? 1 : 0;
++	}
++	if (!AresHelper::CanUseAres && !noFix)
++		EBoltExt::InitEBolt(pBolt, pWeapon);
++
+ 	const auto pBoltExt = EBoltExt::ExtMap.Find(pBolt);
+ 	pBoltExt->BurstIndex = pThis->CurrentBurstIndex;
+ 
+@@ -46,6 +62,27 @@ DWORD _cdecl EBoltExt::_EBolt_Draw_Colors(REGISTERS* R)
+ 	for (int idx = 0; idx < 3; ++idx)
+ 		BoltTemp::Color[idx] = Drawing::RGB_To_Int(color[idx]);
+ 
++	// Battle Lab: YRQOL_TEST_BOLTLOG=1, test 04f: "UI_BoltColor_<RRGGBB>_<RRGGBB>_<RRGGBB>" for the first 40 bolts drawn
++	// and "UI_BoltBlack" for each
++	// part drawn black (the 0.3.0 bug).
++	static int boltLog = -1;
++	if (boltLog < 0)
++	{
++		char buf[8];
++		boltLog = GetEnvironmentVariableA("YRQOL_TEST_BOLTLOG", buf, sizeof buf) > 0 ? 40 : 0;
++	}
++	if (boltLog > 0)
++	{
++		--boltLog;
++		char line[64];
++		_snprintf_s(line, _TRUNCATE, "UI_BoltColor_%02X%02X%02X_%02X%02X%02X_%02X%02X%02X",
++			color[0].R, color[0].G, color[0].B, color[1].R, color[1].G, color[1].B, color[2].R, color[2].G, color[2].B);
++		QoL::TestLogQuiet(line);
++		for (int idx = 0; idx < 3; ++idx)
++			if (!pExt->Disable[idx] && !color[idx].R && !color[idx].G && !color[idx].B)
++				QoL::TestLogQuiet("UI_BoltBlack");
++	}
++
+ 	return SkipGameCode;
+ }
+ 
 diff --git a/src/Ext/Event/Body.cpp b/src/Ext/Event/Body.cpp
 index a02b75d..3e4b256 100644
 --- a/src/Ext/Event/Body.cpp
@@ -1629,7 +1767,7 @@ index 85a69bd..e71ce40 100644
  	return !disabled;
  }
 diff --git a/src/Ext/Techno/Hooks.Pips.cpp b/src/Ext/Techno/Hooks.Pips.cpp
-index 62957b1..17ef6af 100644
+index 62957b1..f6aeb7a 100644
 --- a/src/Ext/Techno/Hooks.Pips.cpp
 +++ b/src/Ext/Techno/Hooks.Pips.cpp
 @@ -1,4 +1,11 @@
@@ -1644,7 +1782,7 @@ index 62957b1..17ef6af 100644
  
  DEFINE_HOOK_AGAIN(0x6D9134, TacticalClass_RenderLayers_DrawBefore, 0x5)// BuildingClass
  DEFINE_HOOK(0x6D9076, TacticalClass_RenderLayers_DrawBefore, 0x5)// FootClass
-@@ -19,13 +26,109 @@ DEFINE_HOOK(0x6D9076, TacticalClass_RenderLayers_DrawBefore, 0x5)// FootClass
+@@ -19,15 +26,114 @@ DEFINE_HOOK(0x6D9076, TacticalClass_RenderLayers_DrawBefore, 0x5)// FootClass
  	return 0;
  }
  
@@ -1754,8 +1892,13 @@ index 62957b1..17ef6af 100644
 +	if (pThis && (pThis->IsMouseHovering || TechnoExt::Fetch(pThis)->TypeExtData->HealthBar_Permanent || QoL_ShowDamagedBar(pThis))
  		&& !MapClass::Instance.IsLocationShrouded(pThis->GetCoords()))
  	{
++		if (pThis->IsMouseHovering)
++			QoL::HoverBarShown(pThis);   // test log (SmoothScroll.cpp)
++
  		return Permanent;
-@@ -179,6 +282,10 @@ DEFINE_HOOK(0x709B2E, TechnoClass_DrawPips_Sizes, 0x5)
+ 	}
+ 
+@@ -179,6 +285,10 @@ DEFINE_HOOK(0x709B2E, TechnoClass_DrawPips_Sizes, 0x5)
  			size = RulesExt::Global()->Pips_Generic_Size;
  	}
  
@@ -2638,7 +2781,7 @@ index 1fda494..fa01898 100644
  #undef SVGM_FORMAT
  #undef SVGM_XXX_NET
 diff --git a/src/Phobos.cpp b/src/Phobos.cpp
-index ee211ae..b54f774 100644
+index ee211ae..25022f0 100644
 --- a/src/Phobos.cpp
 +++ b/src/Phobos.cpp
 @@ -1,3 +1,4 @@
@@ -2668,16 +2811,18 @@ index ee211ae..b54f774 100644
  	ULONG_PTR cookie = 0;
  	if (hActCtx != INVALID_HANDLE_VALUE)
  		ActivateActCtx(hActCtx, &cookie); // deliberately never deactivated
-@@ -207,6 +208,8 @@ void Phobos::ExeRun()
+@@ -207,6 +208,10 @@ void Phobos::ExeRun()
  
  	Patch::ApplyStatic();
  
 +	QoL::EnableDep();
 +
++	QoL::SwitchOffLauncherCheck();   // Battle Lab: a CD exe's launcher check off, as in the Steam / EA app exe
++
  #ifdef DEBUG
  
  	if (Phobos::DetachFromDebugger())
-@@ -254,14 +257,34 @@ bool __stdcall DllMain(HANDLE hInstance, DWORD dwReason, LPVOID v)
+@@ -254,14 +259,34 @@ bool __stdcall DllMain(HANDLE hInstance, DWORD dwReason, LPVOID v)
  	{
  		Phobos::hInstance = hInstance;
  	}
@@ -2712,7 +2857,7 @@ index ee211ae..b54f774 100644
  	return 0;
  }
  // Avoid confusing the profiler unless really necessary
-@@ -338,6 +361,8 @@ DEFINE_HOOK(0x4F4583, GScreenClass_DrawText, 0x6)
+@@ -338,6 +363,8 @@ DEFINE_HOOK(0x4F4583, GScreenClass_DrawText, 0x6)
  	}
  #endif // !RELEASE
  
@@ -2721,7 +2866,7 @@ index ee211ae..b54f774 100644
  	if (!Phobos::Config::ShowGameTime || HouseClass::CurrentPlayer->IsObserver()) // already has a timer
  		return 0;
  
-@@ -363,6 +388,11 @@ DEFINE_HOOK(0x4F4583, GScreenClass_DrawText, 0x6)
+@@ -363,6 +390,11 @@ DEFINE_HOOK(0x4F4583, GScreenClass_DrawText, 0x6)
  		swprintf(buffer, std::size(buffer), L"%ls %02d:%02d", text, minutes, seconds);
  	}
  
@@ -4846,254 +4991,75 @@ index 0000000..14ad62a
 +}
 diff --git a/src/QoL/CustomizeBattle.cpp b/src/QoL/CustomizeBattle.cpp
 new file mode 100644
-index 0000000..7a54b04
+index 0000000..55acf8b
 --- /dev/null
 +++ b/src/QoL/CustomizeBattle.cpp
-@@ -0,0 +1,245 @@
-+// YR QoL: Customize Battle (Select Engagement) layout. The game's screen has a
-+// narrow Game Map list (96 px: "Islands on the La..." was cut off) and the map preview in a 79x61 box at the top of
-+// the sidebar, with the rest of the screen empty. Here the map list is 300 px wide (full names), and the preview moves
-+// under it, 320x248 (the game draws the preview scaled to its control's size).
+@@ -0,0 +1,66 @@
++// YR QoL: Customize Battle (Select Engagement, dialog 107) is the original game's screen; only its map list's scroll
++// bar is put right at Windows display scales above 100%.
 +//
-+// Controls (800x600 menu pixels; the front end is always 800x600): Game Type list 1771 (62,69 106x187), Game Map list
-+// 1363 (183,69 96x187) with its own ScrollBar sibling (id 0) at its right edge, preview static 1128 (677,20 79x61),
-+// Use Map 1733. Applied from EscapeBack.cpp's message hook whenever that screen is up and not laid out yet (the game
-+// may lay it out again, so it's re-checked, not done once).
++// The Game Map list (1363) overflows, so the game's list subclass adds a ScrollBar sibling (id 0). At 100% it stands at
++// the list's right edge. Above 100% it came out shrunk in place and size (the same display-scale rescale as
++// MenuDpi.cpp and the Sound page's list, RA2Music.cpp LayoutSoundList) and stood across the Game Type list (1771),
++// and the list opened scrolled for its unscaled height, so the chosen map could be out of view.
++// Both lists have the same size in the game's template; the map list and its bar together take the Game Type list's
++// width. Called from EscapeBack.cpp's message hook; at 100% the bar is in place and nothing is touched.
 +
 +#include <windows.h>
 +
-+#include <Helpers/Macro.h>
-+#include <Syringe.h>
-+#include <Surface.h>
-+#include <Drawing.h>
-+
 +#include "QoL.h"
-+
-+namespace
-+{
-+	constexpr int TypeListID = 1771, MapListID = 1363, PreviewID = 1128, UseMapID = 1733;
-+	constexpr int TypeX = 62, TypeW = 106;
-+	constexpr int MapX = 183, MapY = 69, MapW = 300, MapH = 187;
-+	constexpr int PreviewX = 183, PreviewY = 270, PreviewW = 320, PreviewH = 248;
-+
-+	RECT ChildRect(HWND hDlg, HWND hChild)
-+	{
-+		RECT rc {};
-+		GetWindowRect(hChild, &rc);
-+		MapWindowPoints(nullptr, hDlg, reinterpret_cast<POINT*>(&rc), 2);
-+		return rc;
-+	}
-+
-+	// The map list's scroll bar: the ScrollBar child of the dialog that touches the list's right edge.
-+	HWND FindScrollBar(HWND hDlg, RECT const& list)
-+	{
-+		struct Search { HWND Dialog; RECT List; HWND Found; } s { hDlg, list, nullptr };
-+
-+		EnumChildWindows(hDlg, [](HWND h, LPARAM p) -> BOOL
-+		{
-+			auto& s = *reinterpret_cast<Search*>(p);
-+			char cls[16] {};
-+			GetClassNameA(h, cls, sizeof(cls));
-+
-+			if (GetParent(h) == s.Dialog && !lstrcmpiA(cls, "ScrollBar"))
-+			{
-+				RECT rc = ChildRect(s.Dialog, h);
-+				if (rc.top == s.List.top && rc.left >= s.List.right - 4 && rc.left <= s.List.right + 4)
-+				{
-+					s.Found = h;
-+					return FALSE;
-+				}
-+			}
-+
-+			return TRUE;
-+		}, reinterpret_cast<LPARAM>(&s));
-+
-+		return s.Found;
-+	}
-+
-+	void Place(HWND h, int x, int y, int w, int hgt)
-+	{
-+		SetWindowPos(h, nullptr, x, y, w, hgt, SWP_NOZORDER | SWP_NOACTIVATE);
-+		InvalidateRect(h, nullptr, TRUE);
-+	}
-+}
 +
 +void QoL::LayoutCustomizeBattle(HWND hDlg)
 +{
-+	HWND const hMaps = GetDlgItem(hDlg, MapListID);
-+	HWND const hPreview = GetDlgItem(hDlg, PreviewID);
++	constexpr int TypeListID = 1771, MapListID = 1363, UseMapID = 1733;
 +
-+	if (!hMaps || !hPreview || !GetDlgItem(hDlg, TypeListID) || !GetDlgItem(hDlg, UseMapID) || !IsWindowVisible(hMaps))
++	HWND const hMaps = GetDlgItem(hDlg, MapListID);
++	HWND const hTypes = GetDlgItem(hDlg, TypeListID);
++	if (!hMaps || !hTypes || !GetDlgItem(hDlg, UseMapID) || !IsWindowVisible(hMaps))
 +		return;
 +
-+	RECT const list = ChildRect(hDlg, hMaps);
-+	if (list.right - list.left >= MapW - 4)
-+		return;   // already laid out
-+
-+	// The list's scroll bar sits inside its right edge (the list is drawn under it); keep it there.
-+	if (HWND const hScroll = FindScrollBar(hDlg, list))
++	auto childRect = [hDlg](HWND h)
 +	{
-+		RECT const sb = ChildRect(hDlg, hScroll);
-+		Place(hScroll, MapX + MapW - (list.right - sb.left), MapY, sb.right - sb.left, MapH);
-+	}
-+
-+	// Every control is placed outright (not moved from where the game put it), so the screen is the same at any
-+	// Windows display scale (MenuDpi.cpp): the game's own layout differs between 100% and 175%.
-+	Place(GetDlgItem(hDlg, TypeListID), TypeX, MapY, TypeW, MapH);
-+	Place(hMaps, MapX, MapY, MapW, MapH);
-+	Place(hPreview, PreviewX, PreviewY, PreviewW, PreviewH);
-+
-+	// The sidebar title ("Customize", 1684) starts at the screen's top edge here, which cuts the top of the letters;
-+	// other screens (Single Player...) have it lower. 5 px down and 6 px taller shows whole letters.
-+	if (HWND const hTitle = GetDlgItem(hDlg, 1684))
-+	{
-+		RECT const rc = ChildRect(hDlg, hTitle);
-+		if (rc.top < 6)
-+			Place(hTitle, rc.left, rc.top + 5, rc.right - rc.left, rc.bottom - rc.top + 6);
-+	}
-+
-+	// Headings (statics without an ID, centred text; user 2026-11-20 "fix the cut off text"), in template order:
-+	// "Select Engagement", "Game Type", "Game Map" (the game answers WM_GETTEXT with the translated text, so they're
-+	// told apart by order). Tall enough for whole letters, the column headings right above their lists.
-+	RECT const headings[] = {
-+		{ TypeX, 14, MapX + MapW, 33 },
-+		{ TypeX, MapY - 18, TypeX + TypeW, MapY - 1 },
-+		{ MapX, MapY - 18, MapX + MapW, MapY - 1 },
++		RECT rc {};
++		GetWindowRect(h, &rc);
++		MapWindowPoints(nullptr, hDlg, reinterpret_cast<POINT*>(&rc), 2);
++		return rc;
 +	};
-+	int heading = 0;
-+	for (HWND h = GetWindow(hDlg, GW_CHILD); h && heading < 3; h = GetWindow(h, GW_HWNDNEXT))
++
++	// The list's scroll bar: the only ScrollBar child while this screen is up. A list that fits has none: leave it.
++	HWND hBar = nullptr;
++	for (HWND h = GetWindow(hDlg, GW_CHILD); h && !hBar; h = GetWindow(h, GW_HWNDNEXT))
 +	{
 +		char cls[16] {};
 +		GetClassNameA(h, cls, sizeof(cls));
-+		int const id = GetDlgCtrlID(h);   // -1 (extended template) or 0xFFFF
-+		if ((id != -1 && id != 0xFFFF) || lstrcmpiA(cls, "Static"))
-+			continue;
++		if (!lstrcmpiA(cls, "ScrollBar") && IsWindowVisible(h))
++			hBar = h;
++	}
++	if (!hBar)
++		return;
 +
-+		RECT const& r = headings[heading++];
-+		Place(h, r.left, r.top, r.right - r.left, r.bottom - r.top);
++	// At 100%: list 176 px + bar 21 px, against a Game Type list of 196 px; the bar is 1 px taller than the list.
++	constexpr int BarW = 21;
++	RECT const types = childRect(hTypes), list = childRect(hMaps), bar = childRect(hBar);
++	int const listW = types.right - types.left - BarW + 1, listH = types.bottom - types.top;
++	int const barX = list.left + listW;
++	auto near2 = [](int a, int b) { return a - b <= 2 && b - a <= 2; };
++	if (near2(bar.left, barX) && near2(bar.top, list.top) && near2(bar.bottom - bar.top, listH + 1))
++		return;   // in place (always, at 100%)
++
++	SetWindowPos(hMaps, nullptr, list.left, types.top, listW, listH, SWP_NOZORDER | SWP_NOACTIVATE);
++	SetWindowPos(hBar, HWND_TOP, barX, types.top, BarW, listH + 1, SWP_NOACTIVATE);
++
++	// The chosen map in view, about where the game puts it.
++	int const sel = static_cast<int>(SendMessageA(hMaps, LB_GETCURSEL, 0, 0));
++	int const rowH = static_cast<int>(SendMessageA(hMaps, LB_GETITEMHEIGHT, 0, 0));
++	if (sel >= 0 && rowH > 0)
++	{
++		int const top = sel - listH / rowH / 2;
++		SendMessageA(hMaps, LB_SETTOPINDEX, static_cast<WPARAM>(top > 0 ? top : 0), 0);
 +	}
 +	InvalidateRect(hDlg, nullptr, TRUE);
-+	QoL::TestLog("UI_CustomizeBattleLayout");
-+}
-+
-+// ---------------------------------------------------------------- smooth preview + frame
-+// PreviewClass::DrawStartPoints (0x640710) paints the preview on the dialog's WM_PAINT: it fills the control black,
-+// then stretches the map's small preview image (a 16-bit system-memory DSurface, PreviewClass +0 ImageSurface) into
-+// an aspect-fit rect with a DirectDraw Blt, which cnc-ddraw scales nearest-neighbour (blocky at our 320x248). On this
-+// screen only, we draw a bilinear upscale into the same rect instead, then the game's start markers go on top
-+// (placed from that rect). Around the picture: the two-tone frame the menu lists have (DrawFrame 0x6208F0, width 2:
-+// Border1/Border2 at 0xAC1B98 / 0xAC1B94, which Ares fills from its [UISettings], so it follows the list frames).
-+// Hook 0x640860 (right after the FillRect): EDI = PreviewClass*, stack +0x20 src rect, +0x50 dest rect, +0x94 hDlg.
-+namespace
-+{
-+	void __fastcall DrawFrame(Surface* pSurface, RectangleStruct* pRect, int width, int color)
-+	{
-+		JMP_STD(0x6208F0);
-+	}
-+
-+	bool IsCustomizeBattle(HWND hDlg)
-+	{
-+		return hDlg && GetDlgItem(hDlg, MapListID) && GetDlgItem(hDlg, TypeListID) && GetDlgItem(hDlg, UseMapID) && GetDlgItem(hDlg, PreviewID);
-+	}
-+
-+	struct RGB8 { int R, G, B; };
-+
-+	RGB8 Unpack(unsigned short v)
-+	{
-+		return { ((v >> Drawing::RedShiftLeft) << Drawing::RedShiftRight) & 0xFF,
-+			((v >> Drawing::GreenShiftLeft) << Drawing::GreenShiftRight) & 0xFF,
-+			((v >> Drawing::BlueShiftLeft) << Drawing::BlueShiftRight) & 0xFF };
-+	}
-+
-+	unsigned short Pack(int r, int g, int b)
-+	{
-+		return static_cast<unsigned short>(((r >> Drawing::RedShiftRight) << Drawing::RedShiftLeft)
-+			| ((g >> Drawing::GreenShiftRight) << Drawing::GreenShiftLeft)
-+			| ((b >> Drawing::BlueShiftRight) << Drawing::BlueShiftLeft));
-+	}
-+
-+	// Bilinear, 8.8 fixed point, pixel centres aligned. Clipped to the destination surface.
-+	bool DrawSmooth(Surface* pSrc, RectangleStruct const& src, Surface* pDst, RectangleStruct const& dst)
-+	{
-+		if (!pSrc || !pDst || pSrc->GetBytesPerPixel() != 2 || pDst->GetBytesPerPixel() != 2
-+			|| src.Width < 2 || src.Height < 2 || dst.Width < 1 || dst.Height < 1)
-+			return false;
-+
-+		auto* pS = static_cast<unsigned char*>(pSrc->Lock(0, 0));
-+		if (!pS)
-+			return false;
-+		auto* pD = static_cast<unsigned char*>(pDst->Lock(0, 0));
-+		if (!pD)
-+		{
-+			pSrc->Unlock();
-+			return false;
-+		}
-+
-+		int const sp = pSrc->GetPitch(), dp = pDst->GetPitch();
-+		int const dw = pDst->GetWidth(), dh = pDst->GetHeight();
-+		int const maxX = src.Width - 1, maxY = src.Height - 1;
-+
-+		for (int y = 0; y < dst.Height; ++y)
-+		{
-+			int const ty = dst.Y + y;
-+			if (ty < 0 || ty >= dh)
-+				continue;
-+
-+			int fy = ((2 * y + 1) * src.Height * 128) / dst.Height - 128;   // source y in 1/256 px, centre-aligned
-+			fy = fy < 0 ? 0 : fy > maxY * 256 ? maxY * 256 : fy;
-+			int const y0 = fy >> 8, y1 = y0 < maxY ? y0 + 1 : y0, wy = fy & 255;
-+			auto const* r0 = reinterpret_cast<unsigned short const*>(pS + (src.Y + y0) * sp) + src.X;
-+			auto const* r1 = reinterpret_cast<unsigned short const*>(pS + (src.Y + y1) * sp) + src.X;
-+			auto* out = reinterpret_cast<unsigned short*>(pD + ty * dp);
-+
-+			for (int x = 0; x < dst.Width; ++x)
-+			{
-+				int const tx = dst.X + x;
-+				if (tx < 0 || tx >= dw)
-+					continue;
-+
-+				int fx = ((2 * x + 1) * src.Width * 128) / dst.Width - 128;
-+				fx = fx < 0 ? 0 : fx > maxX * 256 ? maxX * 256 : fx;
-+				int const x0 = fx >> 8, x1 = x0 < maxX ? x0 + 1 : x0, wx = fx & 255;
-+
-+				RGB8 const a = Unpack(r0[x0]), b = Unpack(r0[x1]), c = Unpack(r1[x0]), d = Unpack(r1[x1]);
-+				auto mix = [=](int p, int q, int r, int s)
-+				{
-+					int const top = p * (256 - wx) + q * wx, bottom = r * (256 - wx) + s * wx;
-+					return (top * (256 - wy) + bottom * wy) >> 16;
-+				};
-+				out[tx] = Pack(mix(a.R, b.R, c.R, d.R), mix(a.G, b.G, c.G, d.G), mix(a.B, b.B, c.B, d.B));
-+			}
-+		}
-+
-+		pDst->Unlock();
-+		pSrc->Unlock();
-+		return true;
-+	}
-+}
-+
-+DEFINE_HOOK(0x640860, QoL_CustomizeBattle_SmoothPreview, 0x6)
-+{
-+	enum { SkipBlit = 0x64088A };
-+
-+	GET(Surface**, pPreview, EDI);
-+	LEA_STACK(RectangleStruct*, pSrcRect, 0x20);
-+	LEA_STACK(RectangleStruct*, pDest, 0x50);
-+	GET_STACK(HWND, hDlg, 0x94);
-+
-+	if (!pPreview || !*pPreview || !IsCustomizeBattle(hDlg))
-+		return 0;
-+
-+	Surface* const pAlt = DSurface::Alternate;
-+	if (!DrawSmooth(*pPreview, *pSrcRect, pAlt, *pDest))
-+		return 0;
-+
-+	// DrawFrame draws 2 px outside the rect it gets: inset it so the frame stays on the picture, inside the control
-+	// (the dialog background around the control isn't redrawn when the preview changes).
-+	RectangleStruct frame { pDest->X + 2, pDest->Y + 2, pDest->Width - 4, pDest->Height - 4 };
-+	DrawFrame(pAlt, &frame, 2, -1);
-+	QoL::TestLog("UI_CustomizeBattleSmoothPreview");
-+	return SkipBlit;
++	QoL::TestLog("UI_MapListScrollBar");
 +}
 diff --git a/src/QoL/DefenseRange.cpp b/src/QoL/DefenseRange.cpp
 new file mode 100644
@@ -6444,26 +6410,19 @@ index 0000000..3ae912f
 +}
 diff --git a/src/QoL/FactionTheme.cpp b/src/QoL/FactionTheme.cpp
 new file mode 100644
-index 0000000..b9a42eb
+index 0000000..85fd2b5
 --- /dev/null
 +++ b/src/QoL/FactionTheme.cpp
-@@ -0,0 +1,126 @@
-+// YR QoL: the menus' side-dependent look.
-+//
-+// Part 1: the side event. Up to 0.2.x the frames of drop-downs, list boxes and sliders took the side's colours here,
-+// by writing the border colours of the engine extension those versions loaded. The game's own dialogs don't use those
-+// colours, so without it every side keeps the original border look.
-+// What stays is the test event: UI_FactionTheme_<side> once a match's side is known (tests read it as "a match is on");
-+// reset when the scenario is cleared (Phobos.Ext.cpp).
+@@ -0,0 +1,34 @@
++// YR QoL: the side event of a match. Up to 0.2.x the frames of drop-downs, list boxes and sliders took the side's
++// colours here, by writing the border colours of the engine extension those versions loaded. The game's own dialogs
++// don't use those colours, so without it every side keeps the original border look. Yuri's in-game menus are the
++// original's too (purple background, red sidebar column and buttons): up to 0.3.0 that red was turned purple here.
++// What stays is the test event: UI_FactionTheme_<side> once a match's side is known (tests read it as "a match is
++// on"); reset when the scenario is cleared (Phobos.Ext.cpp).
 +
 +#include <windows.h>
-+#include <cstring>
-+#include <algorithm>
 +#include <HouseClass.h>
-+#include <ScenarioClass.h>
-+#include <ConvertClass.h>
-+#include <Surface.h>
-+#include <Helpers/Macro.h>
 +
 +#include "QoL.h"
 +
@@ -6489,94 +6448,9 @@ index 0000000..b9a42eb
 +{
 +	Applied = -1;
 +}
-+
-+// Part 2 (in-game menus only, not the in-game sidebar): Yuri's pause screens have the game's own
-+// purple background (UIBKGDY.PAL / BKGD*Y.SHP, picked by ScenarioClass::PlayerSideIndex == 2), but the sidebar
-+// column, its buttons and the bottom bar are the Soviet art: YR has no Yuri versions. The menu art loader (0x72F270,
-+// and 0x72FBC0) gives all of that art one palette, SIDEBAR.PAL, in its own convert (palette 0xB0FBE4, convert
-+// 0xB0FBE8; only the menu art draws and the in-game menu buttons, via 0x72F4B0, use it). For Yuri, turn that
-+// palette's reds and golds purple (same saturation and brightness; greys, black and white stay) and rebuild the
-+// convert. The in-game sidebar has its own convert and keeps the classic look.
-+// The palettes are loaded by three copies of the same code (0x72F270, the reload 0x72F350 that runs at match start,
-+// and 0x72FBC0); hooked in each at the join after SIDEBAR.PAL's convert is made: "mov ecx,[0x844C04]" (6 bytes,
-+// OBSERVER.PAL's name, next).
-+namespace
-+{
-+	void RecolourForYuri(ColorStruct& c)
-+	{
-+		int const r = c.R, g = c.G, b = c.B;
-+		int const mx = std::max({ r, g, b }), mn = std::min({ r, g, b });
-+		if (mx == 0 || (mx - mn) * 100 < mx * 18)
-+			return;   // grey / black: keep
-+
-+		int const d = mx - mn;
-+		int hue;   // degrees
-+		if (mx == r)
-+			hue = (60 * (g - b) / d + 360) % 360;
-+		else if (mx == g)
-+			hue = 60 * (b - r) / d + 120;
-+		else
-+			hue = 60 * (r - g) / d + 240;
-+
-+		if (hue >= 65 && hue <= 330)
-+			return;   // only reds, oranges, golds, yellows
-+
-+		// Same saturation and value at hue 280 (Yuri purple, as in UIBKGDY.PAL). Between blue (240) and magenta
-+		// (300) B is the largest channel, G the smallest and R rises with the hue.
-+		constexpr int Hue = 280;
-+		int const rising = mn + d * (Hue - 240) / 60;
-+		c.R = static_cast<BYTE>(rising);
-+		c.G = static_cast<BYTE>(mn);
-+		c.B = static_cast<BYTE>(mx);
-+	}
-+
-+	void ApplyYuriMenuPalette()
-+	{
-+		// ScenarioClass::PlayerSideIndex is the field the game's own Yuri check reads (0x72FA1A / 0x72F370).
-+		// HouseClass::CurrentPlayer is not valid yet at match start.
-+		auto const pScenario = ScenarioClass::Instance;
-+		int const side = pScenario ? pScenario->PlayerSideIndex : -1;
-+		auto& pPalette = *reinterpret_cast<BytePalette**>(0xB0FBE4);
-+		auto& pConvert = *reinterpret_cast<ConvertClass**>(0xB0FBE8);
-+		if (side != 2 || !pPalette || !pConvert || !DSurface::Alternate)
-+			return;
-+
-+		for (auto& c : pPalette->Entries)
-+			RecolourForYuri(c);
-+
-+		auto const pNew = GameCreate<ConvertClass>(*pPalette, *pPalette, DSurface::Alternate, 1, false);
-+		if (!pNew)
-+			return;
-+
-+		GameDelete(pConvert);   // the game frees it the same way (virtual destructor) at 0x7304D1
-+		pConvert = pNew;
-+		QoL::TestLog("UI_YuriMenuArt");
-+	}
-+}
-+
-+DEFINE_HOOK(0x72F2E9, MenuArt_QoLYuriPalette, 0x6)
-+{
-+	ApplyYuriMenuPalette();
-+	R->ECX(*reinterpret_cast<DWORD*>(0x844C04));
-+	return 0x72F2EF;
-+}
-+
-+DEFINE_HOOK(0x72F3DF, MenuArt_QoLYuriPalette3, 0x6)
-+{
-+	ApplyYuriMenuPalette();
-+	R->ECX(*reinterpret_cast<DWORD*>(0x844C04));
-+	return 0x72F3E5;
-+}
-+
-+DEFINE_HOOK(0x72FC34, MenuArt_QoLYuriPalette2, 0x6)
-+{
-+	ApplyYuriMenuPalette();
-+	R->ECX(*reinterpret_cast<DWORD*>(0x844C04));
-+	return 0x72FC3A;
-+}
 diff --git a/src/QoL/FriendsHub.cpp b/src/QoL/FriendsHub.cpp
 new file mode 100644
-index 0000000..bc06fd2
+index 0000000..542c2b0
 --- /dev/null
 +++ b/src/QoL/FriendsHub.cpp
 @@ -0,0 +1,4515 @@
@@ -9190,10 +9064,10 @@ index 0000000..bc06fd2
 +					// YRQOL_TEST_FAKEBUSY=B: the first B of the online ones are in a match (the busy mark).
 +					sprintf_s(heard, "Buddy%d\t%s\t", k - fakes, k - fakes <= EnvInt("YRQOL_TEST_FAKEBUSY", 0) ? "In a match" : "Online");
 +					// YRQOL_TEST_FAKEHOSTING=P/M: Buddy1 hosts a room of P players on an M-place map
-+					// (a made-up code, never used: a full room isn't joined).
++					// (a made-up code, never used: a full room isn't joined). YRQOL_TEST_FAKEHOSTS=N: the first N do.
 +					char hosting[16] {};
-+					if (k - fakes == 1 && GetEnvironmentVariableA("YRQOL_TEST_FAKEHOSTING", hosting, sizeof hosting) > 0)
-+						sprintf_s(heard, "Buddy1\tHosting a game (%s)\t0000-0000-0000", hosting);
++					if (k - fakes <= EnvInt("YRQOL_TEST_FAKEHOSTS", 1) && GetEnvironmentVariableA("YRQOL_TEST_FAKEHOSTING", hosting, sizeof hosting) > 0)
++						sprintf_s(heard, "Buddy%d\tHosting a game (%s)\t0000-0000-0000", k - fakes, hosting);
 +					// YRQOL_TEST_FAKELONGNAME=1: Buddy1's status carries a name longer than a stored name holds.
 +					else if (k - fakes == 1 && EnvInt("YRQOL_TEST_FAKELONGNAME", 0) > 0)
 +						sprintf_s(heard, "Buddy1WithAVeryLongStatusNameOver23Chars\tOnline\t");
@@ -10299,9 +10173,9 @@ index 0000000..bc06fd2
 +	// only a friend who is hosting: a request row is never answered by a stray double-click (Join Friend does that).
 +	if (msg == WM_LBUTTONDBLCLK && HubHwnd && hWnd && hWnd == GetDlgItem(HubHwnd, FriendsListID))
 +	{
-+		auto const hit = static_cast<DWORD>(SendMessageA(hWnd, LB_ITEMFROMPOINT, 0, lParam));
++		int const hit = QoL::ListRowAt(hWnd, lParam);
 +		int const selected = static_cast<int>(SendMessageA(hWnd, LB_GETCURSEL, 0, 0));
-+		Friend const* const fr = !HIWORD(hit) && static_cast<int>(LOWORD(hit)) == selected ? SelectedFriend(HubHwnd) : nullptr;
++		Friend const* const fr = hit >= 0 && hit == selected ? SelectedFriend(HubHwnd) : nullptr;
 +		if (fr && fr->State == 'f' && fr->Code[0])
 +		{
 +			QoL::TestLog("UI_Hub_DblClickJoin");
@@ -12918,10 +12792,10 @@ index 0000000..ad42afe
 +}
 diff --git a/src/QoL/KeyboardMenu.cpp b/src/QoL/KeyboardMenu.cpp
 new file mode 100644
-index 0000000..d688fc7
+index 0000000..fc073b5
 --- /dev/null
 +++ b/src/QoL/KeyboardMenu.cpp
-@@ -0,0 +1,1689 @@
+@@ -0,0 +1,2471 @@
 +// YR QoL: the Keyboard page (Options > Keyboard, on the main menu and in game).
 +//
 +// Replaces the game's own Keyboard screen (dialog 163: pick a category, pick a command, type into a hotkey box,
@@ -12985,6 +12859,13 @@ index 0000000..d688fc7
 +
 +namespace
 +{
++	// The mouse buttons' key codes (with any of the modifier bits above them).
++	bool IsMouseButton(int key)
++	{
++		int const vk = key & 0xFF;
++		return vk == VK_LBUTTON || vk == VK_RBUTTON || vk == VK_MBUTTON || vk == VK_XBUTTON1 || vk == VK_XBUTTON2;
++	}
++
 +	// ---------------------------------------------------------------- IDs
 +	constexpr int KeyboardDialogID = 163;
 +
@@ -13007,6 +12888,7 @@ index 0000000..d688fc7
 +	constexpr int NoteID = 4175;
 +	constexpr int KeyStyleComboID = 4176;
 +	constexpr int KeyStyleLabelID = 4177;
++
 +
 +	// The game's owner-draw messages (YRpp OwnerDraw.h).
 +	constexpr UINT LbAddColumn = 0x4A6;
@@ -13190,7 +13072,7 @@ index 0000000..d688fc7
 +		{ GroupCamera, "Follow" }, { GroupCamera, "View*" }, { GroupCamera, "SetView*" },
 +		{ GroupCamera, "Zoom In" }, { GroupCamera, "Zoom Out" },
 +
-+		{ GroupMultiplayer, "ToggleAlliance" }, { GroupMultiplayer, "PlaceBeacon" }, { GroupMultiplayer, "PageUser" },
++		{ GroupMultiplayer, "ToggleAlliance" }, { GroupMultiplayer, "PlaceBeacon" }, { GroupMultiplayer, "Place Lasting Beacon" }, { GroupMultiplayer, "PageUser" },
 +
 +		{ GroupTaunts, "Taunt_*" },
 +
@@ -13373,6 +13255,7 @@ index 0000000..d688fc7
 +		{ ShowComboID, "NOSTR:Show all commands, one category, or only this mod's commands." },
 +		{ SaveButtonID, "NOSTR:Save your keys and go back." },
 +		{ DefaultsButtonID, "NOSTR:Puts back the game's original keys plus the mod's new ones." },
++		{ PresetButtonID, "NOSTR:Saves these keys as a preset file to share or to pick in Key style." },
 +	};
 +
 +	void SetText(int id, const std::wstring& text)
@@ -13700,12 +13583,19 @@ index 0000000..d688fc7
 +		return L"";
 +	}
 +
++	constexpr size_t MaxPresets = 40;   // Key style lists at most this many presets
++	size_t PresetsLeftOut = 0;           // presets past the first MaxPresets by name, not in Key style
++
 +	std::wstring DefaultStatus()
 +	{
 +		std::wstring const shared = SharedKeyWarning();
 +
 +		if (!shared.empty())
 +			return shared;
++
++		if (PresetsLeftOut)
++			return QoL::Fill(L"Key style lists the first {0} presets by name; {1} more are in the folder.",
++				{ std::to_wstring(MaxPresets), std::to_wstring(PresetsLeftOut) });
 +
 +		return Filter == 0 ? QoL::Tr(L"Click a command to change its key, right-click to clear it. Click a heading to fold it.")
 +			: QoL::Tr(L"Click a command to change its key, right-click to clear it.");
@@ -13787,6 +13677,7 @@ index 0000000..d688fc7
 +		UpdateEntryRow(index);
 +		SetText(StatusID, QoL::Fill(L"{0} now has no key.", { e.Name }));
 +		QoL::TestLog("UI_KeyCleared");
++		QoL::TestLog((std::string("UI_KeyCleared_") + e.Command->GetName()).c_str());
 +	}
 +
 +	void Assign(int index, WORD key)
@@ -13858,10 +13749,266 @@ index 0000000..d688fc7
 +		SetText(StatusID, status);
 +	}
 +
++	// ---------------------------------------------------------------- presets
++	// Key presets (export and import keys, keep several sets). Each .ini file in the game
++	// folder's "Keyboard Presets" folder is one, in KeyboardMD.ini's own format ([Hotkey] Command=KeyCode), so a
++	// player's whole KeyboardMD.ini works as a preset too; [Preset] BuildKeys=yes|no, when there, sets the Build keys
++	// tick. The Key style drop-down lists them by file name between Modern and Custom. Picking one gives every page
++	// command the file's key, or its default key when the file doesn't name it (hidden commands are left to Save, as
++	// after Restore Defaults). Save Preset writes the page's keys to "My keys <N>.ini" (the first free N): to share
++	// keys, send that file; to import, put a file in the folder. Nothing is saved to KeyboardMD.ini until Save.
++	// Test switch YRQOL_TEST_KEYPRESETS=<folder in the game folder> reads and writes there instead.
++	struct Preset
++	{
++		std::wstring Name;              // the file name without ".ini"
++		std::map<std::string, WORD> Keys;
++		int BuildKeys;                  // 1 / 0 from [Preset] BuildKeys, -1 = not in the file
++	};
++
++	std::vector<Preset> Presets;
++	constexpr wchar_t PresetPrefix[] = L"My keys ";
++
++	std::wstring PresetDir()
++	{
++		static std::wstring const gameDir = []
++		{
++			wchar_t exe[MAX_PATH] {};
++			GetModuleFileNameW(nullptr, exe, MAX_PATH);
++			std::wstring dir = exe;
++			auto const slash = dir.find_last_of(L'\\');
++			return slash == std::wstring::npos ? std::wstring(L".\\") : dir.substr(0, slash + 1);
++		}();
++
++		wchar_t env[MAX_PATH] {};
++		std::wstring const name = GetEnvironmentVariableW(L"YRQOL_TEST_KEYPRESETS", env, MAX_PATH) > 0 ? env : L"Keyboard Presets";
++		return gameDir + name + L"\\";
++	}
++
++	// A file saved as UTF-8 with a byte order mark (Notepad can do that): Windows' profile functions read the mark as
++	// part of the first line, so the file's first section ([Hotkey] or [Preset]) would be lost. Such a file is read
++	// from a copy without the mark in the temp folder (the caller deletes it when it isn't the file itself).
++	std::wstring WithoutBom(const std::wstring& path)
++	{
++		HANDLE const in = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
++
++		if (in == INVALID_HANDLE_VALUE)
++			return path;
++
++		std::vector<char> data;
++		LARGE_INTEGER size {};
++		DWORD read = 0;
++
++		if (GetFileSizeEx(in, &size) && size.QuadPart >= 3 && size.QuadPart < (1 << 20))
++		{
++			data.resize(static_cast<size_t>(size.QuadPart));
++
++			if (!ReadFile(in, data.data(), static_cast<DWORD>(data.size()), &read, nullptr))
++				read = 0;
++
++			data.resize(read);
++		}
++
++		CloseHandle(in);
++
++		if (data.size() < 3 || static_cast<unsigned char>(data[0]) != 0xEF || static_cast<unsigned char>(data[1]) != 0xBB || static_cast<unsigned char>(data[2]) != 0xBF)
++			return path;
++
++		wchar_t temp[MAX_PATH] {};
++		DWORD const length = GetTempPathW(MAX_PATH, temp);
++
++		if (!length || length > MAX_PATH - 32)
++			return path;
++
++		std::wstring const copy = std::wstring(temp) + L"BattleLab key preset.ini";
++		HANDLE const out = CreateFileW(copy.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY, nullptr);
++
++		if (out == INVALID_HANDLE_VALUE)
++			return path;
++
++		DWORD written = 0;
++		BOOL const ok = WriteFile(out, data.data() + 3, static_cast<DWORD>(data.size() - 3), &written, nullptr);
++		CloseHandle(out);
++
++		if (!ok || written != data.size() - 3)
++		{
++			DeleteFileW(copy.c_str());
++			return path;
++		}
++
++		Debug::Log("[QoL] keyboard page: %ls has a UTF-8 byte order mark; read without it\n", path.c_str());
++		QoL::TestLog("UI_KeyPreset_Bom");
++		return copy;
++	}
++
++	// Mouse buttons have key codes too (1, 2, 4, 5, 6), and the game runs a command bound to one: with View1=1 every left
++	// click moved the view to the base. No page or file may bind one: such a command gets its default key back, or none
++	// when another command has that key. Returns the commands changed.
++	std::vector<std::string> CleanMouseKeys(std::map<std::string, WORD>& keys)
++	{
++		std::vector<std::string> changed;
++
++		for (auto const& [name, key] : keys)
++		{
++			if (IsMouseButton(key))
++				changed.push_back(name);
++		}
++
++		if (changed.empty())
++			return changed;
++
++		bool loaded = false;
++		auto const defaults = ReadHotkeySection(GameDir() + "KeyboardQoLDefaults.ini", &loaded);
++
++		for (auto const& name : changed)
++		{
++			WORD key = 0;
++
++			for (auto const& [command, standard] : defaults)
++			{
++				if (!_stricmp(command.c_str(), name.c_str()) && !IsMouseButton(standard))
++					key = static_cast<WORD>(standard);
++			}
++
++			for (auto const& [other, used] : keys)
++			{
++				if (key && used == key && _stricmp(other.c_str(), name.c_str()))
++					key = 0;
++			}
++
++			keys[name] = key;
++		}
++
++		return changed;
++	}
++
++	std::map<std::string, WORD> ReadPresetKeys(const std::wstring& path)
++	{
++		std::map<std::string, WORD> keys;
++		std::vector<wchar_t> buffer(32768);
++		DWORD length = GetPrivateProfileSectionW(L"Hotkey", buffer.data(), static_cast<DWORD>(buffer.size()), path.c_str());
++
++		for (const wchar_t* p = buffer.data(); length && *p; p += wcslen(p) + 1)
++		{
++			std::wstring const line = p;
++			auto const eq = line.find(L'=');
++
++			if (eq == std::wstring::npos || eq == 0)
++				continue;
++
++			std::string name;
++			for (wchar_t const c : line.substr(0, eq))
++				name += static_cast<char>(c < 0x80 ? c : '?');   // command names are plain ASCII
++
++			while (!name.empty() && name.back() == ' ')
++				name.pop_back();
++
++			const wchar_t* value = line.c_str() + eq + 1;
++
++			while (*value == L' ')
++				++value;
++
++			if (!iswdigit(*value))   // "Command=abc" is no key (it used to clear the command's key)
++				continue;
++
++			int const key = _wtoi(value);
++
++			if (key >= 0 && key <= 0xFFFF)
++				keys[name] = static_cast<WORD>(key);
++		}
++
++		if (!CleanMouseKeys(keys).empty())
++			QoL::TestLog("UI_KeyPreset_MouseKeyDropped");
++
++		return keys;
++	}
++
++	void LoadPresets()
++	{
++		Presets.clear();
++		WIN32_FIND_DATAW found {};
++		HANDLE const find = FindFirstFileW((PresetDir() + L"*.ini").c_str(), &found);
++
++		if (find == INVALID_HANDLE_VALUE)
++			return;
++
++		do
++		{
++			if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
++				continue;
++
++			std::wstring const file = found.cFileName;
++
++			// "*.ini" also finds "x.ini_bak" (through its short name)
++			if (file.size() <= 4 || _wcsicmp(file.c_str() + file.size() - 4, L".ini") != 0)
++				continue;
++
++			std::wstring const path = WithoutBom(PresetDir() + file);
++			Preset p { file.substr(0, file.size() - 4), ReadPresetKeys(path), -1 };
++			wchar_t build[8] {};
++			GetPrivateProfileStringW(L"Preset", L"BuildKeys", L"", build, 8, path.c_str());
++
++			if (path != PresetDir() + file)
++				DeleteFileW(path.c_str());
++
++			for (const wchar_t* own : { L"Classic", L"Modern", L"Custom" })
++			{
++				if (_wcsicmp(p.Name.c_str(), own) == 0 || _wcsicmp(p.Name.c_str(), QoL::Tr(own)) == 0)
++					p.Name = QoL::Fill(L"{0} (preset)", { p.Name });
++			}
++
++			if (p.Keys.empty())   // not a keys file
++				continue;
++
++			if (*build)
++				p.BuildKeys = (*build == L'y' || *build == L'Y' || *build == L'1' || *build == L't' || *build == L'T') ? 1 : 0;
++
++			Presets.push_back(std::move(p));
++		}
++		while (FindNextFileW(find, &found));
++
++		FindClose(find);
++		std::sort(Presets.begin(), Presets.end(), [](Preset const& a, Preset const& b) { return _wcsicmp(a.Name.c_str(), b.Name.c_str()) < 0; });
++		PresetsLeftOut = Presets.size() > MaxPresets ? Presets.size() - MaxPresets : 0;
++
++		if (PresetsLeftOut)   // the first 40 by name; the page's status line says so (DefaultStatus)
++		{
++			Presets.resize(MaxPresets);
++			Debug::Log("[QoL] keyboard page: %u presets left out of Key style (it lists %u)\n", static_cast<unsigned>(PresetsLeftOut), static_cast<unsigned>(MaxPresets));
++			char line[40];
++			sprintf_s(line, "UI_KeyPreset_LeftOut_%u", static_cast<unsigned>(PresetsLeftOut));
++			QoL::TestLog(line);
++		}
++		Debug::Log("[QoL] keyboard page: %u key preset(s)\n", static_cast<unsigned>(Presets.size()));
++	}
++
++	WORD PresetKey(Preset const& p, Entry const& e)
++	{
++		for (auto const& [name, key] : p.Keys)
++		{
++			if (!_stricmp(name.c_str(), e.Command->GetName()))
++				return key;
++		}
++
++		return e.Default;
++	}
++
++	bool KeysArePreset(Preset const& p)
++	{
++		for (auto const& e : Entries)
++		{
++			if (e.Key != PresetKey(p, e))
++				return false;
++		}
++
++		return p.BuildKeys < 0 || (p.BuildKeys == 1) == ModernChecked();
++	}
++
 +	// ---------------------------------------------------------------- key style
-+	// Classic / Modern / Custom, by list index. Classic and Modern are both the default keys (KeyboardQoLDefaults.ini:
-+	// the original game's keys plus the mod's new commands on keys the game left free); Modern also has Build keys on.
-+	enum : int { StyleClassic = 0, StyleModern = 1, StyleCustom = 2 };
++	// Classic / Modern / the presets / Custom, by list index. Classic and Modern are both the default keys
++	// (KeyboardQoLDefaults.ini: the original game's keys plus the mod's new commands on keys the game left free);
++	// Modern also has Build keys on.
++	enum : int { StyleClassic = 0, StyleModern = 1, StyleFirstPreset = 2 };
++	int StyleCustom() { return StyleFirstPreset + static_cast<int>(Presets.size()); }
 +	int KeyStyleShown = -1;   // what we last put in the drop-down (a different selection = the player's pick)
 +
 +	bool KeysAreDefault()
@@ -13875,9 +14022,28 @@ index 0000000..d688fc7
 +		return true;
 +	}
 +
++	// The preset last saved or picked on this page: when several presets hold the same keys, the drop-down shows that
++	// one rather than the first of them (a preset saved under a new name shows its new name).
++	std::wstring PreferredPreset;
++
 +	int MatchingKeyStyle()
 +	{
-+		return !KeysAreDefault() ? StyleCustom : ModernChecked() ? StyleModern : StyleClassic;
++		if (KeysAreDefault())
++			return ModernChecked() ? StyleModern : StyleClassic;
++
++		for (size_t i = 0; i < Presets.size(); ++i)
++		{
++			if (Presets[i].Name == PreferredPreset && KeysArePreset(Presets[i]))
++				return StyleFirstPreset + static_cast<int>(i);
++		}
++
++		for (size_t i = 0; i < Presets.size(); ++i)
++		{
++			if (KeysArePreset(Presets[i]))
++				return StyleFirstPreset + static_cast<int>(i);
++		}
++
++		return StyleCustom();
 +	}
 +
 +	void ShowKeyStyle(int style)
@@ -13891,20 +14057,34 @@ index 0000000..d688fc7
 +		KeyStyleShown = style;
 +	}
 +
-+	void FillKeyStyles()
++	void FillKeyStyles(bool refill = false)   // refill: the presets changed (Save Preset)
 +	{
 +		HWND const h = GetDlgItem(PageHwnd, KeyStyleComboID);
 +
-+		if (!h || SendMessageA(h, CB_GETCOUNT, 0, 0) > 0)
++		if (!h || (!refill && SendMessageA(h, CB_GETCOUNT, 0, 0) > 0))
 +			return;
 +
-+		for (auto const name : { L"Classic", L"Modern", L"Custom" })
++		SendMessageA(h, CB_RESETCONTENT, 0, 0);
++
++		for (auto const name : { L"Classic", L"Modern" })
 +			SendMessageW(h, CbAddStringW, 0, reinterpret_cast<LPARAM>(QoL::Tr(name)));
++
++		for (auto const& p : Presets)
++			SendMessageW(h, CbAddStringW, 0, reinterpret_cast<LPARAM>(p.Name.c_str()));
++
++		SendMessageW(h, CbAddStringW, 0, reinterpret_cast<LPARAM>(QoL::Tr(L"Custom")));
 +
 +		if (!DefaultsLoaded)   // no defaults file: nothing to compare with or to put back
 +			EnableWindow(h, FALSE);
 +
 +		ShowKeyStyle(MatchingKeyStyle());
++
++		if (!refill)   // the page opened: what Key style reads then (Save Preset logs UI_KeyStyle_Shows_<N>)
++		{
++			char line[40];
++			sprintf_s(line, "UI_KeyStyle_Opened_%d", KeyStyleShown);
++			QoL::TestLog(line);
++		}
 +	}
 +
 +	// Every pass of the page's loop: a style the player picked sets the keys and the Build keys ticks (asking first
@@ -13952,6 +14132,53 @@ index 0000000..d688fc7
 +				char line[40];
 +				sprintf_s(line, "UI_KeyStyle_Picked_%d", picked);
 +				QoL::TestLog(line);
++			}
++		}
++		else if (picked != KeyStyleShown && picked >= StyleFirstPreset && picked < StyleCustom())
++		{
++			Preset const& preset = Presets[picked - StyleFirstPreset];
++			bool replace = true;
++
++			// Own keys that are in no preset and aren't the defaults would be lost: ask, as Classic does.
++			if (MatchingKeyStyle() == StyleCustom())
++			{
++				Busy = true;
++				QoL::TestLog("UI_KeyStyle_Ask");
++				auto const answer = WWMessageBox::Instance.Process(
++					QoL::Tr(L"This replaces your own keys with the preset's. Continue?"), QoL::Tr(L"Replace keys"), QoL::Tr(L"Cancel"), nullptr);
++				Busy = false;
++				replace = answer == WWMessageBox::Result::Button1;
++			}
++
++			if (replace)
++			{
++				StopCapture();
++
++				for (auto& e : Entries)
++					e.Key = PresetKey(preset, e);
++
++				if (preset.BuildKeys >= 0)
++				{
++					SetCheck(ModernID, preset.BuildKeys == 1);
++
++					if (preset.BuildKeys == 1)
++						SetCheck(HintsID, true);
++				}
++
++				ShowNote();
++				RefreshKeys();
++				SetText(StatusID, QoL::Fill(L"Preset \"{0}\" picked. Press Save to keep it.", { preset.Name }));
++				Debug::Log("[QoL] keyboard page: preset %ls picked\n", preset.Name.c_str());
++				PreferredPreset = preset.Name;
++				char line[40];
++				sprintf_s(line, "UI_KeyStyle_Picked_%d", picked);
++				QoL::TestLog(line);
++
++				if (std::wstring const shared = SharedKeyWarning(); !shared.empty())
++				{
++					SetText(StatusID, shared);
++					QoL::TestLog("UI_KeyShared");
++				}
 +			}
 +		}
 +
@@ -14073,8 +14300,13 @@ index 0000000..d688fc7
 +		}
 +	}
 +
++	// Not a key for a command: the modifiers, and the mouse buttons (a remote-control or remapping program can send one
++	// as a key press).
 +	bool IsModifier(WPARAM vk)
 +	{
++		if (IsMouseButton(static_cast<int>(vk)))
++			return true;
++
 +		switch (vk)
 +		{
 +		case VK_SHIFT: case VK_CONTROL: case VK_MENU: case VK_LSHIFT: case VK_RSHIFT: case VK_LCONTROL:
@@ -14123,12 +14355,12 @@ index 0000000..d688fc7
 +
 +		if (msg == WM_LBUTTONUP && pMsg->hwnd == ListHwnd)
 +		{
-+			auto const hit = static_cast<DWORD>(SendMessageA(ListHwnd, LB_ITEMFROMPOINT, 0, pMsg->lParam));
++			int const hit = QoL::ListRowAt(ListHwnd, pMsg->lParam);
 +			auto const selected = static_cast<int>(SendMessageA(ListHwnd, LB_GETCURSEL, 0, 0));
 +			bool const second = ListDoubleClick;
 +			ListDoubleClick = false;
 +
-+			if (!second && !HIWORD(hit) && static_cast<int>(LOWORD(hit)) == selected)
++			if (!second && hit >= 0 && hit == selected)
 +				ListClicked = true;
 +			else
 +				QoL::TestLog(second ? "UI_KeyListDoubleIgnored" : "UI_KeyListMissIgnored");
@@ -14137,13 +14369,13 @@ index 0000000..d688fc7
 +		}
 +
 +		// Right-click on the list clears that row's key (both halves are kept from the list itself, so the selection
-+		// doesn't jump first). LB_ITEMFROMPOINT's high word is set for a point below the last row.
++		// doesn't jump first).
 +		if ((msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP) && pMsg->hwnd == ListHwnd)
 +		{
 +			if (msg == WM_RBUTTONUP)
 +			{
-+				auto const hit = static_cast<DWORD>(SendMessageA(ListHwnd, LB_ITEMFROMPOINT, 0, pMsg->lParam));
-+				ClearRow = HIWORD(hit) ? -2 : static_cast<int>(LOWORD(hit));
++				int const hit = QoL::ListRowAt(ListHwnd, pMsg->lParam);
++				ClearRow = hit < 0 ? -2 : hit;
 +				ClearAsked = true;
 +			}
 +
@@ -14230,6 +14462,23 @@ index 0000000..d688fc7
 +	}
 +
 +	std::string KeysPath() { return GameDir() + "KeyboardMD.ini"; }
++
++	// Before every load of KeyboardMD.ini (hook 0x533D20): a mouse button bound in it is put right in the file.
++	void RepairMouseKeys()
++	{
++		std::string const path = KeysPath();
++		std::map<std::string, WORD> keys;
++
++		for (auto const& [name, key] : ReadHotkeySection(path))
++			keys[name] = static_cast<WORD>(key);
++
++		for (auto const& name : CleanMouseKeys(keys))
++		{
++			bool const ok = WritePrivateProfileStringA("Hotkey", name.c_str(), std::to_string(keys[name]).c_str(), path.c_str()) != FALSE;
++			Debug::Log("[QoL] KeyboardMD.ini: %.60s was on a mouse button, now %d%s\n", name.c_str(), keys[name], ok ? "" : " (not written)");
++			QoL::TestLog(ok ? "UI_KeyMouseButton_Repaired" : "UI_KeyMouseButton_NotWritten");
++		}
++	}
 +
 +	// False when a write didn't reach the files (the page then says so: SaveFailedBox).
 +	bool SaveAll()
@@ -14365,6 +14614,354 @@ index 0000000..d688fc7
 +		QoL::TestLog("UI_KeysDefaults");
 +	}
 +
++	// Save Preset: the page's keys (every command, a cleared one as 0) and the Build keys tick go to "<name>.ini" in the
++	// presets folder, which is made when missing. KeyboardMD.ini is not touched. The file is written under a scratch
++	// name and then moved into place, so replacing a preset never leaves it half written or gone.
++	bool WritePreset(const std::wstring& name)
++	{
++		std::wstring const dir = PresetDir();
++		CreateDirectoryW(dir.c_str(), nullptr);
++		std::wstring const path = dir + name + L".ini";
++		std::wstring const scratch = dir + L"~preset.tmp";
++		DeleteFileW(scratch.c_str());
++		std::wstring section;
++
++		for (auto const& e : Entries)
++		{
++			section += Widen(e.Command->GetName());
++			section += L'=';
++			section += std::to_wstring(e.Key);
++			section += L'\0';
++		}
++
++		section += L'\0';
++		bool ok = WritePrivateProfileSectionW(L"Hotkey", section.c_str(), scratch.c_str())
++			&& WritePrivateProfileStringW(L"Preset", L"BuildKeys", ModernChecked() ? L"yes" : L"no", scratch.c_str());
++		WritePrivateProfileStringW(nullptr, nullptr, nullptr, scratch.c_str());   // flush the profile cache
++		ok = ok && MoveFileExW(scratch.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
++
++		if (!ok)
++		{
++			Debug::Log("[QoL] keyboard page: couldn't write the preset %ls (error %lu)\n", path.c_str(), GetLastError());
++			DeleteFileW(scratch.c_str());
++		}
++
++		return ok;
++	}
++
++	void SavePreset(const std::wstring& name)
++	{
++		if (!WritePreset(name))
++		{
++			SetText(StatusID, QoL::Tr(L"Couldn't save the preset in the Keyboard Presets folder."));
++			QoL::TestLog("UI_KeyPreset_SaveFailed");
++			return;
++		}
++
++		PreferredPreset = name;
++		LoadPresets();
++		FillKeyStyles(true);
++		char shows[40];
++		sprintf_s(shows, "UI_KeyStyle_Shows_%d", KeyStyleShown);
++		QoL::TestLog(shows);
++		SetText(StatusID, QoL::Fill(L"Saved as preset \"{0}\" in the Keyboard Presets folder.", { name }));
++		Debug::Log("[QoL] keyboard page: preset %ls saved\n", name.c_str());
++
++		// UI_KeyPreset_Saved_<N> for a "My keys <N>" name, else _Named.
++		std::wstring const prefix = PresetPrefix;
++		std::wstring const rest = name.compare(0, prefix.size(), prefix) == 0 ? name.substr(prefix.size()) : L"";
++		bool const numbered = !rest.empty() && rest.size() <= 3 && std::all_of(rest.begin(), rest.end(), iswdigit);
++		char line[40];
++		sprintf_s(line, numbered ? "UI_KeyPreset_Saved_%d" : "UI_KeyPreset_Saved_Named", numbered ? _wtoi(rest.c_str()) : 0);
++		QoL::TestLog(line);
++	}
++
++	// ---------------------------------------------------------------- Save Preset pop-up
++	// The Multiplayer hub's "Join with Room Code" look (FriendsHub.cpp BuildPopup, on the game's small Name box,
++	// dialog 197): a name for the preset, filled with the next free "My keys <N>". The game's edit box has no
++	// selection, so the filled-in name acts as a selected one: the first letter typed replaces it, Backspace or Delete
++	// clears it, and a click or an arrow key keeps it for editing. Enter = Save, Esc = Cancel.
++	constexpr int PresetPopupDialogID = 197;
++	constexpr int PopTitleID = 4300;
++	constexpr int PopLabelID = 4301;
++	constexpr int PopEditID = 4302;
++	constexpr int PopHintID = 4303;
++	constexpr int PopStatusID = 4304;
++	constexpr DWORD PopLeftText = 0x50000000;
++	constexpr DWORD PopRightText = 0x50020202;
++	constexpr DWORD PopCentreText = 0x50020201;
++	constexpr DWORD PopSmallButton = 0x5000000B;
++	constexpr DWORD PopEditStyle = 0x50010080;   // as the hub pop-up's code box (ES_AUTOHSCROLL)
++	constexpr size_t MaxPresetName = 40;
++
++	bool CreatingPresetPopup = false;
++	HWND PresetPopupHwnd = nullptr;
++	std::vector<BYTE> PresetPopupTemplate;
++	WNDPROC PresetEditOld = nullptr;
++	bool PresetNameFresh = false;   // the filled-in name is untouched: typing replaces it
++
++	const void* BuildPresetPopup(const void* look)
++	{
++		if (PresetPopupTemplate.empty())
++		{
++			TemplateBuilder b;
++			b.Header(look);
++			short const cx = 260, cy = 112;
++			size_t const at = b.Extended ? 22 : 14;
++			memcpy(b.Data.data() + at, &cx, 2);
++			memcpy(b.Data.data() + at + 2, &cy, 2);
++			b.AddItem(PopCentreText, 10, 8, 240, 12, PopTitleID, 0x82, "NOSTR:Save Preset");
++			b.AddItem(PopRightText, 8, 30, 40, 12, PopLabelID, 0x82, "NOSTR:Name");
++			b.AddItem(PopEditStyle, 54, 30, 194, 12, PopEditID, 0x81, "");
++			b.AddItem(PopLeftText, 54, 45, 196, 10, PopHintID, 0x82, "NOSTR:Type a name for these keys.");
++			b.AddItem(PopLeftText, 12, 58, 236, 22, PopStatusID, 0x82, "");   // two lines
++			b.AddItem(PopSmallButton, 40, 86, 70, 15, IDOK, 0x80, "NOSTR:Save");
++			b.AddItem(PopSmallButton, 150, 86, 70, 15, IDCANCEL, 0x80, "GUI:Cancel");
++			PresetPopupTemplate = std::move(b.Data);
++		}
++
++		return PresetPopupTemplate.data();
++	}
++
++	void SetPresetEdit(HWND hDlg, const char* text)
++	{
++		if (HWND const h = GetDlgItem(hDlg, PopEditID))
++		{
++			// The game's edit keeps its own text (YRpp OwnerDraw.h NewEditData): set it the game's way, and the
++			// window text too (as FriendsHub.cpp SetEditText).
++			SetWindowTextA(h, text);
++			SendMessageA(h, 0x4B4, 0, reinterpret_cast<LPARAM>(text));   // WW_SETTEXTA
++			InvalidateRect(h, nullptr, FALSE);
++		}
++	}
++
++	std::wstring GetPresetEdit(HWND hDlg)
++	{
++		char typed[128] {};
++
++		if (HWND const h = GetDlgItem(hDlg, PopEditID))
++			SendMessageA(h, 0x4B5, sizeof typed, reinterpret_cast<LPARAM>(typed));   // WW_GETTEXTA
++
++		typed[sizeof typed - 1] = 0;
++		wchar_t wide[128] {};
++		MultiByteToWideChar(CP_ACP, 0, typed, -1, wide, 127);
++		std::wstring name = wide;
++
++		while (!name.empty() && iswspace(name.back()))
++			name.pop_back();
++
++		size_t const first = name.find_first_not_of(L" \t");
++		return first == std::wstring::npos ? std::wstring() : name.substr(first);
++	}
++
++	void SetPopText(HWND hDlg, int id, const std::wstring& text)
++	{
++		if (HWND const h = GetDlgItem(hDlg, id))
++			QoL::SetControlText(h, text.empty() ? L" " : text.c_str());   // the game's statics don't redraw for ""
++	}
++
++	LRESULT CALLBACK PresetEditProc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
++	{
++		if (PresetNameFresh)
++		{
++			if (msg == WM_CHAR && (wp >= 0x20 || wp == VK_BACK))
++			{
++				PresetNameFresh = false;
++				SetPresetEdit(GetParent(w), "");
++
++				if (wp == VK_BACK)
++					return 0;
++			}
++			else if (msg == WM_KEYDOWN && wp == VK_DELETE)
++			{
++				PresetNameFresh = false;
++				SetPresetEdit(GetParent(w), "");
++				return 0;
++			}
++			else if (msg == WM_LBUTTONDOWN
++				|| (msg == WM_KEYDOWN && (wp == VK_LEFT || wp == VK_RIGHT || wp == VK_HOME || wp == VK_END)))
++			{
++				PresetNameFresh = false;
++			}
++		}
++
++		if (msg == WM_KEYDOWN && (wp == VK_RETURN || wp == VK_ESCAPE) && !(lp & (1 << 30)))
++		{
++			Close(GetParent(w), wp == VK_RETURN ? IDOK : IDCANCEL);
++			return 0;
++		}
++
++		if (msg == WM_CHAR && (wp == VK_RETURN || wp == VK_ESCAPE))
++			return 0;
++
++		return CallWindowProcA(PresetEditOld, w, msg, wp, lp);
++	}
++
++	INT_PTR CALLBACK PresetPopupProc(HWND hDlg, UINT msg, WPARAM wParam, LPARAM lParam)
++	{
++		int const handled = SharedDialogHandler(hDlg, msg, wParam, lParam);
++
++		if (msg == WM_INITDIALOG)
++		{
++			SendDlgItemMessageA(hDlg, PopEditID, EM_LIMITTEXT, MaxPresetName, 0);
++			HWND const edit = GetDlgItem(hDlg, PopEditID);
++
++			if (edit && GetWindowLongPtrA(edit, GWLP_WNDPROC) != reinterpret_cast<LONG_PTR>(PresetEditProc))
++				PresetEditOld = reinterpret_cast<WNDPROC>(SetWindowLongPtrA(edit, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(PresetEditProc)));
++		}
++
++		if (handled)
++			return handled;
++
++		if (msg == WM_COMMAND && HIWORD(wParam) == BN_CLICKED && (LOWORD(wParam) == IDOK || LOWORD(wParam) == IDCANCEL))
++		{
++			Close(hDlg, LOWORD(wParam));
++			return TRUE;
++		}
++
++		return FALSE;
++	}
++
++	// Why a name can't be a preset's (nullptr: it can); kind goes to the test log.
++	const wchar_t* PresetNameProblem(const std::wstring& name, const char*& kind)
++	{
++		if (name.empty())
++			return kind = "Empty", QoL::Tr(L"Type a name for the preset.");
++
++		if (name.size() > MaxPresetName)
++			return kind = "Long", QoL::Tr(L"That name is too long: 40 letters at most.");
++
++		for (wchar_t const c : name)
++		{
++			if (c < 0x20 || wcschr(L"<>:\"/\\|?*", c))
++				return kind = "Chars", QoL::Tr(L"A name can't have < > : \" / \\ | ? or *.");
++		}
++
++		if (name.back() == L'.')
++			return kind = "Dot", QoL::Tr(L"A name can't end with a dot.");
++
++		std::wstring lower = name;
++		std::transform(lower.begin(), lower.end(), lower.begin(), towlower);
++
++		// Key style's own lines, Custom also as the player's language shows it.
++		std::wstring custom = QoL::Tr(L"Custom");
++		std::transform(custom.begin(), custom.end(), custom.begin(), towlower);
++		static std::wstring taken;
++
++		if (lower == L"classic" || lower == L"modern" || lower == L"custom" || lower == custom)
++		{
++			taken = QoL::Fill(L"Classic, Modern and {0} are taken: pick another name.", { QoL::Tr(L"Custom") });
++			return kind = "Taken", taken.c_str();
++		}
++
++		// Names Windows keeps for devices (CON, NUL, COM1...): "CON.ini" can't be a file.
++		static const wchar_t* const devices[] = { L"con", L"prn", L"aux", L"nul" };
++		bool device = std::any_of(std::begin(devices), std::end(devices), [&](const wchar_t* d) { return lower == d; });
++		device = device || (lower.size() == 4 && (lower.compare(0, 3, L"com") == 0 || lower.compare(0, 3, L"lpt") == 0)
++			&& lower[3] >= L'1' && lower[3] <= L'9');
++
++		if (device)
++			return kind = "Reserved", QoL::Tr(L"Windows keeps that name for itself: pick another.");
++
++		return nullptr;
++	}
++
++	// The pop-up runs its own loop, as the page does (the game runs on under it in a network match). Returns the name
++	// to save, or "" for Cancel.
++	std::wstring AskPresetName()
++	{
++		std::wstring const dir = PresetDir();
++		std::wstring suggested;
++
++		for (int number = 1; number < 1000; ++number)
++		{
++			suggested = PresetPrefix + std::to_wstring(number);
++
++			if (GetFileAttributesW((dir + suggested + L".ini").c_str()) == INVALID_FILE_ATTRIBUTES)
++				break;
++		}
++
++		int result = -1;
++		CreatingPresetPopup = true;
++		HWND const hDlg = CreateDialogByID(PresetPopupDialogID, PresetPopupProc, 0);
++		CreatingPresetPopup = false;
++
++		if (!hDlg)
++		{
++			Debug::Log("[QoL] keyboard page: the Save Preset pop-up didn't open\n");
++			return {};
++		}
++
++		PresetPopupHwnd = hDlg;
++		SetWindowLongA(hDlg, DWL_USER, reinterpret_cast<LONG>(&result));
++		ShowDialog(hDlg);
++		std::string const narrow(suggested.begin(), suggested.end());   // "My keys <N>": plain ASCII
++		SetPresetEdit(hDlg, narrow.c_str());
++		PresetNameFresh = true;
++		SetFocus(GetDlgItem(hDlg, PopEditID));
++		QoL::TestLog("UI_KeyPreset_Popup");
++		std::wstring chosen;
++
++		while (true)
++		{
++			while (result < 0)
++			{
++				if (QuitRequested() || QoL::NetRejoinLoadDue())
++				{
++					result = IDCANCEL;
++					break;
++				}
++
++				if (!PageInGame || !InGameMenus())
++					PumpGame();
++			}
++
++			if (result != IDOK)
++			{
++				QoL::TestLog("UI_KeyPreset_Cancel");
++				break;
++			}
++
++			std::wstring const name = GetPresetEdit(hDlg);
++			const char* kind = "";
++
++			if (const wchar_t* const why = PresetNameProblem(name, kind))
++			{
++				SetPopText(hDlg, PopStatusID, why);
++				char line[48];
++				sprintf_s(line, "UI_KeyPreset_Refused_%s", kind);
++				QoL::TestLog(line);
++				result = -1;
++				SetFocus(GetDlgItem(hDlg, PopEditID));
++				continue;
++			}
++
++			if (GetFileAttributesW((dir + name + L".ini").c_str()) != INVALID_FILE_ATTRIBUTES)
++			{
++				QoL::TestLog("UI_KeyPreset_ReplaceAsk");
++				auto const answer = WWMessageBox::Instance.Process(
++					QoL::Fill(L"A preset called \"{0}\" is already there. Replace it?", { name }).c_str(), QoL::Tr(L"Replace"), QoL::Tr(L"Cancel"), nullptr);
++
++				if (answer != WWMessageBox::Result::Button1)
++				{
++					QoL::TestLog("UI_KeyPreset_ReplaceNo");
++					result = -1;
++					SetFocus(GetDlgItem(hDlg, PopEditID));
++					continue;
++				}
++
++				QoL::TestLog("UI_KeyPreset_ReplaceYes");
++			}
++
++			chosen = name;
++			break;
++		}
++
++		PresetPopupHwnd = nullptr;
++		DestroyDialog(hDlg);
++		return chosen;
++	}
++
 +	// ---------------------------------------------------------------- dialog
 +	INT_PTR CALLBACK KeyboardProc(HWND hDlg, UINT msg, WPARAM wParam, LPARAM lParam)
 +	{
@@ -14386,6 +14983,7 @@ index 0000000..d688fc7
 +		{
 +			PlaceAboveBack(hDlg, SaveButtonID, 1, PageInGame);
 +			PlaceAboveBack(hDlg, DefaultsButtonID, 2, PageInGame);
++			PlaceAboveBack(hDlg, PresetButtonID, 3, PageInGame);
 +		}
 +
 +		if (handled)
@@ -14410,7 +15008,7 @@ index 0000000..d688fc7
 +				return TRUE;
 +			}
 +
-+			if (HIWORD(wParam) == BN_CLICKED && (id == BackButtonID || id == SaveButtonID || id == DefaultsButtonID))
++			if (HIWORD(wParam) == BN_CLICKED && (id == BackButtonID || id == SaveButtonID || id == DefaultsButtonID || id == PresetButtonID))
 +			{
 +				Close(hDlg, id);
 +				return TRUE;
@@ -14437,7 +15035,7 @@ index 0000000..d688fc7
 +			// Row 1: Key style and Show drop-downs. Row 2: the two Build keys ticks. Everything below moved 12 units
 +			// (one list row at 1080p) and the list gave up that row.
 +			b.AddItem(SectionHeaderStyle, 40, 35, 42, 10, KeyStyleLabelID, 0x82, "NOSTR:Key style");
-+			b.AddItem(ComboStyle, 84, 33, 96, 60, KeyStyleComboID, 0x85, "");
++			b.AddItem(ComboStyle, 84, 33, 96, 130, KeyStyleComboID, 0x85, "");   // drop-down room for the presets
 +			b.AddItem(SectionHeaderStyle, 222, 35, 38, 10, ShowLabelID, 0x82, "NOSTR:Show:");
 +			b.AddItem(ComboStyle, 262, 33, 118, 120, ShowComboID, 0x85, "");
 +			b.AddItem(CheckboxStyle, 40, 49, 150, 10, ModernID, 0x80, "NOSTR:Build keys");
@@ -14453,6 +15051,7 @@ index 0000000..d688fc7
 +
 +			b.AddItem(SidebarButtonStyle, 425, 346 - 27, 108, 23, SaveButtonID, 0x80, "NOSTR:Save");
 +			b.AddItem(SidebarButtonStyle, 425, 346 - 54, 108, 23, DefaultsButtonID, 0x80, "NOSTR:Restore Defaults");
++			b.AddItem(SidebarButtonStyle, 425, 346 - 81, 108, 23, PresetButtonID, 0x80, "NOSTR:Save Preset");
 +
 +			PageTemplate = std::move(b.Data);
 +		}
@@ -14470,7 +15069,9 @@ index 0000000..d688fc7
 +		Filter = 0;
 +		LoadFolds();
 +		KeyStyleShown = -1;
++		PreferredPreset.clear();
 +		LoadEntries();
++		LoadPresets();
 +
 +		CreatingPage = true;
 +		HWND const hDlg = CreateDialogByID(KeyboardDialogID, KeyboardProc, 0);
@@ -14512,6 +15113,20 @@ index 0000000..d688fc7
 +			if (result == DefaultsButtonID)
 +			{
 +				RestoreDefaults();
++				result = -1;
++				continue;
++			}
++
++			if (result == PresetButtonID)
++			{
++				StopCapture();
++				Busy = true;   // the page's key capture leaves the pop-up's typing alone
++				std::wstring const name = AskPresetName();
++				Busy = false;
++
++				if (!name.empty())
++					SavePreset(name);
++
 +				result = -1;
 +				continue;
 +			}
@@ -14574,6 +15189,7 @@ index 0000000..d688fc7
 +		PageInGame = false;
 +		Entries.clear();
 +		RowEntry.clear();
++		Presets.clear();
 +	}
 +}
 +
@@ -14583,8 +15199,24 @@ index 0000000..d688fc7
 +	return CreatingPage ? BuildPage(original) : nullptr;
 +}
 +
++const void* QoL::Menu::KeyPresetPopupTemplate(int dialogId, const void* original)
++{
++	return CreatingPresetPopup && dialogId == PresetPopupDialogID && original ? BuildPresetPopup(original) : nullptr;
++}
++
 +const char* QoL::Menu::KeyboardHelpText(HWND hDlg, int id)
 +{
++	if (hDlg && hDlg == PresetPopupHwnd)
++	{
++		switch (id)
++		{
++		case PopEditID: return "NOSTR:The preset's name: its file in the Keyboard Presets folder and its line in Key style.";
++		case IDOK: return "NOSTR:Save these keys as a preset with this name.";
++		case IDCANCEL: return "NOSTR:Back to the keys without saving a preset.";
++		default: return nullptr;
++		}
++	}
++
 +	if (!PageHwnd || hDlg != PageHwnd)
 +		return nullptr;
 +
@@ -14610,6 +15242,30 @@ index 0000000..d688fc7
 +	RunKeyboardPage(inGame);
 +	R->AL(1);
 +	return Return;
++}
++
++// The row of one of the game's lists under a mouse message's point, -1 below the last row. Counted as the game's list
++// counts a click: its own top row (LB_GETTOPINDEX) + y / row height. Not LB_ITEMFROMPOINT: the game's list scrolls by
++// itself and Windows' control, which answers that one, always has row 0 at the top. In a scrolled list the Keyboard
++// page's clicks were then dropped (a right-click cleared another command's key), and the Friends hub's double-clicks.
++int QoL::ListRowAt(HWND list, LPARAM point)
++{
++	int const height = static_cast<int>(SendMessageA(list, LB_GETITEMHEIGHT, 0, 0));
++	int const y = static_cast<short>(HIWORD(point));
++
++	if (height <= 0 || y < 0)
++		return -1;
++
++	int const row = static_cast<int>(SendMessageA(list, LB_GETTOPINDEX, 0, 0)) + y / height;
++	return row < static_cast<int>(SendMessageA(list, LB_GETCOUNT, 0, 0)) ? row : -1;
++}
++
++// The game's loader of KeyboardMD.ini (0x533D20, "sub esp, 0CCh", 6 bytes; called at start-up, 0x533C3E, by its Reset
++// All and by our Save): a mouse button bound in the file is put right first.
++DEFINE_HOOK(0x533D20, QoL_KeyboardMenu_LoadKeys, 0x6)
++{
++	RepairMouseKeys();
++	return 0;
 +}
 diff --git a/src/QoL/Lang.cpp b/src/QoL/Lang.cpp
 new file mode 100644
@@ -15001,10 +15657,10 @@ index 0000000..5da00f1
 +}
 diff --git a/src/QoL/MenuKit.h b/src/QoL/MenuKit.h
 new file mode 100644
-index 0000000..614fc73
+index 0000000..7695b03
 --- /dev/null
 +++ b/src/QoL/MenuKit.h
-@@ -0,0 +1,309 @@
+@@ -0,0 +1,312 @@
 +#pragma once
 +
 +// YR QoL: shared pieces for our pages built in the game's own menu style (SettingsMenu.cpp: QoL Settings,
@@ -15029,15 +15685,15 @@ index 0000000..614fc73
 +
 +	inline void ShowDialog(HWND hWnd) { reinterpret_cast<void(__fastcall*)(HWND)>(0x622800)(hWnd); }
 +	// While a front-end screen closes, the game empties the sidebar slots and plays their
-+	// closing animation, but only for the buttons it knows (Back went; our Save 4150 and Restore Defaults 4151 stayed
-+	// drawn over the animating slots until the screen was gone). Hide ours first, so their slots animate too. Also the
++	// closing animation, but only for the buttons it knows (Back went; our Save 4150, Restore Defaults 4151 and the
++	// Keyboard page's Save Preset 4178 stayed drawn over the animating slots until the screen was gone). Hide ours first, so their slots animate too. Also the
 +	// "QoL Settings" button (1739) we add to the game's own Options / Game Controls screens: the game destroys those
 +	// itself, so the destroy hook (SkirmishObserver.cpp 0x622724) calls this for every dialog. And the Friends hub's
 +	// Add Friend 4260 / Remove Friend 4261 (FriendsHub.cpp): the game has no slot of its own for them.
 +	inline bool HideOurSidebarButtons(HWND hWnd)
 +	{
 +		bool hid = false;
-+		for (int id : { 4150, 4151, 1739, 4260, 4261 })
++		for (int id : { 4150, 4151, 4178, 1739, 4260, 4261 })
 +			if (HWND const c = GetDlgItem(hWnd, id); c && IsWindowVisible(c))
 +			{
 +				ShowWindow(c, SW_HIDE);
@@ -15082,6 +15738,7 @@ index 0000000..614fc73
 +	constexpr int BackButtonID = 1670;         // the game's Back / Main Menu / Resume Mission button ID
 +	constexpr int SaveButtonID = 4150;         // our pages' Save button
 +	constexpr int DefaultsButtonID = 4151;     // our pages' Restore Defaults button
++	constexpr int PresetButtonID = 4178;       // the Keyboard page's Save Preset button
 +
 +	// The game's control styles, copied from its own templates (213 / 3003 / 163).
 +	constexpr DWORD SidebarButtonStyle = 0x5000000B;   // visible child, owner-drawn button
@@ -15136,6 +15793,8 @@ index 0000000..614fc73
 +	// created (else nullptr), and its help-line texts (nullptr = not ours).
 +	const void* KeyboardPageTemplate(const void* original);
 +	const char* KeyboardHelpText(HWND hDlg, int id);
++	// The Save Preset pop-up's template while the Keyboard page creates it (dialog 197), else nullptr.
++	const void* KeyPresetPopupTemplate(int dialogId, const void* original);
 +
 +	// ---------------------------------------------------------------- dialog templates
 +	// Both DLGTEMPLATE and DLGTEMPLATEEX are handled (213 / 3003 are classic, 163 is extended).
@@ -16214,10 +16873,10 @@ index 0000000..9a03134
 +}
 diff --git a/src/QoL/NetNotice.cpp b/src/QoL/NetNotice.cpp
 new file mode 100644
-index 0000000..ea553a6
+index 0000000..fa5ae26
 --- /dev/null
 +++ b/src/QoL/NetNotice.cpp
-@@ -0,0 +1,1092 @@
+@@ -0,0 +1,1244 @@
 +// Battle Lab (YR QoL): messages from our network layer (docs/MULTIPLAYER-ONLINE.md).
 +//
 +// Our wsock32 (mod/engine/net) runs the online session in its own thread and can't show anything itself. When the
@@ -16242,6 +16901,7 @@ index 0000000..ea553a6
 +// What's in this file, in order (each part starts with a "// ------ name" divider):
 +//   state                  the network layer's calls and what the menu pass remembers
 +//   lobby and room         finding the lobby and the game room, pressing their buttons
++//   rematch picks          PicksPass(): our own Start and Team back in the rematch room
 +//   rematch and hub joins  RematchPass(): the host's New, a joiner finding the host's game, the waits
 +//   loading the calls      LoadApi(): the network layer's exports
 +//   errors                 error boxes with Copy details
@@ -16461,6 +17121,154 @@ index 0000000..ea553a6
 +	}
 +	int TestJoinGaveUp = 0;   // 1 = Join screen closed, 2 = lobby closed too
 +
++	// ---------------------------------------------------------------- rematch picks
++	// After a match, players came back into the re-made room on
++	// Random start and no team. Each PC remembers its own row's Start and Team picks (the drop-downs' item data, so
++	// a Random pick stays Random) while it sits in a room, and puts them back once when it comes into the rematch
++	// room: the host after its New, a joiner after its Join. It picks them the way the player would (CB_SETCURSEL +
++	// CBN_SELCHANGE), so the game sends them on as usual (a joiner's cmd 24, the host's options). Side and colour the
++	// game keeps by itself. A start another player took meanwhile isn't in the list any more and is left as it is;
++	// a mode without teams has the Team drop-down disabled and keeps it. AI rows aren't the player's: not touched.
++	// Logs: UI_RematchPicks_Before_S<start>_T<team> (the room's own picks), UI_RematchPicks_Back_S<start>_T<team> (ours), UI_RematchPicks_Now_S<start>_T<team> (the
++	// drop-downs 3 s later), UI_RematchPicks_StartTaken, UI_RematchPicks_GaveUp.
++	// Test switch YRQOL_TEST_ROOMPICKS=<start index>,<team index>[,j]: in the first room this game hosts (with ",j":
++	// the first room it joins), its own row's Start and Team are set to those list positions, so a test has picks
++	// to bring back.
++	constexpr int PickStartIds[8] { 1699, 1700, 1701, 1702, 1703, 1704, 1706, 1707 };
++	constexpr int PickTeamIds[8] { 1901, 1902, 1903, 1904, 1905, 1906, 1907, 1908 };
++	constexpr int NoPick = -99;
++	int SeenStart = NoPick, SeenTeam = NoPick;   // the own row's picks, last seen in a room
++	DWORD PicksUntil = 0;      // waiting for the rematch room to put them back (0 = not waiting)
++	DWORD PicksRoomSince = 0;  // when the room showed during that wait
++	DWORD PicksCheckAt = 0;    // when to log what the drop-downs hold after putting them back
++	bool PicksTestUsed = false;
++	bool PicksTestIndex = false;   // the pending picks are the test switch's list positions, not item data
++
++	int PickData(HWND combo)
++	{
++		LRESULT const sel = combo ? SendMessageA(combo, CB_GETCURSEL, 0, 0) : CB_ERR;
++		return sel < 0 ? NoPick : static_cast<int>(SendMessageA(combo, CB_GETITEMDATA, sel, 0));
++	}
++
++	int PickItem(HWND combo, int data)
++	{
++		LRESULT const count = SendMessageA(combo, CB_GETCOUNT, 0, 0);
++		for (LRESULT i = 0; i < count; ++i)
++			if (static_cast<int>(SendMessageA(combo, CB_GETITEMDATA, i, 0)) == data)
++				return static_cast<int>(i);
++		return -1;
++	}
++
++	void ArmPicks(DWORD forMs)
++	{
++		if (SeenStart == NoPick && SeenTeam == NoPick)
++			return;
++		PicksUntil = (GetTickCount() + forMs) | 1;
++		PicksRoomSince = 0;
++		PicksTestIndex = false;
++		Debug::Log("[BattleLab] rematch: our start %d and team %d go back once the room is up\n", SeenStart, SeenTeam);
++	}
++
++	// Select item `index` of the room's drop-down `id` as the player would. True when it changed.
++	bool PickSelect(HWND room, int id, int index)
++	{
++		HWND const combo = GetDlgItem(room, id);
++		if (!combo || index < 0 || SendMessageA(combo, CB_GETCURSEL, 0, 0) == index)
++			return false;
++		SendMessageW(combo, CB_SETCURSEL, index, 0);
++		return true;
++	}
++
++	void PickTell(HWND room, int id)   // what the player's own click sends: the room tells the others
++	{
++		SendMessageW(room, WM_COMMAND, MAKEWPARAM(id, CBN_SELCHANGE), reinterpret_cast<LPARAM>(GetDlgItem(room, id)));
++	}
++
++	void PicksPass()
++	{
++		HWND const room = FindRoom(true);
++		int const row = *reinterpret_cast<int*>(0xA8DA8C);   // our own row in the room
++		HWND const start = room && row >= 0 && row < 8 ? GetDlgItem(room, PickStartIds[row]) : nullptr;
++		HWND const team = room && row >= 0 && row < 8 ? GetDlgItem(room, PickTeamIds[row]) : nullptr;
++		DWORD const now = GetTickCount();
++		if (!room)
++			QoL::RoomOptionsAt = 0;
++
++		char env[16] {};
++		if (!PicksUntil && !PicksTestUsed && start && IsWindowEnabled(start)
++			&& GetEnvironmentVariableA("YRQOL_TEST_ROOMPICKS", env, sizeof env) > 0
++			&& (row == 0) == !strstr(env, ",j"))   // the first room we host, or with ",j" the first we join
++		{
++			PicksTestUsed = true;
++			if (sscanf_s(env, "%d,%d", &SeenStart, &SeenTeam) == 2)
++			{
++				PicksUntil = (now + 30000) | 1;
++				PicksRoomSince = 0;
++				PicksTestIndex = true;
++			}
++		}
++
++		if (PicksUntil)
++		{
++			if (static_cast<int>(now - PicksUntil) > 0)
++			{
++				PicksUntil = 0;
++				QoL::TestLog("UI_RematchPicks_GaveUp");
++				return;
++			}
++			// Wait until the room has settled (the host's options have given a joiner its row) and our Start list
++			// takes picks: on a joiner only its own row's drop-downs are enabled.
++			if (!start || !IsWindowEnabled(start))
++				return;
++			// A joiner also waits for the host's first options in this room. Before them the host may not be in our
++			// player list yet, so the game sends our picks to nobody, the Team list can still be locked, and the options
++			// then set the row back to Random and no team (seen online: the picks were lost). The options fill the
++			// lists at once, so a short wait is enough after them; a long one lets a quick Ready lock the row first.
++			bool const joiner = row != 0;
++			if (joiner && !QoL::RoomOptionsAt)
++				return;
++			if (!PicksRoomSince)
++				PicksRoomSince = now | 1;
++			if (now - PicksRoomSince < (joiner ? 500u : 1500u))
++				return;
++			int const s = PicksTestIndex ? SeenStart : PickItem(start, SeenStart);
++			int const t = !team || !IsWindowEnabled(team) ? -1 : PicksTestIndex ? SeenTeam : PickItem(team, SeenTeam);
++			if (s < 0 && SeenStart != NoPick)
++				QoL::TestLog("UI_RematchPicks_StartTaken");
++			char line[64];
++			sprintf_s(line, "UI_RematchPicks_Before_S%d_T%d", PickData(start), PickData(team));
++			QoL::TestLog(line);
++			// Both lists first: each message carries the whole row, so one that is sent again late says the same.
++			bool const startSet = PickSelect(room, PickStartIds[row], s);
++			bool const teamSet = PickSelect(room, PickTeamIds[row], t);
++			if (startSet)
++				PickTell(room, PickStartIds[row]);
++			if (teamSet)
++				PickTell(room, PickTeamIds[row]);
++			sprintf_s(line, "UI_RematchPicks_Back_S%d_T%d", PickData(start), PickData(team));
++			QoL::TestLog(line);
++			PicksUntil = 0;
++			PicksCheckAt = (now + 3000) | 1;
++			return;
++		}
++
++		if (PicksCheckAt && static_cast<int>(now - PicksCheckAt) > 0)
++		{
++			PicksCheckAt = 0;
++			char line[64];
++			sprintf_s(line, "UI_RematchPicks_Now_S%d_T%d", PickData(start), PickData(team));
++			QoL::TestLog(line);
++		}
++
++		// Remember the picks while we are in a room (the last ones seen are the match's: Start Game closes it).
++		// Only an enabled Start list is ours to pick (an observer's is locked on Random).
++		if (start && IsWindowEnabled(start))
++		{
++			SeenStart = PickData(start);
++			SeenTeam = PickData(team);
++		}
++	}
++
 +	void RematchPass()
 +	{
 +		HWND const lobby = FindLobby();
@@ -16629,6 +17437,7 @@ index 0000000..ea553a6
 +				Debug::Log("[BattleLab] rematch: re-making our room\n");
 +				QoL::TestLog("UI_Rematch_Host");
 +				PressButton(lobby, LobbyNew);
++				ArmPicks(30000);
 +			}
 +			else if (role == 2 && host[0] && quit)
 +			{
@@ -16734,6 +17543,7 @@ index 0000000..ea553a6
 +			RematchUntil = 0;
 +			RejoinSince = GetTickCount() | 1;
 +			QoL::TestLog("UI_Rematch_Join");
++			ArmPicks(RejoinWaitMs() + 30000);
 +		}
 +	}
 +}
@@ -17190,6 +18000,7 @@ index 0000000..ea553a6
 +	LoadApi();
 +
 +	RematchPass();
++	PicksPass();
 +	QoL::HubMenuPass();
 +	QoL::NetObserverPass();
 +	QoL::RoomReadyPass();
@@ -24019,10 +24830,10 @@ index 0000000..420c381
 +}
 diff --git a/src/QoL/QoL.cpp b/src/QoL/QoL.cpp
 new file mode 100644
-index 0000000..3790021
+index 0000000..f10d333
 --- /dev/null
 +++ b/src/QoL/QoL.cpp
-@@ -0,0 +1,2017 @@
+@@ -0,0 +1,2024 @@
 +// YR QoL: the mod's core file. Reads the settings, draws the HUD and holds the smaller features that need no file of
 +// their own. Declarations and the settings list are in QoL.h; bigger features each have their own file in this folder.
 +//
@@ -24166,6 +24977,8 @@ index 0000000..3790021
 +bool QoL::Settings::ShiftClickQueue5 = false;
 +bool QoL::Settings::MiddleDragPan = true;
 +bool QoL::Settings::EdgeScroll = true;
++bool QoL::Settings::TeamPings = true;
++bool QoL::Settings::PingSounds = true;
 +bool QoL::Settings::ColorBlindColors = false;
 +bool QoL::Settings::FastExit = true;
 +bool QoL::Settings::ModernControls = false;
@@ -24192,6 +25005,8 @@ index 0000000..3790021
 +	Settings::ShiftClickQueue5 = uimd.ReadBool("QoL", "ShiftClickQueue5", Settings::ShiftClickQueue5);
 +	Settings::MiddleDragPan = uimd.ReadBool("QoL", "MiddleDragPan", Settings::MiddleDragPan);
 +	Settings::EdgeScroll = uimd.ReadBool("QoL", "EdgeScroll", Settings::EdgeScroll);
++	Settings::TeamPings = uimd.ReadBool("QoL", "TeamPings", Settings::TeamPings);
++	Settings::PingSounds = uimd.ReadBool("QoL", "PingSounds", Settings::PingSounds);
 +	Settings::ColorBlindColors = uimd.ReadBool("QoL", "ColorBlindColors", Settings::ColorBlindColors);
 +	Settings::FastExit = uimd.ReadBool("QoL", "FastExit", Settings::FastExit);
 +	if (char const* const slow = std::getenv("YRQOL_TEST_NOFASTEXIT"); slow && *slow == '1')
@@ -24220,6 +25035,8 @@ index 0000000..3790021
 +	Settings::ShiftClickQueue5 = player.ReadBool("QoL", "ShiftClickQueue5", Settings::ShiftClickQueue5);
 +	Settings::MiddleDragPan = player.ReadBool("QoL", "MiddleDragPan", Settings::MiddleDragPan);
 +	Settings::EdgeScroll = player.ReadBool("QoL", "EdgeScroll", Settings::EdgeScroll);
++	Settings::TeamPings = player.ReadBool("QoL", "TeamPings", Settings::TeamPings);
++	Settings::PingSounds = player.ReadBool("QoL", "PingSounds", Settings::PingSounds);
 +	Settings::BuildKeyHints = player.ReadBool("QoL", "BuildKeyHints", Settings::BuildKeyHints);
 +	Settings::ShiftQueueOrders = player.ReadBool("QoL", "ShiftQueueOrders", Settings::ShiftQueueOrders);
 +	// HudScale2x: not on the QoL Settings page for now, so a saved RA2MD.INI value is ignored (uimd.ini only).
@@ -26015,6 +26832,7 @@ index 0000000..3790021
 +	UnmuteAfterTests();
 +	RegisterQuickLoad();
 +	RegisterMessageHistory();
++	RegisterTeamPing();
 +	RegisterZoom();
 +	ReconnectInit();
 +
@@ -26042,10 +26860,10 @@ index 0000000..3790021
 +}
 diff --git a/src/QoL/QoL.h b/src/QoL/QoL.h
 new file mode 100644
-index 0000000..6414585
+index 0000000..abe1a1e
 --- /dev/null
 +++ b/src/QoL/QoL.h
-@@ -0,0 +1,378 @@
+@@ -0,0 +1,389 @@
 +#pragma once
 +
 +// YR QoL mod: Tier 2 features layered on Phobos v0.5-alpha2.
@@ -26061,6 +26879,7 @@ index 0000000..6414585
 +struct HWND__;
 +struct tagMSG;
 +class HouseClass;
++class TechnoClass;
 +class BuildingClass;
 +class AnimClass;
 +struct SelectClass;
@@ -26074,6 +26893,8 @@ index 0000000..6414585
 +	void GroupMoveReset();                   // GroupMoveDiag.cpp: the match is cleared, a trial ends with it
 +	void GroupMoveStep();                    // GroupMoveDiag.cpp: a trial of group orders (YRQOL_TEST_GROUPMOVE)
 +	void TestLog(const char* name);
++	bool RoomOptionsSendSplit(const char* text);                     // RoomOptions.cpp: host, options of 400+ bytes sent in pieces
++	bool RoomOptionsTakePiece(const char* text, const char* sender); // RoomOptions.cpp: joiner, a piece; decodes the whole once complete
 +	// The mouse buttons as the player uses them (QoL.cpp). GetAsyncKeyState reports the physical buttons, but with
 +	// Windows' "switch primary and secondary buttons" on, the game's clicks come from the physical right one. These
 +	// give the VK to ask for: primary = the click button, secondary = the order / cancel button. Test switch
@@ -26106,6 +26927,8 @@ index 0000000..6414585
 +	NetWaitCounts TakeNetWaitCounts();       // the counts since the last call, then zeroed
 +	void NetWaitLoopEnd(long long now);      // SyncDelay's end: closes the timing of a pass that ended the wait
 +	void EnableDep();                       // QoL.cpp: data pages can't run as code
++	extern unsigned long RoomOptionsAt;      // RoomOptions.cpp: when the host's options last reached us in this room (0 = not yet)
++	void SwitchOffLauncherCheck();          // RetailExe.cpp: a CD exe's launcher check off, as in the Steam exe
 +
 +	// Lang.cpp: our menu texts in the game's language. The English text is the key; the translations are in mod/lang.
 +	const wchar_t* Tr(const wchar_t* english);
@@ -26121,6 +26944,7 @@ index 0000000..6414585
 +	void SetControlText(HWND__* control, const wchar_t* text);   // one of the game's statics or buttons; does nothing when it has that text
 +	#define TRN(text) text   // a text in a table: marked for scripts/menu-lang.py, translated with Tr where it is shown
 +	void TestLogDeselect(int before);         // QoL.cpp: UI_Deselect_<taken out>_<still selected> (Deselect 1 / 5 Objects)
++	void HoverBarShown(TechnoClass* pTechno);  // SmoothScroll.cpp: the bar of the object under the mouse was drawn (test log)
 +	bool TestLogOn();                         // EvaLog.cpp: the test log is on; skip building a test-only line when not
 +	bool LoadSaveInPlace(const char* file);   // QuickLoad.cpp: between frames, as the Load screen
 +	// Reconnect.cpp: after an in-place load of a network match, re-sync the lockstep. resumeId: the same number on
@@ -26231,6 +27055,7 @@ index 0000000..6414585
 +	bool HubIsCodePopup(HWND__* dialog);  // the Join with Room Code / Add Friend pop-up (Enter presses Join / Add)
 +	bool HubLobbyNote(HWND__* lobby, const wchar_t* text);   // true = the hub's in-between lobby (status set unless null)
 +	bool HubButton(int id);     // our owner-drawn buttons (art type for ClassifyLayoutBand)
++	int ListRowAt(HWND__* list, long point);   // KeyboardMenu.cpp: the row of a game list under a mouse point, or -1
 +	void HubButtonUp(HWND__* hWnd, long lParam, unsigned msg);   // a mouse button released over a window (EscapeBack.cpp's message hook)
 +
 +	// ModVersion.cpp: mod version (mod/VERSION, baked in at build time) and the gameplay files fingerprint (8 hex).
@@ -26281,6 +27106,8 @@ index 0000000..6414585
 +		static bool HudScale2x;                 // uimd.ini [QoL] HudScale2x (experimental): sidebar/radar at 2x, map at native size
 +		static bool MiddleDragPan;              // uimd.ini [QoL] MiddleDragPan: hold the middle button and drag to pan the map
 +		static bool EdgeScroll;                 // uimd/RA2MD [QoL] EdgeScroll: the cursor at a screen edge scrolls the map (off = accessibility)
++		static bool TeamPings;                  // uimd/RA2MD [QoL] TeamPings: B places a team ping (off = B places the game's lasting beacon)
++		static bool PingSounds;                 // uimd/RA2MD [QoL] PingSounds: EVA "Beacon detected" for other players' beacons
 +		static bool FastExit;                   // uimd.ini [QoL] FastExit: end the process once the game has finished (skip DLL unload)
 +		static bool ColorBlindColors;           // uimd/RA2MD [QoL] ColorBlindColors: Okabe-Ito multiplayer colours (next match)
 +		static bool ShiftClickQueue5;           // uimd.ini [QoL] ShiftClickQueue5: Shift+click a unit/infantry cameo queues 5
@@ -26343,6 +27170,8 @@ index 0000000..6414585
 +
 +	// MessageHistory.cpp: the Message History command (Ctrl+M) and its per-frame draw (from DrawHud).
 +	void RegisterMessageHistory();
++	void RegisterTeamPing();                // TeamPing.cpp: "Place Lasting Beacon" (Shift+B)
++	void TeamPingKey();                     // TeamPing.cpp: B reached the game's PlaceBeacon command (arms a ping)
 +	void UpdateMessageHistory();
 +	void ResetMessageHistory();   // Scenario_ClearClasses and after a load: the old game's lines go
 +
@@ -29838,12 +30667,342 @@ index 0000000..4d6fda1
 +	return 0;
 +}
 +DEFINE_HOOK(0x48CC23, Reconnect_QuitScoreC, 0x7) { return QuitToScore() ? 0x48CC2A : 0; }
+diff --git a/src/QoL/RetailExe.cpp b/src/QoL/RetailExe.cpp
+new file mode 100644
+index 0000000..5b5c940
+--- /dev/null
++++ b/src/QoL/RetailExe.cpp
+@@ -0,0 +1,89 @@
++// Battle Lab (YR QoL): the retail game's launcher and CD checks, switched off as in the Steam / EA app game.
++//
++// Yuri's Revenge 1.001 as sold on CD checks at start-up that its own launcher is running (a named mutex) and quits
++// at once with exit code 0 when it isn't; later it waits for a message from that launcher, and every 1024 frames it
++// checks data the launcher handed over. The Steam and EA app gamemd.exe has these five functions switched off:
++// "mov al,1; ret" (true) on the three that answer, a plain "ret" on the two that don't (no stack arguments). Battle
++// Lab starts gamemd.exe itself (Play.cmd, play.sh), never through that launcher, so a CD exe quit before its window
++// came up. With that off it asked for the CD next: the disc check (0x4A80D0,
++// fastcall, ECX / EDX) answers "the Yuri's Revenge disc" in the Steam exe, so we write that too, and the CD drive list
++// (0x4E6070), where the Steam exe takes C: as the CD drive.
++// We write the same bytes at start (ExeRun, before the game's own start-up): on the Steam / EA app exe nothing changes.
++
++#include "QoL.h"
++
++#include <Utilities/Debug.h>
++
++#include <windows.h>
++
++#include <cstdio>
++#include <cstring>
++
++namespace
++{
++	struct Spot
++	{
++		DWORD At;
++		unsigned char Bytes[6];
++		size_t Size;
++	};
++
++	constexpr Spot Spots[] = {
++		{ 0x49F5C0, { 0xB0, 0x01, 0xC3 }, 3 },   // is the launcher running: yes
++		{ 0x49F620, { 0xB0, 0x01, 0xC3 }, 3 },   // tell the launcher we started: done
++		{ 0x49F740, { 0xC3 }, 1 },               // a message from the launcher (fastcall, its one argument in ECX)
++		{ 0x49F7A0, { 0xB0, 0x01, 0xC3 }, 3 },   // the launcher's data checks out: yes
++		{ 0x49F8B0, { 0xC3 }, 1 },               // closing: nothing of the launcher's to release
++		{ 0x4A80D0, { 0xB8, 0x02, 0x00, 0x00, 0x00, 0xC3 }, 6 },   // which disc is in a drive: the Yuri's Revenge disc (no "insert CD")
++	};
++
++	// The CD drive list (GetCDClass constructor, 0x4E6070): the Steam exe takes drive C: as the CD drive without
++	// asking Windows, so the disc check above has a drive to look at on a PC without one. A longer change, so it is
++	// written only when the code before and after it is Steam's (the same build), else left alone and logged.
++	constexpr DWORD DriveListAt = 0x4E60B0;
++	constexpr unsigned char DriveListBefore[] = { 0x51, 0xA1, 0x50, 0x2C, 0x82, 0x00, 0x53, 0x55, 0x56, 0x8B, 0xF1, 0x89, 0x44, 0x24, 0x0C, 0x57, 0x33, 0xC0, 0x68, 0x38, 0x2C, 0x82, 0x00, 0x89, 0x46, 0x68, 0x89, 0x46, 0x6C, 0xE8, 0x4E, 0x08, 0xF2, 0xFF, 0x83, 0xC4, 0x04, 0xB9, 0x06, 0x00, 0x00, 0x00, 0x83, 0xC8, 0xFF, 0x8B, 0xFE, 0xF3, 0xAB, 0x8B, 0x2D, 0x5C, 0x12, 0x7E, 0x00, 0xB3, 0x63, 0x66, 0xAB, 0xBF, 0x43, 0x00, 0x00, 0x00 };
++	constexpr unsigned char DriveList[] = { 0x8D, 0x4C, 0x24, 0x10, 0x88, 0x5C, 0x24, 0x10, 0xC7, 0x01, 0x2E, 0x5C, 0x00, 0x00, 0x90, 0x90, 0x8B, 0x46, 0x68, 0x8D, 0x57, 0xBF, 0x57, 0x68, 0x20, 0x2C, 0x82, 0x00, 0x89, 0x14, 0x86, 0x8B, 0x46, 0x68, 0x40, 0x89, 0x46, 0x68, 0xE8, 0x05, 0x08, 0xF2, 0xFF, 0x83, 0xC4, 0x08, 0xFE, 0xC3, 0x47, 0x80, 0xFB, 0x7A, 0x90, 0x90, 0x8B, 0x46, 0x68, 0x85, 0xC0, 0xEB, 0x3D };
++	constexpr unsigned char DriveListAfter[] = { 0xB3, 0x61, 0x33, 0xFF, 0x8D, 0x4C, 0x24, 0x10, 0x88, 0x5C, 0x24, 0x10, 0x51, 0xFF, 0xD5, 0x83, 0xF8, 0x05, 0x75, 0x0D, 0x8B, 0x56, 0x68, 0x89, 0x3C, 0x96, 0x8B, 0x46, 0x68, 0x40, 0x89, 0x46, 0x68, 0xFE, 0xC3, 0x47, 0x80, 0xFB, 0x62, 0x7E, 0xDB, 0x8B, 0x46, 0x68, 0x85, 0xC0, 0x75, 0x0D, 0x68, 0x0C, 0x2C, 0x82, 0x00, 0xE8, 0xB9, 0x07, 0xF2, 0xFF, 0x83, 0xC4, 0x04, 0x8B, 0xC6, 0x5F, 0x5E, 0x5D, 0x5B, 0x59, 0xC3 };
++
++	bool WriteCode(DWORD at, const unsigned char* bytes, size_t size)
++	{
++		if (memcmp(reinterpret_cast<const void*>(at), bytes, size) == 0)
++			return false;
++		DWORD old = 0;
++		if (!VirtualProtect(reinterpret_cast<void*>(at), size, PAGE_EXECUTE_READWRITE, &old))
++			return false;
++		memcpy(reinterpret_cast<void*>(at), bytes, size);
++		VirtualProtect(reinterpret_cast<void*>(at), size, old, &old);
++		FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<void*>(at), size);
++		return true;
++	}
++}
++
++void QoL::SwitchOffLauncherCheck()
++{
++	int changed = 0;
++	char written[96] = "";
++	for (auto const& s : Spots)
++		if (WriteCode(s.At, s.Bytes, s.Size))
++		{
++			changed++;
++			char one[12];
++			sprintf_s(one, " %X", s.At);
++			strcat_s(written, one);
++		}
++
++	const char* driveList = "already Steam's";
++	if (memcmp(reinterpret_cast<const void*>(DriveListAt), DriveList, sizeof(DriveList)) != 0)
++	{
++		if (memcmp(reinterpret_cast<const void*>(DriveListAt - sizeof(DriveListBefore)), DriveListBefore, sizeof(DriveListBefore)) == 0
++			&& memcmp(reinterpret_cast<const void*>(DriveListAt + sizeof(DriveList)), DriveListAfter, sizeof(DriveListAfter)) == 0
++			&& WriteCode(DriveListAt, DriveList, sizeof(DriveList)))
++		{
++			driveList = "switched";
++			changed++;
++		}
++		else
++			driveList = "NOT changed (unknown layout)";
++	}
++	Debug::Log("[BattleLab] LauncherCheck: %d of 7 spots switched off (0 = already off, as in the Steam / EA app game); CD drive list %s; written at:%s\n", changed, driveList, written[0] ? written : " none");
++}
+diff --git a/src/QoL/RoomOptions.cpp b/src/QoL/RoomOptions.cpp
+new file mode 100644
+index 0000000..02a71e0
+--- /dev/null
++++ b/src/QoL/RoomOptions.cpp
+@@ -0,0 +1,229 @@
++// Battle Lab (YR QoL): room options longer than the game's packet field.
++//
++// A LAN / online room host sends its options as one room text (cmd 23): the room's settings, then one entry per
++// player (name, country, colour, start, team and three hex fields), then 8 AI slots. The game builds that text into
++// a 520-byte buffer on its stack (0x5E3585, in the options pump 0x5E32D0) with no length check, then copies it with
++// strcpy into the 400-byte text field of a 455-byte packet, also on its stack (0x5E37C3 in 0x5E3720), and sends the
++// whole packet: a joiner never gets more than the field. Measured: a 2-player room is already 286 bytes (test runs,
++// "Decoding game options"); each player adds 22 to 38 bytes (a name of up to 19 characters), the map's description
++// (stored 7 bits per byte) up to about 100. So a room of 7 or 8 players overruns the field (the host's stack: a crash
++// or worse), and with long names and a long map description the 520-byte buffer too (worst case about 650 bytes).
++//
++// Now:
++//   - The pump builds the options into a buffer of our own (hook 0x5E3585, the call of the builder 0x5DBB60, then the
++//     send 0x5E3720 with that buffer; back at 0x5E3593). The builder's own player and AI list is a 512-byte static,
++//     enough for 8 entries of the longest name (8 x 38 + 2 + 8 x 15 = 426).
++//   - A host whose options are 400 bytes or more sends them in pieces instead (the hook on 0x5E3720 below calls
++//     SendSplit): room texts "BLO1,<id>,<piece>,<pieces>,<up to 360 bytes of the options>", each through the
++//     same send function, so they take the same reliable channel to the same players. The stock send is skipped.
++//     The options' own bytes go as they are (the description's 7-bit bytes included); only the first four commas
++//     are ours. Logged: "[BattleLab] RoomOptions: options of N bytes sent in K pieces" once per length, and
++//     UI_RoomOptions_Split_<pieces>.
++//   - A joiner (the hook on the decoder entry 0x5E3D10 below calls TakePiece) keeps the pieces of the
++//     newest id; once it has all of them it hands the whole text to the decoder, with the sender the game handed it,
++//     exactly as for options that came in one packet (UI_RoomOptions_Joined_<bytes>). A piece of another id starts
++//     over; a malformed piece is dropped (UI_RoomOptions_PieceBad). Options under 400 bytes (most rooms of up to 6
++//     players) never split, so they travel exactly as before.
++// Test only: YRQOL_TEST_ROOMOPTIONS_SPLIT=<bytes> (40-399) splits at that length instead of 400, into pieces of that
++// many bytes, so a 2-player room shows the host's side (test 26b; netpeer --options-long is the joiner's side, with
++// real options over 400 bytes).
++
++#include "QoL.h"
++
++#include <Helpers/Macro.h>
++#include <Syringe.h>
++#include <Utilities/Debug.h>
++
++#include <windows.h>
++
++#include <algorithm>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <string>
++#include <vector>
++
++namespace
++{
++	constexpr char PieceTag[] = "BLO1,";
++	constexpr size_t FieldSize = 400;     // the packet's text field (0x5E37C3), its terminating zero included
++	constexpr size_t PieceMax = 360;      // options bytes per piece: header + piece stays under FieldSize
++	constexpr int MaxPieces = 6;          // 2160 bytes: far more than the builder can make (the test's 40-byte pieces:
++	                                      // 240, so a test switch below 100 sends the options as before)
++	constexpr size_t BuildSize = 2048;    // our buffer for the builder (worst case about 650)
++	constexpr size_t WholeMax = 1024;     // joiner: the longest joined options handed to the decoder
++
++	size_t SplitAt = 0;      // options of this many bytes or more go in pieces
++	size_t PieceBytes = 0;   // of this many options bytes each
++
++	void ReadSplit()
++	{
++		if (SplitAt)
++			return;
++		SplitAt = FieldSize;
++		PieceBytes = PieceMax;
++		char v[16];
++		if (GetEnvironmentVariableA("YRQOL_TEST_ROOMOPTIONS_SPLIT", v, sizeof v) > 0)
++		{
++			long const n = atol(v);
++			if (n >= 40 && n < static_cast<long>(FieldSize))
++				SplitAt = PieceBytes = static_cast<size_t>(n);
++		}
++	}
++
++	void Send(const char* text)
++	{
++		reinterpret_cast<void(__fastcall*)(const char*)>(0x5E3720)(text);
++	}
++
++	int SentId = 0;
++	size_t LoggedLength = 0;
++
++	struct
++	{
++		int Id = -1;
++		int Count = 0;
++		std::vector<std::string> Pieces;
++		std::vector<bool> Have;
++	} Incoming;
++
++	// "<number>," at at; moves at past the comma. false = not a number in 0..max.
++	bool Field(const char*& at, int max, int& out)
++	{
++		char* end = nullptr;
++		long const v = strtol(at, &end, 10);
++		if (end == at || *end != ',' || v < 0 || v > max)
++			return false;
++		out = static_cast<int>(v);
++		at = end + 1;
++		return true;
++	}
++}
++
++unsigned long QoL::RoomOptionsAt = 0;
++
++namespace QoL
++{
++	// Host: options text about to be sent (0x5E3720 entry). true = sent in pieces here, skip the stock send.
++	bool RoomOptionsSendSplit(const char* text)
++	{
++		ReadSplit();
++		size_t const len = strnlen(text, BuildSize);
++		if (len < SplitAt)
++			return false;
++		int const pieces = static_cast<int>((len + PieceBytes - 1) / PieceBytes);
++		if (pieces > MaxPieces)
++			return false;   // can't come from the builder; the stock send as before
++		SentId = (SentId + 1) % 1000;
++		for (int i = 0; i < pieces; i++)
++		{
++			char head[32];
++			sprintf_s(head, "%s%d,%d,%d,", PieceTag, SentId, i, pieces);
++			std::string out = head;
++			out.append(text + i * PieceBytes, std::min(PieceBytes, len - i * PieceBytes));
++			Send(out.c_str());
++		}
++		if (LoggedLength != len)
++		{
++			LoggedLength = len;
++			Debug::Log("[BattleLab] RoomOptions: options of %u bytes sent in %d pieces\n", static_cast<unsigned>(len), pieces);
++			char line[48];
++			sprintf_s(line, "UI_RoomOptions_Split_%d", pieces);
++			QoL::TestLog(line);
++		}
++		return true;
++	}
++
++	// Joiner: a room text reached the decoder (0x5E3D10 entry). false = not ours. true = taken: the caller returns
++	// without decoding (the whole options, once complete, have been decoded here already).
++	bool RoomOptionsTakePiece(const char* text, const char* sender)
++	{
++		if (strncmp(text, PieceTag, sizeof PieceTag - 1) != 0)
++			return false;
++		const char* at = text + sizeof PieceTag - 1;
++		int id = 0, piece = 0, count = 0;
++		if (!Field(at, 999, id) || !Field(at, MaxPieces - 1, piece) || !Field(at, MaxPieces, count)
++			|| count < 1 || piece >= count || !*at)
++		{
++			QoL::TestLog("UI_RoomOptions_PieceBad");
++			return true;
++		}
++		if (Incoming.Id != id || Incoming.Count != count)
++		{
++			Incoming.Id = id;
++			Incoming.Count = count;
++			Incoming.Pieces.assign(count, std::string());
++			Incoming.Have.assign(count, false);
++		}
++		Incoming.Pieces[piece].assign(at, strnlen(at, FieldSize));
++		Incoming.Have[piece] = true;
++		for (int i = 0; i < count; i++)
++			if (!Incoming.Have[i])
++				return true;
++		std::string whole;
++		for (auto const& p : Incoming.Pieces)
++			whole += p;
++		Incoming.Id = -1;   // a repeat of the same id starts over (the host sends again only when something changed)
++		Incoming.Count = 0;
++		// The decoder was written for texts that fit one packet: nothing longer than the builder can make, and no
++		// field longer than a packet could carry, reaches it.
++		size_t longest = 0, run = 0;
++		for (char const c : whole)
++		{
++			run = (c == ',' || c == ':') ? 0 : run + 1;
++			longest = std::max(longest, run);
++		}
++		if (whole.empty() || whole[0] < '0' || whole[0] > '9' || whole.size() > WholeMax || longest >= FieldSize)
++		{
++			QoL::TestLog("UI_RoomOptions_PieceBad");
++			return true;
++		}
++		char line[48];
++		sprintf_s(line, "UI_RoomOptions_Joined_%u", static_cast<unsigned>(whole.size()));
++		QoL::TestLog(line);
++		std::string const from = sender ? std::string(sender, strnlen(sender, 64)) : std::string();
++		// The decoder works on its own copy of the text; our hook at its entry sees these options as any others.
++		reinterpret_cast<bool(__fastcall*)(const char*, const char*)>(0x5E3D10)(whole.c_str(), sender ? from.c_str() : nullptr);
++		return true;
++	}
++}
++
++// The options pump (0x5E32D0): "call 0x5DBB60" (ECX = its 520-byte stack buffer), then the send. Ours: the same two
++// calls with a buffer that can't overrun, then on at 0x5E3593 (pop ebx; add esp; ret).
++DEFINE_HOOK(0x5E3585, QoL_RoomOptions_BuildBuffer, 0x5)
++{
++	static char buffer[BuildSize];
++	memset(buffer, 0, sizeof buffer);
++	reinterpret_cast<void(__fastcall*)(char*)>(0x5DBB60)(buffer);
++	buffer[sizeof buffer - 1] = 0;
++	Send(buffer);
++	return 0x5E3593;
++}
++
++// Host: the game sends a room text (0x5E3720 entry, "mov eax,[0xAC116C]", 5 bytes; ECX = the text). Options of 400
++// bytes or more go in pieces, and the stock send is skipped (0x5E3AA6, a plain "ret": the sender is fastcall with its
++// one argument in ECX). Our own pieces start with 'B', so they pass through to the stock send.
++DEFINE_HOOK(0x5E3720, QoL_RoomOptions_HostSends, 0x5)
++{
++	GET(const char*, text, ECX);
++	if (!text || text[0] < '0' || text[0] > '9')
++		return 0;
++	return QoL::RoomOptionsSendSplit(text) ? 0x5E3AA6 : 0;
++}
++
++// Joiner: a room text reaches the decoder (0x5E3D10 entry, "sub esp,3D0h", 6 bytes; ECX = text, EDX = sender). A
++// piece is taken here and the decoder skipped (EAX = 0, the same plain "ret"); the whole options, once complete, are
++// decoded by a call to 0x5E3D10 from RoomOptionsTakePiece, which starts with a digit and so passes through.
++DEFINE_HOOK(0x5E3D10, QoL_RoomOptions_RoomText, 0x6)
++{
++	GET(const char*, text, ECX);
++	GET(const char*, sender, EDX);
++	if (text && text[0] >= '0' && text[0] <= '9')
++		QoL::RoomOptionsAt = GetTickCount() | 1;   // the host's options, about to be decoded (NetNotice.cpp PicksPass)
++	if (text && text[0] == 'B' && QoL::RoomOptionsTakePiece(text, sender))
++	{
++		R->EAX(0);
++		return 0x5E3AA6;
++	}
++	return 0;
++}
 diff --git a/src/QoL/RoomReady.cpp b/src/QoL/RoomReady.cpp
 new file mode 100644
-index 0000000..1d7ceff
+index 0000000..0bc1be8
 --- /dev/null
 +++ b/src/QoL/RoomReady.cpp
-@@ -0,0 +1,556 @@
+@@ -0,0 +1,570 @@
 +// YR QoL: the game room shows who is ready: a green star for a player who accepted the current
 +// settings, a red star for one who joined but hasn't yet. Blue instead of green with colour-blind colours on.
 +//
@@ -30116,6 +31275,20 @@ index 0000000..1d7ceff
 +	R->ESP(R->ESP() + 8);
 +	QoL::TestLog("UI_RoomReady_Nudged");
 +	return 0x5E2386;
++}
++
++// The host pressed Start Game: before its checks the game reads every row's Team drop-down again (0x5E9E00) and writes
++// it into the AI rows' settings (0xA8B2FC, one int per row), also for a row with a human in it. Nobody reads it for a
++// human, but it travels with the options, where a joiner takes any change of the AI rows for a change of the game and
++// is not ready any more ("A0"). The original starts the match at once, so it never showed; during our countdown
++// it stopped the first Start of every room with a joiner on a team ("Countdown stopped: X is not ready"). Only
++// AI rows are written now. 0x5E9E4F: "mov [eax*4+0xA8B2FC],edi" (7 bytes; EAX = row, EDI = team).
++DEFINE_HOOK(0x5E9E4F, QoL_RoomReady_StartKeepsRows, 0x7)
++{
++	enum { Write = 0, Skip = 0x5E9E56 };
++	GET(int, row, EAX);
++	bool ai = false;
++	return row >= 0 && row < 8 && RowPlayer(row) && !IsMarker(RowPlayer(row), &ai) ? Skip : Write;
 +}
 +
 +// ---------------------------------------------------------------- Start countdown
@@ -30808,10 +31981,10 @@ index 0000000..da7959f
 +}
 diff --git a/src/QoL/SettingsMenu.cpp b/src/QoL/SettingsMenu.cpp
 new file mode 100644
-index 0000000..b47a561
+index 0000000..dc29012
 --- /dev/null
 +++ b/src/QoL/SettingsMenu.cpp
-@@ -0,0 +1,1871 @@
+@@ -0,0 +1,1911 @@
 +// YR QoL: "QoL Settings", a settings page in the game's own menu style.
 +//
 +// Reached from a sidebar button added to the main-menu Options screen (dialog 213) and to the in-game Game Controls
@@ -30945,6 +32118,7 @@ index 0000000..b47a561
 +		const char* Key;       // RA2MD.INI key
 +		bool* Value;
 +		short X, Y;            // dialog units
++		short W = 0;           // width in dialog units (0 = ColW)
 +	};
 +
 +	struct Section
@@ -30988,6 +32162,9 @@ index 0000000..b47a561
 +		{ 4119, "NOSTR:Shift+click builds 5",           Store::QoL,    "ShiftClickQueue5",           &QoL::Settings::ShiftClickQueue5,            Col1, GameplayY + 2 * RowH },
 +		{ 4127, "NOSTR:Middle-drag pans the map",       Store::QoL,    "MiddleDragPan",              &QoL::Settings::MiddleDragPan,               Col2, GameplayY + 2 * RowH },
 +		{ 4136, "NOSTR:Edge scrolling",                 Store::QoL,    "EdgeScroll",                 &QoL::Settings::EdgeScroll,                  Col1, GameplayY + 3 * RowH },
++		// Team pings (TeamPing.cpp): the two share row 4's right column, half each, so nothing on the page moves.
++		{ 4137, "NOSTR:Team pings",                     Store::QoL,    "TeamPings",                  &QoL::Settings::TeamPings,                   Col2, GameplayY + 3 * RowH, 82 },
++		{ 4138, "NOSTR:Ping sounds",                    Store::QoL,    "PingSounds",                 &QoL::Settings::PingSounds,                  Col2 + 85, GameplayY + 3 * RowH, 85 },
 +		// 4133 "Mouse wheel zooms the map": zoom is parked.
 +
 +		{ 4113, "NOSTR:Large unit pips",                Store::QoL,    "LargePips",              &QoL::Settings::LargePips,              Col1, DisplayY },
@@ -31049,6 +32226,8 @@ index 0000000..b47a561
 +		{ 4127, "NOSTR:Hold the middle mouse button and drag to move the map." },
 +		{ 4136, "NOSTR:Moving the cursor to a screen edge scrolls the map. Off: it doesn't." },
 +		{ 4129, "NOSTR:Hold Shift to queue orders; units start when you let go." },
++		{ 4137, "NOSTR:B + click: a 12 s mark for allies. Off: B places the game's beacon." },
++		{ 4138, "NOSTR:A voice tells you when an ally pings. Off: pings arrive silently." },
 +		{ 4133, "NOSTR:Mouse wheel over the map zooms in up to 2x (also Ctrl+= / Ctrl+-)." },
 +		{ 4128, "NOSTR:Colorblind-safe colors for players, health, placement and lists." },
 +		{ 4130, "NOSTR:Borderless: full screen, no frame. Windowed: a window. Alt+Enter." },
@@ -31533,7 +32712,7 @@ index 0000000..b47a561
 +				b.AddItem(SectionHeaderStyle, 20, s.Y, 298, 10, s.ID, 0x82, s.Label);
 +
 +			for (auto const& o : Options)
-+				b.AddItem(CheckboxStyle, o.X, o.Y, ColW, 10, o.ID, 0x80, o.Label);
++				b.AddItem(CheckboxStyle, o.X, o.Y, o.W ? o.W : ColW, 10, o.ID, 0x80, o.Label);
 +
 +			// Display mode and resolution side by side, as most games lay them out. Label and list as on the Options
 +			// screen: label 10 high, the list 15 below it, 120 x 74 with its drop-down (FitList trims it to the items).
@@ -32350,6 +33529,10 @@ index 0000000..b47a561
 +		if (auto const pOurs = QoL::Menu::KeyboardPageTemplate(pTemplate))
 +			pTemplate = pOurs;
 +	}
++	else if (auto const pPreset = QoL::Menu::KeyPresetPopupTemplate(id, pTemplate))
++	{
++		pTemplate = pPreset;   // the Keyboard page's Save Preset pop-up
++	}
 +	else if (auto const pHub = QoL::HubTemplate(id, pTemplate); pHub != pTemplate)
 +	{
 +		pTemplate = pHub;   // the Multiplayer hub, its pop-up, the online game room (FriendsHub.cpp)
@@ -32637,20 +33820,50 @@ index 0000000..b47a561
 +	return ReopenOptions;
 +}
 +
++// Takes the values of the Game Controls page and saves them, as the game's own OK does (0x4E1DE0, then Options'
++// Save_Settings 0x5FAD10, which writes RA2MD.INI).
++// Game speed: the game keeps one for the match ([Options]) and one for each place a match starts from ([Skirmish],
++// [LAN], [WonlinePref]: Session's own copies, which the Skirmish page and the rooms read when they open). A speed
++// changed in a Skirmish match went to the first only, so the next match started at the old one. Now it goes to all.
++// Only a change does: OK for another setting leaves the rooms' speeds alone. Every other setting here is kept once.
++static void ApplyGameControls(HWND* pDialog)
++{
++	int const before = GameOptionsClass::Instance.GameSpeed;
++	reinterpret_cast<void(__fastcall*)(HWND*)>(0x4E1DE0)(pDialog);
++	int const speed = GameOptionsClass::Instance.GameSpeed;
++
++	if (speed != before && InGameMenus() && SessionClass::IsSkirmish())
++	{
++		auto& session = SessionClass::Instance;
++		session.Skirmish.GameSpeed = session.LAN.GameSpeed = session.WOL.GameSpeed = speed;
++
++		for (const char* const section : { "Skirmish", "LAN", "WonlinePref" })
++			CCINIClass::INI_RA2MD.WriteInteger(section, "GameSpeed", speed, false);
++
++		char line[40];
++		sprintf_s(line, "UI_GameSpeed_SavedEverywhere_%d", speed);
++		QoL::TestLog(line);
++	}
++
++	reinterpret_cast<void(__fastcall*)(void*)>(0x5FAD10)(reinterpret_cast<void*>(0xA8EB60));
++}
++
 +// In game, Pause > Game Controls loop, after its result is set: "cmp eax,1; jne 0x4E1DB0" (5 bytes).
++// Its OK goes through ApplyGameControls (the game's own two calls at 0x4E1D9F - 0x4E1DAF are skipped).
 +// Our button: keep what was changed on Game Controls, close it, show our page, then reopen Game Controls.
 +DEFINE_HOOK(0x4E1D9A, GameControlsMenu_QoLSettings, 0x5)
 +{
-+	enum { ApplyAndClose = 0x4E1D9F, Close = 0x4E1DB0, ReopenGameControls = 0x4E1D32 };
++	enum { Close = 0x4E1DB0, ReopenGameControls = 0x4E1D32 };
 +
 +	GET(int const, result, EAX);
 +	GET(HWND* const, pDialog, ESI);
 +
-+	if (result != SettingsButtonID)
-+		return result == 1 ? ApplyAndClose : Close;
++	if (result == 1 || result == SettingsButtonID)
++		ApplyGameControls(pDialog);
 +
-+	reinterpret_cast<void(__fastcall*)(HWND*)>(0x4E1DE0)(pDialog);    // apply the Game Controls values
-+	reinterpret_cast<void(__fastcall*)(void*)>(0x5FAD10)(reinterpret_cast<void*>(0xA8EB60));   // save options
++	if (result != SettingsButtonID)
++		return Close;
++
 +	DestroyDialog(*pDialog);
 +
 +	RunSettingsPage(true);
@@ -32672,7 +33885,7 @@ index 0000000..b47a561
 +
 +	int const id = pRecord ? GetDlgCtrlID(hControl) : 0;
 +
-+	if (id == SettingsButtonID || id == SaveButtonID || id == DefaultsButtonID || QoL::HubButton(id) || QoL::ReconnectButton(id))
++	if (id == SettingsButtonID || id == SaveButtonID || id == DefaultsButtonID || id == PresetButtonID || QoL::HubButton(id) || QoL::ReconnectButton(id))
 +	{
 +		auto& artType = *reinterpret_cast<int*>(pRecord + 0xB0);
 +		bool const inGame = reinterpret_cast<bool(__fastcall*)(void*)>(0x69BBE0)(reinterpret_cast<void*>(0xA8B238));
@@ -33022,10 +34235,10 @@ index 0000000..9a4821e
 +}
 diff --git a/src/QoL/SkirmishObserver.cpp b/src/QoL/SkirmishObserver.cpp
 new file mode 100644
-index 0000000..ea495d6
+index 0000000..82d898b
 --- /dev/null
 +++ b/src/QoL/SkirmishObserver.cpp
-@@ -0,0 +1,775 @@
+@@ -0,0 +1,871 @@
 +// YR QoL: "Observer" in the local player's Side drop-down on the Skirmish setup screen.
 +//
 +// Pick Observer, add AI opponents and start: you watch an AI-only match as a spectator (the observer sidebar lists the
@@ -33423,8 +34636,13 @@ index 0000000..ea495d6
 +// but no teams. The Skirmish screen (dialog 258) has one Team drop-down per row, 1901 (the player) ... 1908. We save
 +// their picks when the screen closes (Start Game or Back) in RA2MD [QoL] SkirmishTeams (one index per row, -1 =
 +// nothing) and pick them again the next time the screen opens, as if the player had.
++// The Start drop-downs (1699 ... 1707) the same way, in [QoL] SkirmishStarts: one start position per row (0 = "1"), -1 =
++// random. By the item's data, not its place in the list: a position another row has is left out of a row's list. The
++// screen opens on the last map, so the positions fit it; one the map doesn't have stays random.
 +namespace
 +{
++	constexpr int StartCombos[8] = { 1699, 1700, 1701, 1702, 1703, 1704, 1706, 1707 };
++
 +	constexpr int TeamComboFirst = 1901, TeamRows = 8;
 +	constexpr int SkirmishNameEdit = 1696;   // only dialog 258 has the player's name edit and the Team drop-downs
 +
@@ -33446,6 +34664,60 @@ index 0000000..ea495d6
 +		WritePrivateProfileStringA("QoL", "SkirmishTeams", value.c_str(), PlayerIni().c_str());
 +		Debug::Log("[QoL] Skirmish: teams saved (%s)\n", value.c_str());
 +		QoL::TestLog("UI_SkirmishTeamsSaved");
++	}
++
++	int StartPicked(HWND hDlg, int row)
++	{
++		HWND const h = GetDlgItem(hDlg, StartCombos[row]);
++		auto const sel = h && IsWindowEnabled(h) ? SendMessageA(h, CB_GETCURSEL, 0, 0) : CB_ERR;
++		int const start = sel < 0 ? -1 : static_cast<int>(SendMessageA(h, CB_GETITEMDATA, static_cast<WPARAM>(sel), 0));
++		return start >= 0 && start < 8 ? start : -1;
++	}
++
++	void SaveStarts(HWND hDlg)
++	{
++		std::string value;
++		for (int r = 0; r < 8; ++r)
++			value += (r ? "," : "") + std::to_string(StartPicked(hDlg, r));
++		CCINIClass::INI_RA2MD.WriteString("QoL", "SkirmishStarts", value.c_str());
++		WritePrivateProfileStringA("QoL", "SkirmishStarts", value.c_str(), PlayerIni().c_str());
++		Debug::Log("[QoL] Skirmish: start positions saved (%s)\n", value.c_str());
++		QoL::TestLog("UI_SkirmishStartsSaved");
++	}
++
++	void RestoreStarts(HWND hDlg)
++	{
++		char value[64] {};
++		GetPrivateProfileStringA("QoL", "SkirmishStarts", "", value, sizeof(value), PlayerIni().c_str());
++		char* next = value;
++		int restored = 0;
++		for (int r = 0; r < 8 && next && *next; ++r)
++		{
++			int const start = atoi(next);
++			next = strchr(next, ',');
++			if (next)
++				++next;
++
++			HWND const h = GetDlgItem(hDlg, StartCombos[r]);
++			if (!h || start < 0 || start > 7 || !IsWindowEnabled(h) || StartPicked(hDlg, r) == start)
++				continue;
++
++			int const count = static_cast<int>(SendMessageA(h, CB_GETCOUNT, 0, 0));
++			for (int i = 0; i < count; ++i)
++			{
++				if (static_cast<int>(SendMessageA(h, CB_GETITEMDATA, static_cast<WPARAM>(i), 0)) != start)
++					continue;
++
++				SendMessageA(h, CB_SETCURSEL, static_cast<WPARAM>(i), 0);
++				SendMessageA(hDlg, WM_COMMAND, MAKEWPARAM(StartCombos[r], CBN_SELCHANGE), reinterpret_cast<LPARAM>(h));
++				++restored;
++				break;
++			}
++		}
++		Debug::Log("[QoL] Skirmish: %d start positions restored (%s)\n", restored, value);
++		char line[48];
++		sprintf_s(line, "UI_SkirmishStartsRestored_%d", restored);
++		QoL::TestLog(line);
 +	}
 +
 +	// The screen fills and enables its Team lists a while after the Side list (and a WM_TIMER re-armed from its loop
@@ -33514,6 +34786,7 @@ index 0000000..ea495d6
 +
 +	PendingTeams = nullptr;
 +	RestoreTeams(hMenu);
++	RestoreStarts(hMenu);
 +}
 +
 +// Dialog destroy (0x622720, ECX = dialog; ESI holds it from here): the Skirmish screen is closing, keep its teams.
@@ -33527,7 +34800,43 @@ index 0000000..ea495d6
 +	if (hDlg == PendingTeams)
 +		PendingTeams = nullptr;   // closed before the picks went in: keep the saved ones
 +	else if (IsSkirmishScreen(hDlg))
++	{
 +		SaveTeams(hDlg);
++		SaveStarts(hDlg);
++	}
++	return 0;
++}
++
++// Team defaults. When the Skirmish screen opens, when its map or mode changes and when a row's player changes, the
++// game puts every computer row on team D in a Battle mode, rows set to "None" too: those showed a greyed "D". Its
++// three places (0x6ADD0F, 0x6ADEE2, 0x6AEC52) all end in the shared "select the team item with this data" (0x4E5ED0,
++// fastcall: ECX = dialog, EDX = the Team list, [esp+4] = the data, 3 = D). On the Skirmish screen a computer row's
++// Team list asked for D gets "---" (-2) instead while that row is "None"; a row switched to a computer still gets D.
++namespace
++{
++	int SkirmishRowPlayer(HWND hDlg, int row)   // the row's item data: -1 = None, 0-2 = a computer
++	{
++		static constexpr int PlayerCombo[] = { 0x50B, 0x50E, 0x516, 0x51A, 0x51B, 0x51C, 0x51D };
++		int const id = PlayerCombo[row - 1];
++		LRESULT const sel = SendDlgItemMessageA(hDlg, id, CB_GETCURSEL, 0, 0);
++		return sel < 0 ? -1 : static_cast<int>(SendDlgItemMessageA(hDlg, id, CB_GETITEMDATA, static_cast<WPARAM>(sel), 0));
++	}
++}
++
++DEFINE_HOOK(0x4E5ED0, QoL_SkirmishTeams_NoneRowNoTeam, 0x5)
++{
++	GET(HWND, hDlg, ECX);
++	GET(int, id, EDX);
++	GET_STACK(int, wanted, 0x4);
++
++	int const row = id - TeamComboFirst;   // 1901 = the player's row, 1902-1908 the computer rows
++	if (wanted != 3 || row < 1 || row >= TeamRows || !IsSkirmishScreen(hDlg) || SkirmishRowPlayer(hDlg, row) != -1)
++		return 0;
++
++	R->Stack<int>(0x4, -2);
++	char line[48];
++	sprintf_s(line, "UI_SkirmishTeamsNoneRow_%d", row);
++	QoL::TestLog(line);
 +	return 0;
 +}
 +
@@ -33803,10 +35112,10 @@ index 0000000..ea495d6
 +}
 diff --git a/src/QoL/SkirmishStartSpots.cpp b/src/QoL/SkirmishStartSpots.cpp
 new file mode 100644
-index 0000000..5f909cf
+index 0000000..daf6724
 --- /dev/null
 +++ b/src/QoL/SkirmishStartSpots.cpp
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,138 @@
 +// YR QoL: the Start drop-downs on the Skirmish screen list every start position of the map.
 +//
 +// The bug: on an 8-start map (Monster Movie, 2-8) each Start drop-down offered only ???, 1, 2, 3, 4.
@@ -33825,6 +35134,10 @@ index 0000000..5f909cf
 +// Callers (all "mov eax/edx,[ecx]; call [eax/edx+4]", 5 bytes, AL = the answer): 0x6AEBF0 (Skirmish screen, on open
 +// and on a map / mode change), 0x6ADA34, 0x5DEA19, 0x5DEDE8, 0x5E57E9, 0x790FBF, 0x7914BA (network / lobby screens).
 +// Hook overlaps checked with scripts/syhooks.py: none.
++#include <windows.h>
++
++#include <cstdio>
++
 +#include "QoL.h"
 +
 +#include <Helpers/Macro.h>
@@ -33870,12 +35183,83 @@ index 0000000..5f909cf
 +DEFINE_HOOK(0x5E57E9, QoL_StartSpots_5E57E9, 0x5) { return Answer(R, 0x5E57EE); }
 +DEFINE_HOOK(0x790FBF, QoL_StartSpots_790FBF, 0x5) { return Answer(R, 0x790FC4); }
 +DEFINE_HOOK(0x7914BA, QoL_StartSpots_7914BA, 0x5) { return Answer(R, 0x7914BF); }
++
++// ---------------------------------------------------------------- Random map to random map keeps the opponents
++// On a map change the Skirmish screen (0x6ADDF0, ECX = dialog, EDX = old map, [esp+4] = new map) sets the computer rows
++// the new map has no place for to "None" (0x6AE080, EDX = the first row to clear) and shows the rows it adds
++// (0x6ADF00). From one random map to another it clears from row 1, so every opponent was gone without a word and Start
++// said "You need at least two players". Both are the same entry in the map list, so the old map's size is already lost
++// and the game starts over. The call after it shows rows 1 to the new count again whatever they hold, so clearing from
++// the new map's count (EBX) is enough: the opponents that fit stay, as on any other map change.
++// 0x6ADE70 is "mov edx, 1" (5 bytes). Test switch: YRQOL_TEST_KEEPROWS=0 = the game's own way.
++DEFINE_HOOK(0x6ADE70, QoL_SkirmishRandomMap_KeepOpponents, 0x5)
++{
++	enum { Continue = 0x6ADE75 };
++
++	GET(int, newCount, EBX);
++
++	char off[4] {};
++	if (GetEnvironmentVariableA("YRQOL_TEST_KEEPROWS", off, sizeof(off)) && off[0] == '0')
++		return 0;
++
++	R->EDX(newCount > 1 ? newCount : 1);
++	QoL::TestLog("UI_RandomMapKeepsRows");
++	return Continue;
++}
++
++// ---------------------------------------------------------------- A loaded random map stays the one that was saved
++// Save Map on the Generate Map screen writes the map's seed and settings (SAVExxxx.SED). Load Map (0x6C2) reads them,
++// fills the screen's lists with them (0x596E50) and posts the Generate button's command (0x620), which makes the same
++// map again from its seed. But each list the game fills reports a change, as if the player had picked something, and the
++// screen answers by reading all its lists (0x596C70): the ones not filled yet differ from the settings, which rolls a
++// new seed. So every Load gave another map. From the load to its Generate the screen isn't read: the settings are the
++// loaded ones. 0x596963 = "mov byte [0x82B030], 0" (7 bytes, a map was loaded); 0x596C70 = the read, "push ecx; push
++// ebx; mov ebx, [0x7E14A8]" (8 bytes, thiscall, one argument; skipped through the bare "ret 4" at 0x40D250); 0x596440 =
++// "push ebp; mov ecx, offset settings" (6 bytes), Generate's own call of it, which ends at 0x59644B.
++// Test log: UI_RandomMapLoad_ReadsSkipped_<how many reads came before the Generate>.
++namespace
++{
++	bool RandomMapLoaded = false;
++	int RandomMapReads = 0;
++}
++
++DEFINE_HOOK(0x596963, QoL_RandomMapLoad_Loaded, 0x7)
++{
++	RandomMapLoaded = true;
++	RandomMapReads = 0;
++	return 0;
++}
++
++DEFINE_HOOK(0x596C70, QoL_RandomMapLoad_NoRead, 0x8)
++{
++	enum { Ret4 = 0x40D250 };
++
++	if (!RandomMapLoaded)
++		return 0;
++
++	++RandomMapReads;
++	return Ret4;
++}
++
++DEFINE_HOOK(0x596440, QoL_RandomMapLoad_Generate, 0x6)
++{
++	enum { SettingsRead = 0x59644B };
++
++	if (!RandomMapLoaded)
++		return 0;
++
++	RandomMapLoaded = false;
++	char line[48];
++	sprintf_s(line, "UI_RandomMapLoad_ReadsSkipped_%d", RandomMapReads);
++	QoL::TestLog(line);
++	return SettingsRead;
++}
 diff --git a/src/QoL/SmoothScroll.cpp b/src/QoL/SmoothScroll.cpp
 new file mode 100644
-index 0000000..8aaba60
+index 0000000..86079ca
 --- /dev/null
 +++ b/src/QoL/SmoothScroll.cpp
-@@ -0,0 +1,777 @@
+@@ -0,0 +1,862 @@
 +// YR QoL: smooth scrolling.
 +//
 +// YR moves the camera once per logic frame (26 px per frame at our 3x ScrollMultiplier) and draws once per logic
@@ -33916,6 +35300,10 @@ index 0000000..8aaba60
 +//
 +// Electric bolts, beams and line trails age by one step each time they are drawn. An extra render must not count, or
 +// they would be gone sooner: EffectAge puts their age back.
++//
++// The health bar and pips of the object under the mouse: the game marks that object when it reads the mouse, draws,
++// and the logic clears the mark again. Our renders come after the logic, so without help they show it without its bar,
++// and the bar flickers. HoverKept marks what the last real render had marked, for the length of one extra render.
 +#include "QoL.h"
 +
 +#include <Helpers/Macro.h>
@@ -34142,6 +35530,80 @@ index 0000000..8aaba60
 +		}
 +	};
 +
++	// --- The object under the mouse ---
++
++	struct HoveredAt { TechnoClass* Object; DWORD ID; };
++	std::vector<HoveredAt> LastHovered;   // marked at the last real render (one, seldom more)
++	TechnoClass* HoverBarDrawn = nullptr; // test log: the last object whose hover bar was drawn
++
++	void RememberHover()
++	{
++		LastHovered.clear();
++
++		for (auto const pTechno : TechnoClass::Array)
++		{
++			if (pTechno && pTechno->IsMouseHovering)
++				LastHovered.push_back({ pTechno, pTechno->UniqueID });
++		}
++	}
++
++	// For the length of one extra render: the object under the mouse is marked as it was in the last real one.
++	struct HoverKept
++	{
++		std::vector<TechnoClass*> Marked;    // by us: the mark goes again
++		std::vector<TechnoClass*> Expected;  // test log: these must get their bar
++
++		HoverKept()
++		{
++			// Test switch YRQOL_TEST_HOVERKEEP=0 (unset in every player's game): as it was without this.
++			static bool const off = []
++			{
++				char buf[8] {};
++				return GetEnvironmentVariableA("YRQOL_TEST_HOVERKEEP", buf, sizeof buf) && buf[0] == '0';
++			}();
++
++			if (LastHovered.empty())
++				return;
++
++			HoverBarDrawn = nullptr;
++
++			// Only what is still in the game's own list: the logic may have deleted it.
++			for (auto const pTechno : TechnoClass::Array)
++			{
++				for (auto const& [pHovered, id] : LastHovered)
++				{
++					if (pTechno != pHovered || pTechno->UniqueID != id || !pTechno->IsAlive || pTechno->InLimbo)
++						continue;
++
++					if (!pTechno->IsSelected)
++						Expected.push_back(pTechno);
++
++					if (!off && !pTechno->IsMouseHovering)
++					{
++						pTechno->IsMouseHovering = true;
++						Marked.push_back(pTechno);
++					}
++				}
++			}
++		}
++
++		~HoverKept()
++		{
++			for (auto const pTechno : Marked)
++				pTechno->IsMouseHovering = false;
++
++			if (Expected.size() != 1 || !QoL::TestLogOn())
++				return;
++
++			bool const building = Expected[0]->WhatAmI() == AbstractType::Building;
++
++			if (HoverBarDrawn == Expected[0])
++				QoL::TestLogQuiet(building ? "UI_HoverBar_Kept_Building" : "UI_HoverBar_Kept_Unit");
++			else
++				QoL::TestLogQuiet(building ? "UI_HoverBar_Lost_Building" : "UI_HoverBar_Lost_Unit");
++		}
++	};
++
 +	// For the length of one extra render: bolts, beams and trails don't age, and none of them ends.
 +	struct EffectAge
 +	{
@@ -34210,6 +35672,11 @@ index 0000000..8aaba60
 +	};
 +}
 +
++void QoL::HoverBarShown(TechnoClass* pTechno)
++{
++	HoverBarDrawn = pTechno;
++}
++
 +// GScreenClass::Render: remember where and when the game itself last drew the camera.
 +DEFINE_HOOK(0x4F4480, QoL_SmoothScroll_Render, 0x8)
 +{
@@ -34269,6 +35736,7 @@ index 0000000..8aaba60
 +	}
 +
 +	RememberUnits();
++	RememberHover();
 +	return 0;
 +}
 +
@@ -34622,6 +36090,7 @@ index 0000000..8aaba60
 +		InSmoothRender = true;
 +		{
 +			UnitsOnTheWay const units(i, steps);
++			HoverKept const hover;
 +			EffectAge const effects;
 +			GScreenClass::Instance.Render();
 +		}
@@ -34652,6 +36121,744 @@ index 0000000..8aaba60
 +	}
 +
 +	return 0;
++}
+diff --git a/src/QoL/TeamPing.cpp b/src/QoL/TeamPing.cpp
+new file mode 100644
+index 0000000..cb8a517
+--- /dev/null
++++ b/src/QoL/TeamPing.cpp
+@@ -0,0 +1,732 @@
++// YR QoL: team pings. Built on the game's own beacon: B (the game's PlaceBeacon command)
++// arms a ping, and the beacon the next click places is a ping: it goes away by itself after 12 s. The game's long
++// beacon (with text, until deleted) moves to "Place Lasting Beacon" (default Shift+B); the command bar's Beacon
++// button still places it.
++//
++// How:
++//   - The B key reaches the game's PlaceBeacon command (0x5370A0, Ext/Beacon/Hooks.cpp calls TeamPingKey). The
++//     command bar button calls the beacon mode toggle directly, so it never passes there and stays lasting.
++//   - Once a frame (after LogicClass::Update, 0x55DCA3) the beacon mode is watched: when it turns on within 0.5 s of
++//     a B press, it is ping mode, and the player's three beacon slots are noted; when it turns off, a slot holding a
++//     new beacon is the ping.
++//   - At 12 s the ping is selected alone and deleted with DeleteBeacon(-1, -1): only that path sends the game's own
++//     delete packet (0x21), so team mates' copies go too (as Phobos's AutoRemoveEarliestBeacon does). Beacons travel
++//     as global packets outside the order stream: nothing here can desync a match.
++//   - At most 3 pings in 10 s: B past that prints "Too many pings" and the mode it turns on is left at once.
++//   - A player has 3 beacon slots, and with all 3 in use the game's beacon mode doesn't open. B then deletes the
++//     player's oldest ping first (with its packet), so the new ping takes its place. Lasting beacons are left alone:
++//     with 3 of them, B does nothing, as before.
++//   - Entering the beacon mode drops the unit selection (SetPlaceBeaconMode 0x4AC960 calls UnselectAll 0x48DC90). B
++//     notes the selection first; when the ping's mode ends (placed, cancelled or refused) the noted objects that are
++//     still there are selected again, once the left button is up and 0.2 s have passed, so the placing click can't
++//     also give them an order. The lasting beacon keeps the game's behaviour.
++//   - A beacon (a ping or a lasting one) can be placed by a click on the minimap: the radar's click handler finds no
++//     action for an empty cell and only moves the camera; in the beacon mode it is given the game's place-beacon
++//     action (0x3C), so the release takes the battlefield's path (DisplayClass's left release, 0x4AB9B0).
++//   - A ping skips the game's two help lines ("Select a beacon and hit 'delete' / 'enter'..."): a ping has no text
++//     and goes by itself. EVA's "Beacon placed" and the sound stay.
++//
++//   - Only team mates and observers are sent the game's beacon packets (place 0x20, delete 0x21, text 0x22), pings
++//     and lasting beacons alike. The game sent them to every player and only the receiving PC hid an enemy's, so a
++//     modified game could show them. Three hooks in the send loops (index of the session's player list in ESI) skip
++//     the rest: a player whose house is not allied both ways and is not the observer. A player the list can't name
++//     (no house) still gets them, as before.
++//   - The observer sees every team's beacons (pings and lasting ones): flag, radar dot, text, EVA "Beacon detected"
++//     and the radar pulse (SeenHere, below).
++//   - The receiving PC keeps its own limits, whatever the sender's game does (a packet can't tell a ping from a
++//     lasting beacon, so both count): of one player's beacons only 3 in 10 s get the radar pulse and EVA "Beacon
++//     detected"; the rest are still placed (the beacon table stays the same on every PC, so the sender's later
++//     delete finds them) but arrive silently. EVA "Beacon detected" plays at most once per player every 5 s.
++//   - A received beacon packet goes on only when its house is its sender's own and its slot is 0-2 (BeaconPacketOk):
++//     a forged one could write outside the game's beacon table or act in another player's name.
++//
++// Test log: UI_Beacon_Refused_<Place|Delete|Text>_<house>_<slot>, UI_Ping_Placed_<slot>, UI_Ping_Expired_<slot>, UI_Ping_Limited, UI_Beacon_Lasting_<slot>,
++// UI_Ping_HelpSkipped, UI_Beacon_<Place|Delete|Text>_<Sent|NotSent>_<house>, UI_Beacon_ObserverSees_<house>,
++// UI_Ping_Heard_<house>, UI_Ping_ArrivedQuiet_<house>, UI_Ping_SoundSpaced_<house>, UI_Ping_SelectionBack_<count>,
++// UI_Ping_Replaced_<slot>, UI_Ping_RadarClick.
++//
++// QoL Settings (RA2MD [QoL]):
++//   - TeamPings off: B is the game's own beacon key again (a lasting beacon, the selection dropped as in the
++//     original); nothing is armed (UI_Ping_Off). Other players' beacons still arrive: the beacon table stays the same
++//     on every PC.
++//   - PingSounds off: other players' beacons arrive without EVA "Beacon detected" (UI_Ping_Muted_<house>); the radar
++//     pulse stays. The player's own "Beacon placed" stays.
++// Muting one team mate: dropped, the limits above are enough.
++#include "QoL.h"
++
++#include <BeaconManagerClass.h>
++#include <HouseClass.h>
++#include <MapClass.h>
++#include <DisplayClass.h>
++#include <MessageListClass.h>
++#include <SessionClass.h>
++#include <TechnoClass.h>
++#include <Unsorted.h>
++
++#include <Ext/Rules/Body.h>
++#include <Helpers/Macro.h>
++#include <Utilities/GeneralUtils.h>
++#include <Utilities/Debug.h>
++#include <Commands/Commands.h>
++
++#include <cstdio>
++#include <deque>
++#include <vector>
++
++namespace
++{
++	constexpr ULONGLONG PingLifeMs = 12000;
++	constexpr ULONGLONG LimitWindowMs = 10000;
++	constexpr size_t LimitCount = 3;
++	constexpr ULONGLONG KeyFreshMs = 500;
++	constexpr ULONGLONG SoundGapMs = 5000;
++
++	ULONGLONG KeyTick = 0;          // when B last reached the PlaceBeacon command (0 = not since)
++	bool KeyRefused = false;        // that press was over the limit
++	bool WasMode = false;           // the beacon mode was on at the last frame
++	bool PingMode = false;          // this beacon mode is a ping
++	BeaconClass* Before[3] = {};    // the player's beacon slots when the mode turned on
++	int LastFrame = 0;
++
++	struct Ping
++	{
++		int Slot;
++		BeaconClass* Beacon;
++		CoordStruct Coord;
++		ULONGLONG Until;
++	};
++
++	std::vector<Ping> Pings;        // this player's pings still on the map
++	std::deque<ULONGLONG> Sent;     // when they were placed (the last 10 s)
++	std::vector<TechnoClass*> Kept; // the selection when B was pressed (checked against TechnoClass::Array before use)
++	ULONGLONG BackAt = 0;           // when to select Kept again (0 = not waiting)
++
++	// The receiving side, per sending house (the beacon table's 8 rows).
++	std::deque<ULONGLONG> Arrived[8];   // other players' beacons that got the pulse (the last 10 s)
++	ULONGLONG Heard[8] = {};            // when EVA "Beacon detected" last played for that house (0 = not yet)
++
++	int PlayerHouse()
++	{
++		auto const pPlayer = HouseClass::CurrentPlayer;
++		if (!pPlayer || pPlayer->ArrayIndex < 0 || pPlayer->ArrayIndex >= 8)
++			return -1;
++		return pPlayer->ArrayIndex;
++	}
++
++	void Log(const char* what, int slot = -1)
++	{
++		if (!QoL::TestLogOn())
++			return;
++		char line[64];
++		if (slot >= 0)
++			sprintf_s(line, "UI_%s_%d", what, slot);
++		else
++			sprintf_s(line, "UI_%s", what);
++		QoL::TestLog(line);
++	}
++
++	// Whether the game's beacon packet goes to player `index` of the session's list (NodeNameType::Array, the game's
++	// Session.Players: Items 0xA8DA78, Count 0xA8DA84, the loops' own reads). Team mates (allied both ways, as the
++	// receiving PC's own check) and the observer: yes. Anyone else: no.
++	bool BeaconGoesTo(int index, const char* what)
++	{
++		auto const& players = NodeNameType::Array;
++		auto const me = HouseClass::CurrentPlayer;
++		if (index < 0 || index >= players.Count || !me)
++			return true;
++
++		auto const node = players.Items[index];
++		if (!node)
++			return true;
++
++		const int idx = node->HouseIndex;
++		HouseClass* const house = idx >= 0 && idx < HouseClass::Array.Count ? HouseClass::Array.Items[idx] : nullptr;
++
++		bool send = true;
++		if (house && node->SpectatorFlag != 0xFFFFFFFF && !house->IsObserver() && !house->IsInitiallyObserver())
++			send = me->IsAlliedWith(house) && house->IsAlliedWith(me);
++
++		if (QoL::TestLogOn())
++		{
++			char line[64];
++			sprintf_s(line, "UI_Beacon_%s_%s_%d", what, send ? "Sent" : "NotSent", house ? idx : -1);
++			QoL::TestLog(line);
++		}
++
++		return send;
++	}
++
++	void LogHouse(const char* what, int house)
++	{
++		if (!QoL::TestLogOn())
++			return;
++		char line[64];
++		sprintf_s(line, "UI_Ping_%s_%d", what, house);
++		QoL::TestLog(line);
++	}
++
++	// Another player's beacon arrived and is seen here: does it get the radar pulse (and EVA)? No once 3 of that
++	// player's beacons got it in the last 10 s.
++	bool ArrivalGetsPulse(int house)
++	{
++		if (house < 0 || house >= 8)
++			return true;
++
++		const ULONGLONG now = GetTickCount64();
++		auto& arrived = Arrived[house];
++		while (!arrived.empty() && now - arrived.front() >= LimitWindowMs)
++			arrived.pop_front();
++
++		if (arrived.size() >= LimitCount)
++		{
++			LogHouse("ArrivedQuiet", house);
++			return false;
++		}
++
++		arrived.push_back(now);
++		return true;
++	}
++
++	// EVA "Beacon detected" for that player's beacon: at most once every 5 s, and never with Ping sounds off.
++	bool ArrivalGetsSound(int house)
++	{
++		if (!QoL::Settings::PingSounds)
++		{
++			LogHouse("Muted", house);
++			return false;
++		}
++		if (house < 0 || house >= 8)
++			return true;
++
++		const ULONGLONG now = GetTickCount64();
++		if (Heard[house] && now - Heard[house] < SoundGapMs)
++		{
++			LogHouse("SoundSpaced", house);
++			return false;
++		}
++
++		Heard[house] = now;
++		LogHouse("Heard", house);
++		return true;
++	}
++
++	void KeepSelection()
++	{
++		Kept.clear();
++		for (auto const pObject : ObjectClass::CurrentObjects)
++			if (pObject && (pObject->AbstractFlags & AbstractFlags::Techno) != AbstractFlags::None)
++				Kept.push_back(static_cast<TechnoClass*>(pObject));
++	}
++
++	// Selects again what B found selected, of it what is still there and the player's.
++	void SelectionBack()
++	{
++		if (Kept.empty())
++			return;
++
++		int back = 0;
++		for (auto const pTechno : Kept)
++		{
++			if (TechnoClass::Array.FindItemIndex(pTechno) < 0 || !pTechno->IsAlive || pTechno->InLimbo
++				|| pTechno->IsSelected || pTechno->Owner != HouseClass::CurrentPlayer)
++				continue;
++			if (pTechno->Select())
++				++back;
++		}
++		Kept.clear();
++
++		Log("Ping_SelectionBack", back);
++	}
++
++	void PruneSent(ULONGLONG now)
++	{
++		while (!Sent.empty() && now - Sent.front() >= LimitWindowMs)
++			Sent.pop_front();
++	}
++
++	// Deletes one of the player's beacons the way the game deletes a selected one, so the delete packet goes out.
++	// The other beacons' selection is put back as it was.
++	void DeleteWithPacket(BeaconClass* pBeacon)
++	{
++		auto& manager = BeaconManagerClass::Instance;
++		byte saved[8][3] = {};
++
++		for (int h = 0; h < 8; ++h)
++			for (int s = 0; s < 3; ++s)
++				if (auto const b = manager.Beacons[h][s])
++				{
++					saved[h][s] = b->Bitfield & 2;
++					b->Bitfield &= ~2;
++				}
++
++		pBeacon->Bitfield |= 2;
++		manager.DeleteBeacon(-1, -1);
++
++		for (int h = 0; h < 8; ++h)
++			for (int s = 0; s < 3; ++s)
++				if (auto const b = manager.Beacons[h][s])
++					b->Bitfield |= saved[h][s];
++	}
++
++	void Frame()
++	{
++		const int frame = Unsorted::CurrentFrame;
++		if (frame < LastFrame)
++		{
++			// a new match (or a load): the pings of the game before are gone with it
++			Pings.clear();
++			Sent.clear();
++			Kept.clear();
++			BackAt = 0;
++			for (int h = 0; h < 8; ++h)
++			{
++				Arrived[h].clear();
++				Heard[h] = 0;
++			}
++			PingMode = false;
++			WasMode = false;
++		}
++		LastFrame = frame;
++
++		const int house = PlayerHouse();
++		if (house < 0)
++			return;
++
++		auto& manager = BeaconManagerClass::Instance;
++		const ULONGLONG now = GetTickCount64();
++		const bool mode = DisplayClass::Instance.PlaceBeaconMode;
++
++		if (mode && !WasMode)
++		{
++			PingMode = KeyTick && now - KeyTick <= KeyFreshMs;
++			if (!PingMode)
++				Kept.clear();
++
++			if (PingMode && KeyRefused)
++			{
++				MapClass::Instance.SetPlaceBeaconMode(0);
++				PingMode = false;
++				BackAt = now + 200;
++			}
++			else if (PingMode)
++			{
++				for (int s = 0; s < 3; ++s)
++					Before[s] = manager.Beacons[house][s];
++			}
++		}
++		else if (!mode && WasMode)
++		{
++			for (int s = 0; s < 3; ++s)
++			{
++				auto const b = manager.Beacons[house][s];
++				if (!b || (PingMode && b == Before[s]))
++					continue;
++
++				if (PingMode)
++				{
++					Pings.push_back({ s, b, b->Coord, now + PingLifeMs });
++					Sent.push_back(now);
++					Log("Ping_Placed", s);
++				}
++				else if (QoL::TestLogOn())
++				{
++					// a lasting beacon: logged once, when it is the newest in its slot
++					static BeaconClass* lastLogged[3] = {};
++					if (lastLogged[s] != b)
++					{
++						lastLogged[s] = b;
++						Log("Beacon_Lasting", s);
++					}
++				}
++			}
++			if (PingMode)
++				BackAt = now + 200;
++			PingMode = false;
++		}
++
++		if (BackAt && now >= BackAt && !DisplayClass::Instance.PlaceBeaconMode && !(GetAsyncKeyState(VK_LBUTTON) & 0x8000))
++		{
++			BackAt = 0;
++			SelectionBack();
++		}
++
++		WasMode = DisplayClass::Instance.PlaceBeaconMode;
++		if (KeyTick && now - KeyTick > KeyFreshMs)
++		{
++			KeyTick = 0;
++			KeyRefused = false;
++		}
++
++		for (size_t i = 0; i < Pings.size();)
++		{
++			auto const& p = Pings[i];
++			auto const b = manager.Beacons[house][p.Slot];
++
++			if (b != p.Beacon || b->Coord != p.Coord)
++			{
++				// deleted by the player, or replaced
++				Pings.erase(Pings.begin() + i);
++				continue;
++			}
++
++			if (now >= p.Until)
++			{
++				const int slot = p.Slot;
++				Pings.erase(Pings.begin() + i);
++				DeleteWithPacket(b);
++				Log("Ping_Expired", slot);
++				continue;
++			}
++
++			++i;
++		}
++	}
++
++	// All 3 of the player's slots in use: the oldest ping goes, so B can open the beacon mode.
++	void FreeSlotForPing()
++	{
++		const int house = PlayerHouse();
++		if (house < 0 || Pings.empty())
++			return;
++
++		auto& manager = BeaconManagerClass::Instance;
++		for (int s = 0; s < 3; ++s)
++			if (!manager.Beacons[house][s])
++				return;
++
++		const Ping oldest = Pings.front();
++		Pings.erase(Pings.begin());
++
++		auto const b = manager.Beacons[house][oldest.Slot];
++		if (b != oldest.Beacon || b->Coord != oldest.Coord)
++			return;   // no longer the ping (the frame check drops it the same way)
++
++		DeleteWithPacket(b);
++		Log("Ping_Replaced", oldest.Slot);
++	}
++
++	class LastingBeaconCommandClass : public CommandClass
++	{
++	public:
++		virtual const char* GetName() const override { return "Place Lasting Beacon"; }
++
++		virtual const wchar_t* GetUIName() const override
++		{
++			return GeneralUtils::LoadStringUnlessMissing("TXT_PLACE_LASTING_BEACON", L"Place Lasting Beacon");
++		}
++
++		virtual const wchar_t* GetUICategory() const override { return CATEGORY_INTERFACE; }
++
++		virtual const wchar_t* GetUIDescription() const override
++		{
++			return GeneralUtils::LoadStringUnlessMissing("TXT_PLACE_LASTING_BEACON_DESC",
++				L"Place a beacon that stays until you delete it (B places a team ping that goes after 12 seconds).");
++		}
++
++		virtual void Execute(WWKey eInput) const override
++		{
++			KeyTick = 0;
++			KeyRefused = false;
++
++			if (SessionClass::Instance.MultiplayerObserver)
++				return;
++			if (SessionClass::IsSingleplayer() && !RulesExt::Global()->AllowBeaconHotKeyInSinglePlayer)
++				return;
++
++			MapClass::Instance.SetPlaceBeaconMode(-1);
++		}
++	};
++}
++
++// B reached the game's PlaceBeacon command.
++void QoL::TeamPingKey()
++{
++	if (!QoL::Settings::TeamPings)
++	{
++		// Team pings off: the game's own beacon, as before the mod.
++		KeyTick = 0;
++		KeyRefused = false;
++		Log("Ping_Off");
++		return;
++	}
++
++	const ULONGLONG now = GetTickCount64();
++	PruneSent(now);
++	KeyTick = now;
++	KeyRefused = Sent.size() >= LimitCount;
++
++	// B in the mode leaves it: the selection noted when it was entered stays noted. So does one still waiting to come
++	// back from the ping before (the selection is empty until then).
++	if (!DisplayClass::Instance.PlaceBeaconMode && !BackAt)
++		KeepSelection();
++	BackAt = 0;
++
++	// Leaving the mode (B again) is never refused.
++	if (!KeyRefused && !DisplayClass::Instance.PlaceBeaconMode)
++		FreeSlotForPing();
++
++	if (KeyRefused && !DisplayClass::Instance.PlaceBeaconMode)
++	{
++		MessageListClass::Instance.PrintMessage(QoL::Tr(L"Too many pings: wait a moment."), 150, -1, true);
++		Log("Ping_Limited");
++	}
++	else
++	{
++		KeyRefused = false;
++	}
++}
++
++void QoL::RegisterTeamPing()
++{
++	MakeCommand<LastingBeaconCommandClass>();
++}
++
++// MainLoop, just after LogicClass::Update (as PerfDiag, NetRejoin, EvaLog).
++DEFINE_HOOK(0x55DCA3, QoL_TeamPing_Frame, 0x5)
++{
++	Frame();
++	return 0;
++}
++
++// The game's three beacon send loops: `for (p = 1; p < Session.Players.Count; p++) { DebugString; Send_Global_Message }`
++// with p in ESI. Each hook sits on the loop's first instruction (mov reg,[0xA8DA78], 6 bytes) and, for a player who
++// isn't sent the packet, jumps to the loop's own `mov eax,[0xA8DA84]; inc esi` (the next player).
++// PlaceBeacon 0x430BA0: the place packet (0x20).
++DEFINE_HOOK(0x430E0C, QoL_TeamPing_PlaceTo, 0x6)
++{
++	GET(int, index, ESI);
++	return BeaconGoesTo(index, "Place") ? 0 : 0x430E46;
++}
++
++// DeleteBeacon 0x4311C0: the delete packet (0x21).
++DEFINE_HOOK(0x4313B3, QoL_TeamPing_DeleteTo, 0x6)
++{
++	GET(int, index, ESI);
++	return BeaconGoesTo(index, "Delete") ? 0 : 0x4313EE;
++}
++
++// The beacon's text (0x22), after the player typed it.
++DEFINE_HOOK(0x4315F9, QoL_TeamPing_TextTo, 0x6)
++{
++	GET(int, index, ESI);
++	return BeaconGoesTo(index, "Text") ? 0 : 0x431637;
++}
++
++// The receiving side of the three beacon packets. The main loop's global
++// packet switch (0x48D798 place 0x20, 0x48D7D5 delete 0x21, 0x48D7F4 text 0x22; packet at 0xA8D638) passed the
++// packet's house and slot straight to PlaceBeacon / DeleteBeacon / EditBeaconMessage, which index the [8][3] beacon
++// table with them. A forged packet could write outside it, run the receiver's own-beacon path (its own house), or place
++// and delete beacons in another player's name. Now a packet goes on only when its house is its sender's own (the
++// session player whose address is the packet's, IPXAddressClass::operator== 0x53EE70 as the game's NET_SIGN_OFF case
++// compares them; the local player, index 0, never counts) and its slot is 0-2. Refusals log
++// UI_Beacon_Refused_<Place|Delete|Text>_<house>_<slot> and a debug line. Each hook sits on its case's first
++// instruction (movsx, 7 bytes): a yes runs the case as it was, a no jumps to the switch's end, as the case itself does.
++namespace
++{
++	// The house of the player who sent the global packet now in the receive buffer, or -1.
++	int SenderHouse()
++	{
++		using Equal_t = bool(__fastcall*)(const void*, void*, const void*);
++		auto const equal = reinterpret_cast<Equal_t>(0x53EE70);
++		auto const& players = NodeNameType::Array;
++		const void* const from = &SessionClass::GlobalReceiveAddress;
++
++		for (int i = 1; i < players.Count; i++)
++		{
++			auto const node = players.Items[i];
++			if (node && equal(&node->Address, nullptr, from))
++				return node->HouseIndex;
++		}
++		return -1;
++	}
++
++	bool BeaconPacketOk(const char* what, int house, int slot)
++	{
++		const int sender = SenderHouse();
++		const int me = PlayerHouse();
++		const bool ok = house >= 0 && house < 8 && house < HouseClass::Array.Count && slot >= 0 && slot < 3
++			&& house == sender && house != me;
++		if (ok)
++		{
++			if (QoL::TestLogOn())
++			{
++				char line[48];
++				sprintf_s(line, "UI_Beacon_In_%s_%d", what, house);
++				QoL::TestLog(line);
++			}
++			return true;
++		}
++
++		Debug::Log("[QoL] beacon packet (%s) refused: house %d slot %d, sender's house %d\n", what, house, slot, sender);
++		if (QoL::TestLogOn())
++		{
++			char line[64];
++			sprintf_s(line, "UI_Beacon_Refused_%s_%d_%d", what, house, slot);
++			QoL::TestLog(line);
++		}
++		return false;
++	}
++
++	constexpr DWORD BeaconCaseDone = 0x48DAD3;   // the switch's common end (each case's own `jmp`)
++	char const& PacketByte(int offset) { return (&SessionClass::GlobalReceivePacket)[offset]; }
++}
++
++// Place (0x20): slot at +0x3B, house at +0x3C (movsx esi,byte [0xA8D673]).
++DEFINE_HOOK(0x48D798, QoL_TeamPing_PlaceIn, 0x7)
++{
++	return BeaconPacketOk("Place", PacketByte(0x3C), PacketByte(0x3B)) ? 0 : BeaconCaseDone;
++}
++
++// Delete (0x21): the same two bytes (movsx ecx,byte [0xA8D673]).
++DEFINE_HOOK(0x48D7D5, QoL_TeamPing_DeleteIn, 0x7)
++{
++	return BeaconPacketOk("Delete", PacketByte(0x3C), PacketByte(0x3B)) ? 0 : BeaconCaseDone;
++}
++
++// Text (0x22): slot at +0x2F, house at +0x30, the text from +0x31 (movsx eax,byte [0xA8D667]).
++DEFINE_HOOK(0x48D7F4, QoL_TeamPing_TextIn, 0x7)
++{
++	return BeaconPacketOk("Text", PacketByte(0x30), PacketByte(0x2F)) ? 0 : BeaconCaseDone;
++}
++
++// Observers see every team's beacons. The game's rule (BeaconClass::VisibleToPlayer 0x4308B0, and five inline copies
++// of it) shows a beacon only when its house and the player are allied both ways; the observer is allied with nobody.
++// SeenHere is that rule plus the observer; each hook redoes the whole check and returns where the copy's yes / no
++// branch goes, so no displaced jump is ever run.
++namespace
++{
++	bool SeenHere(const BeaconClass* pBeacon)
++	{
++		auto const me = HouseClass::CurrentPlayer;
++		if (!pBeacon || !(pBeacon->Bitfield & 1) || !me)
++			return false;
++
++		const int idx = pBeacon->HouseID;
++		if (idx < 0 || idx >= HouseClass::Array.Count)
++			return false;
++
++		auto const house = HouseClass::Array.Items[idx];
++		if (!house || house->Defeated)
++			return false;
++
++		if (me->IsObserver())
++		{
++			if (QoL::TestLogOn() && house != me && !(me->IsAlliedWith(house) && house->IsAlliedWith(me)))
++			{
++				static int logged = -1;
++				if (logged != idx)
++				{
++					logged = idx;
++					char line[48];
++					sprintf_s(line, "UI_Beacon_ObserverSees_%d", idx);
++					QoL::TestLog(line);
++				}
++			}
++			return true;
++		}
++
++		return me->IsAlliedWith(house) && house->IsAlliedWith(me);
++	}
++}
++
++// VisibleToPlayer itself, at its first bytes (push esi; mov esi,ecx; test byte [esi+0Ch],1): the answer in AL, then
++// its own `ret` (0x430909; nothing pushed yet).
++DEFINE_HOOK(0x4308B0, QoL_TeamPing_VisibleToPlayer, 0x7)
++{
++	GET(BeaconClass*, pBeacon, ECX);
++	R->AL(SeenHere(pBeacon));
++	return 0x430909;
++}
++
++// BeaconManagerClass::Draw 0x430AC0: the flag on the battlefield (beacon in ESI).
++DEFINE_HOOK(0x430AF2, QoL_TeamPing_DrawSeen, 0x6)
++{
++	GET(BeaconClass*, pBeacon, ESI);
++	return SeenHere(pBeacon) ? 0x430B45 : 0x430B69;
++}
++
++// PlaceBeacon 0x430BA0, another player's beacon arrived: a visible one makes the radar event (the pulse) and EVA
++// "Beacon detected" (beacon in ESI), unless that player is over the receiving limit (the beacon itself is placed).
++DEFINE_HOOK(0x430E87, QoL_TeamPing_ArrivedSeen, 0xA)
++{
++	GET(BeaconClass*, pBeacon, ESI);
++	if (!SeenHere(pBeacon))
++		return 0x430F20;
++	return ArrivalGetsPulse(pBeacon->HouseID) ? 0x430ED8 : 0x430F20;
++}
++
++// The same, after the radar event was made: EVA "Beacon detected" (0x430F11 push -1; or edx,-1; then VoxClass::Play
++// 0x752700), at most once per player every 5 s. The function's own exit is 0x430F20.
++DEFINE_HOOK(0x430F11, QoL_TeamPing_ArrivedSound, 0x5)
++{
++	GET(BeaconClass*, pBeacon, ESI);
++	return pBeacon && !ArrivalGetsSound(pBeacon->HouseID) ? 0x430F20 : 0;
++}
++
++// DeleteBeacon 0x4311C0: a visible beacon's dot is cleared from the radar (beacon in ESI).
++DEFINE_HOOK(0x431269, QoL_TeamPing_DeleteSeen, 0x6)
++{
++	GET(BeaconClass*, pBeacon, ESI);
++	return SeenHere(pBeacon) ? 0x4312B0 : 0x4312EB;
++}
++
++// EditBeaconMessage 0x431450: another player's text is shown (beacon in EBP).
++DEFINE_HOOK(0x43165F, QoL_TeamPing_TextSeen, 0xA)
++{
++	GET(BeaconClass*, pBeacon, EBP);
++	return SeenHere(pBeacon) ? 0x4316AA : 0x4316EA;
++}
++
++// BeaconManagerClass::DrawRadar 0x431700: the loop that draws every beacon's radar dot (beacon in ESI).
++DEFINE_HOOK(0x43174B, QoL_TeamPing_RadarSeen, 0x6)
++{
++	GET(BeaconClass*, pBeacon, ESI);
++	return SeenHere(pBeacon) ? 0x43179E : 0x4317C4;
++}
++
++// BeaconManagerClass::PlaceBeacon, the player's own beacon in a network game (EBX = the player's house), right before
++// the two help lines (0x430CF9 mov edx,[ecx+16054h]; the lines end at 0x430D6E, EVA "Beacon placed" next).
++// During a ping click the beacon mode is still on (the game leaves it after PlaceBeacon returns).
++DEFINE_HOOK(0x430CF9, QoL_TeamPing_SkipHelpLines, 0x6)
++{
++	if (PingMode && DisplayClass::Instance.PlaceBeaconMode)
++	{
++		Log("Ping_HelpSkipped");
++		return 0x430D6E;
++	}
++
++	return 0;
++}
++
++// RadarClass::Action 0x6539D0, a click on the minimap. With nothing selected (as always in the beacon mode, which drops
++// the selection) `cmp [CurrentObjects.Count],ebp` at 0x653B91 (6 bytes) leads to the camera move; in the beacon mode it
++// goes on with the place-beacon action and no object ([esp+1Ch]), as the action table's "not allowed" branch
++// 0x653CBA sets it (that address is QoL.cpp's attack-move hook, so this returns past it, to 0x653CC0).
++DEFINE_HOOK(0x653B91, QoL_TeamPing_RadarClickEmpty, 0x6)
++{
++	if (!DisplayClass::Instance.PlaceBeaconMode)
++		return 0;
++
++	R->ESI(0x3C);
++	R->Stack<DWORD>(0x1C, 0);
++	return 0x653CC0;
++}
++
++// Then (and with a selection) the action for the clicked cell is in ESI (0 = none, EBP is 0),
++// and `cmp esi,ebp; je 0x653D62` (8 bytes) sends "none" to the camera move. In the beacon mode the click places the
++// beacon instead: action 0x3C (PlaceBeacon), which 0x653CDF passes to the left release with the clicked cell.
++DEFINE_HOOK(0x653CD7, QoL_TeamPing_RadarClick, 0x8)
++{
++	GET(int, action, ESI);
++	GET_STACK(BYTE, flags, 0x58);   // the click's flags, as 0x653CDF reads them (4 = left release)
++
++	if (DisplayClass::Instance.PlaceBeaconMode)
++	{
++		if (flags & 4)
++			Log("Ping_RadarClick");
++		R->ESI(0x3C);
++		return 0x653CDF;
++	}
++
++	return action != static_cast<int>(R->EBP()) ? 0x653CDF : 0x653D62;
 +}
 diff --git a/src/QoL/TestSuperweapons.cpp b/src/QoL/TestSuperweapons.cpp
 new file mode 100644

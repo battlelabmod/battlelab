@@ -78,7 +78,7 @@ $bat = Join-Path $Obj 'build.cmd'
 @echo off
 call "$vcvars" x86 >nul || exit /b 1
 rc /nologo /fo"$Obj\icon.res" "$rc" || exit /b 1
-cl /nologo /O2 /MT /W3 /utf-8 /DUNICODE /D_UNICODE $keyDef /DYRQOL_VERSION=\"$version\" /I"$Obj" /Fo"$Obj\\" /Fe"$Out\Battle Lab.exe" "$Src" "$Obj\icon.res" /link /NOLOGO /SUBSYSTEM:WINDOWS /DEPENDENTLOADFLAG:0x800 user32.lib gdi32.lib shell32.lib msimg32.lib winhttp.lib bcrypt.lib advapi32.lib || exit /b 1
+cl /nologo /O2 /MT /W3 /utf-8 /DUNICODE /D_UNICODE $keyDef /DYRQOL_VERSION=\"$version\" /I"$Obj" /Fo"$Obj\\" /Fe"$Out\Battle Lab.exe" "$Src" "$Obj\icon.res" /link /NOLOGO /SUBSYSTEM:WINDOWS /DEPENDENTLOADFLAG:0x800 user32.lib gdi32.lib shell32.lib comdlg32.lib msimg32.lib winhttp.lib bcrypt.lib advapi32.lib ole32.lib uuid.lib || exit /b 1
 "@ | Set-Content -Encoding ascii $bat
 & cmd /c "`"$bat`""
 if ($LASTEXITCODE) { throw "build failed ($LASTEXITCODE)" }

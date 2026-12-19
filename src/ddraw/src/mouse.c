@@ -850,6 +850,36 @@ LRESULT vin_stall(WPARAM ms)
     return 1;
 }
 
+/* GUI thread (handles WM_YRQOL_VRESIZE): what Windows does while a player drags the window's bottom-right corner, without
+ * the mouse: the size-move messages, and for each step WM_SIZING (it adjusts the rect: aspect ratio, smallest size) and
+ * then the window's new size. It has to run in here: WM_SIZING's rect can't be sent from another process. */
+LRESULT vin_resize(HWND hwnd, int width, int height)
+{
+    RECT start, client;
+    const int steps = 12;
+
+    if (!g_vin.active || !g_config.windowed || g_config.fullscreen || width <= 0 || height <= 0 ||
+        !real_GetWindowRect(hwnd, &start) || !real_GetClientRect(hwnd, &client))
+        return 0;
+
+    SendMessageA(hwnd, WM_ENTERSIZEMOVE, 0, 0);
+
+    for (int i = 1; i <= steps; i++)
+    {
+        RECT rc = start;
+
+        rc.right += (width - client.right) * i / steps;
+        rc.bottom += (height - client.bottom) * i / steps;
+
+        SendMessageA(hwnd, WM_SIZING, WMSZ_BOTTOMRIGHT, (LPARAM)&rc);
+        real_SetWindowPos(
+            hwnd, NULL, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
+    SendMessageA(hwnd, WM_EXITSIZEMOVE, 0, 0);
+    return 1;
+}
+
 /* GUI thread (handles WM_YRQOL_VAWAY): from now on the virtual buttons and keys are pressed in another program, as
  * when a player with a windowed game clicks elsewhere: GetAsyncKeyState reports them, the game gets no message. */
 LRESULT vin_away(HWND hwnd, BOOL away)

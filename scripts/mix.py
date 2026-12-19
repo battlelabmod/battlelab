@@ -190,10 +190,53 @@ audiomd.mix audio.mix cameomd.mix cameo.mix multimd.mix langmd.mix language.mix 
 """.split()
 KNOWN = {mix_id(n): n for n in KNOWN_NAMES}
 
+# ------------------------------------------------------------------ the stock game
+# The top-level files of Yuri's Revenge 1.001 as Steam and the EA app sell it: name (lower case), required, size in
+# bytes. Required: the game doesn't start without it ("Failed to initialize"), so Setup refuses a folder that lacks it.
+# gamemd.exe imports binkw32.dll; a start with every other file moved out of the dev copy reached the main menu
+# (2026-12-18). Size: the same in the English, German, French, Korean and Traditional Chinese Steam editions
+# (C:\BattleLab-lang plus English Steam, 2026-12-18); None where it differs by language (text, voices, films). A size
+# that differs is only a soft warning: CD and Origin sizes weren't collected. mod/launcher/stockfiles.h holds the same
+# table for the launcher (scripts/test-installer.py checks the two agree).
+STOCK_FILES = (
+    ('ra2.mix', True, 281888480), ('ra2md.mix', True, 204527696),
+    ('language.mix', True, None), ('langmd.mix', True, None),
+    ('multi.mix', False, 18666588), ('multimd.mix', True, 31264268),
+    ('maps01.mix', False, 3823604), ('maps02.mix', False, 3170324), ('mapsmd03.mix', True, 4419780),
+    ('expandmd01.mix', True, 4813968),
+    ('theme.mix', False, 76862662), ('thememd.mix', False, 46859102), ('wdt.mix', False, 6181704),
+    ('movies01.mix', False, None), ('movies02.mix', False, None), ('movmd03.mix', True, None),
+    ('binkw32.dll', True, 286208), ('blowfish.dll', False, 225331),
+)
+STOCK_MIXES = {n for n, _, _ in STOCK_FILES if n.endswith('.mix')}
+# Required files a CD install can leave on the Yuri's Revenge disc, in its main folder (ticket
+# bug-setup-cd-install-files-on-disc; from players' guides, no disc of our own was checked).
+DISC_FILES = ('multimd.mix', 'mapsmd03.mix', 'movmd03.mix')
+# Loose INIs the game reads before its archives' copies: another mod's rules. Never copied, never a base.
+MOD_INI = re.compile(r'^(rulesmd|artmd|aimd|mp.*md)\.ini$', re.I)
+
+
+def stock_report(game):
+    """What the folder lacks or has on top of the stock game: (missing required, missing other, extra .mix, size
+    differs), each a list of the names as the table spells them (extra: as on disk)."""
+    have = {}
+    for f in os.listdir(game):
+        p = os.path.join(game, f)
+        if os.path.isfile(p):
+            have[f.lower()] = (f, os.path.getsize(p))
+    need = [n for n, req, _ in STOCK_FILES if req and n not in have]
+    other = [n for n, req, _ in STOCK_FILES if not req and n not in have]
+    extra = sorted(f for k, (f, _) in have.items() if k.endswith('.mix') and k not in STOCK_MIXES)
+    differs = [have[n][0] for n, _, size in STOCK_FILES if size and n in have and have[n][1] != size]
+    return need, other, extra, differs
+
+
 # ------------------------------------------------------------------ game search
-def game_mixes(game):
-    """Top-level archives in YR's lookup priority: expandmd99..00, ra2md.mix, then RA2 archives, then the rest."""
-    files = {f.lower(): f for f in os.listdir(game) if f.lower().endswith('.mix')}
+def game_mixes(game, stock_only=True):
+    """Top-level archives in YR's lookup priority: expandmd99..00, ra2md.mix, then RA2 archives, then the rest.
+    stock_only: only the stock game's archives (STOCK_MIXES), so another mod's expandmd##.mix in the folder never
+    becomes Battle Lab's base."""
+    files = {f.lower(): f for f in os.listdir(game) if f.lower().endswith('.mix') and (not stock_only or f.lower() in STOCK_MIXES)}
     order = []
     for i in range(99, -1, -1):
         k = f'expandmd{i:02d}.mix'
@@ -267,14 +310,14 @@ def cmd_extract(a):
     print(f'{m.label}/{rest} -> {a.out} ({len(data):,} bytes)')
 
 def cmd_extract_base(a):
+    """The stock archives' copies only: a loose INI or another mod's archive in the game folder is that mod's, not
+    the game's."""
     os.makedirs(a.out, exist_ok=True)
     for name in BASE_FILES:
         hits = find_all(a.game, name)
-        loose = os.path.join(a.game, name)
-        if os.path.isfile(loose):
-            print(f'  {name}: loose file in game folder overrides MIX copies - using it')
-            data = open(loose, 'rb').read(); src = 'loose'
-        elif hits:
+        if os.path.isfile(os.path.join(a.game, name)):
+            print(f'  {name}: loose file in game folder left out (another mod\'s); using the game\'s archives')
+        if hits:
             data = hits[0].read(name); src = hits[0].label
         else:
             print(f'  {name}: not found'); continue

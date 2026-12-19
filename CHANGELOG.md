@@ -2,6 +2,41 @@
 
 What changed in each Battle Lab release, for players. Online play needs everyone on the same version.
 
+## 0.3.1 (2026-12-19)
+
+### Highlights
+- Key presets: save, switch and share your own sets of keys.
+- Team pings: show your allies a spot with B and a click.
+- Skirmish remembers your Start positions and game speed.
+- CD copies of Yuri's Revenge 1.001 start too.
+- Tesla lightning is blue-white again, no longer black.
+
+### Added
+- Key presets: Save Preset on the Keyboard page keeps your keys as a preset, and every preset shows in Key style, so you can switch between sets of keys. In the launcher, Settings > Keyboard exports your keys to a file you can share (it starts in the Keyboard Presets folder, so a file saved there is a preset at once; the setup makes that folder, and an uninstall keeps your presets like your saves) and imports someone else's (an exported file or their KeyboardMD.ini; it starts in Downloads).
+- Team pings: B and a click now places a quick beacon that goes away by itself after 12 seconds, at most three in 10 seconds. The lasting beacon (with text) is on Shift+B and on the command bar's Beacon button. Beacons are now sent only to your team mates and the observer, never to an enemy's game, and the observer sees every team's beacons. QoL Settings has "Team pings" (off: B places the lasting beacon, as in the original game) and "Ping sounds" (off: an ally's beacons arrive without the "Beacon detected" voice).
+- Skirmish: the Start positions you pick, yours and the computers', are remembered the next time the Skirmish screen opens, like the teams.
+
+### Fixed
+- Setup: when your game was installed from CDs and some of its files are still on the Yuri's Revenge disc, the message now says which files to copy from the disc into the game folder. Before, it only said to repair or reinstall, which didn't help.
+- Multiplayer: a beacon packet is now let in only from the player it names, with a real beacon slot. A modified game could otherwise crash the other players' games or place and delete beacons in another player's name.
+- Keys: a mouse button saved as a key no longer runs its command at every click (the view could jump to your base each time). The game puts that command's default key back, also in your presets, and the launcher's Export and Import leave such a key out.
+- Keyboard page: in a scrolled list, clicks on the + headings and on commands work every time, and a right-click clears the key of the command you clicked, not of another one.
+- Friends: double-clicking a hosting friend joins them in a scrolled friends list too. Before, the double-click did nothing once the list was scrolled.
+- Game speed: a speed you change during a Skirmish match is kept for the next Skirmish, and for the LAN and online rooms you host. Before, the next game started at the old speed.
+- Rematch: after a match, every player comes back into the room on the Start and Team they had picked, instead of a random start and no team.
+- Friends: a friend who closes the game shows as offline at once. Now and then they stayed online in your list for another 15 seconds.
+- Multiplayer rooms: Start Game works at the first press when a joined player has picked a team. The countdown stopped at "5..." with "Countdown stopped", because that player's Ready went off by itself.
+- Multiplayer: a game room with 7 or 8 players no longer overflows the packet that carries the room's settings. The settings didn't fit, so the host's game could crash or the other players could get them cut short. Now settings that long are sent in parts.
+- Start-up: Battle Lab now starts with a CD / retail copy of Yuri's Revenge 1.001 too. Its game closed at once, before its window came up, or asked for the CD: that version still checks for its own launcher and its disc, which the Steam and EA app versions have switched off. Battle Lab now switches both off the same way.
+- Tesla Coils, Tesla Tanks and Tesla Troopers fire their blue-white lightning again. Since 0.3.0 the bolts were drawn black.
+- Skirmish: in Battle, rows set to "None" show no team ("---") instead of a greyed-out "D". A row you set to a computer player still starts on team D, as before.
+- Random maps: Load Map gives you the map you saved. Before, it kept the settings but made a new map every time. Maps you saved earlier load right too.
+- Skirmish: picking a new random map after another random map keeps your opponents. The game set them all to "None" without a word, and Start then said "You need at least two players to start the game!".
+- The health bar and pips (also the soldiers inside) no longer flicker on the building or unit under the mouse while units glide at slow game speeds or the view scrolls.
+- The map screen (Customize Battle) is the original's again: the two tall lists side by side and the map preview in the sidebar. Its scroll bar also sits where it belongs on screens with Windows display scaling, and the list opens on the map you have chosen.
+- Yuri's interface in a match is the original's again: the red buttons and side column in his menus and the gold strips on his mini-map box, where Battle Lab had made them purple.
+- Setup and Repair: Setup now checks the game folder for every file Yuri's Revenge needs and names any that is missing. Another mod's archives and rules files in the game folder are left out of Battle Lab's copy, so Battle Lab runs on the game's own data, and Repair takes out the ones an earlier version copied. When the game closes before its window comes up, the launcher names the file to blame and shows the exit code, and Copy details puts what a bug report needs on the clipboard. An update no longer warns about files the game runs without.
+
 ## 0.3.0 (2026-12-16)
 
 Saved games from earlier versions won't load in this one: finish a match you want to keep before you update.

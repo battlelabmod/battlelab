@@ -45,6 +45,9 @@ extern volatile LONG g_yrqol_present_capture;
 #define WM_YRQOL_VSTALL WM_APP+167
 /* YR QoL background test mode: wParam 1 = the player is in another program now, 0 = back in the game (mouse.c vin_away) */
 #define WM_YRQOL_VAWAY WM_APP+168
+/* YR QoL background test mode: resize the window as a drag of its bottom-right corner does, to a client area of
+ * wParam x lParam (mouse.c vin_resize). Returns 1 if the drag was run. */
+#define WM_YRQOL_VRESIZE WM_APP+169
 
 #define IDT_TIMER_LEAVE_BNET 541287654
 #define IDT_TIMER_LINUX_FIX_WINDOW_SIZE 345267753

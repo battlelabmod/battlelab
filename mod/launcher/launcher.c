@@ -34,8 +34,13 @@
 //   test switches        screenshots and the update self-test, for scripts/test-launcher.py
 //   join links           battlelab://join/<Room Code>, opened from Discord
 //   start-up             wWinMain: arguments and the window
+#define COBJMACROS   // C calls for the file boxes' COM interfaces (IFileDialog_Show and the like)
 #include <windows.h>
 #include <shellapi.h>
+#include <commdlg.h>
+#include <shobjidl.h>
+#include <shlobj.h>
+#include <knownfolders.h>
 #include <winhttp.h>
 #include <bcrypt.h>
 #include <wchar.h>
@@ -47,6 +52,7 @@
 #include <tlhelp32.h>
 #include "skin.h"   // the look shared with the setup: colours, fonts, buttons, the window frame
 #include "safefile.h"   // shared with the setup: private temp folders, random names, SHA-256 of an open file
+#include "stockfiles.h"   // the stock game's files (scripts/mix.py STOCK_FILES): what a game that didn't start lacks
 #ifdef YRQOL_TEST_KEY
 #include "test_pubkey.h"     // test builds only (build-launcher.ps1 -TestPubKey, made by test-launcher.py): a throwaway key
 #else
@@ -61,10 +67,10 @@ typedef char k_releasePubIs72Bytes[sizeof k_releasePub == 72 ? 1 : -1];
 #define INI_NAME L"BattleLabLauncher.ini"
 #define GAME_DIR L"Game"   // install_apply.py GAME_DIR, installer.c GAME_DIR
 
-enum { ID_MIN = 100, ID_CLOSE, ID_PLAY = 110, ID_UPDATE, ID_SETTINGS, ID_WEB, ID_GIT, ID_EXIT, ID_DISCORD,
-	ID_A = 120, ID_B, ID_BACK = 130, ID_AUTO, ID_CLOSEPLAY, ID_FOLDER, ID_REPAIR, ID_UNINSTALL,
-	ID_WIPE = 140, ID_UNYES, ID_UNNO, ID_STATE = 150, ID_UPDCMD };   // ID_UPDCMD: test mode, the update command not run
-enum { SC_HOME, SC_SETTINGS, SC_UNINSTALL };
+enum { ID_MIN = 100, ID_CLOSE, ID_PLAY = 110, ID_UPDATE, ID_SETTINGS, ID_WEB, ID_GIT, ID_EXIT, ID_DISCORD, ID_KEYS,
+	ID_A = 120, ID_B, ID_BACK = 130, ID_AUTO, ID_CLOSEPLAY, ID_FOLDER, ID_REPAIR, ID_UNINSTALL, ID_KEXPORT, ID_KIMPORT, ID_KFOLDER,
+	ID_WIPE = 140, ID_UNYES, ID_UNNO, ID_STATE = 150, ID_UPDCMD, ID_NOTE };   // ID_UPDCMD: test mode, the update command not run; ID_NOTE: the status bar's note
+enum { SC_HOME, SC_SETTINGS, SC_UNINSTALL, SC_KEYS };
 enum { U_IDLE, U_CHECKING, U_CURRENT, U_AVAILABLE, U_DOWNLOADING, U_VERIFYING, U_ERROR, U_OFF };
 enum { PL_IDLE, PL_STARTING, PL_RUNNING, PL_FAILED };
 // results of the update check / download
@@ -101,8 +107,14 @@ static BOOL g_hookFail;                 // Play.cmd ended with exit code 3: the 
 static const wchar_t* HookFailText(void);
 static BOOL g_plain;                    // the game's window came up without Phobos.dll loaded: plain Yuri's Revenge (other ddraw.dll, other gamemd.exe)
 static const wchar_t* PlainText(void);
+static const wchar_t* GenericFailText(void);
 static DWORD g_playStart;
+static wchar_t g_failText[1200];        // the failed screen's text when the game closed early: the file it names, the exit code
+static wchar_t g_details[8000];         // Copy details on that screen (FailDiag): no folder names in it
+static BOOL g_selftestFail;             // --selftest-faildiag: the original game folder is YRQOL_TEST_SOURCE
 static int g_hover;                     // id of the button under the mouse (0 = none)
+static wchar_t g_presets[400];          // the key presets' names, for the Keys screen
+static int g_presetCount;               // how many (the tests read it on the state line)
 static wchar_t g_note[200];             // a line in the status bar until g_noteUntil
 static DWORD g_noteUntil;
 static volatile LONG g_netBusy, g_cancel;
@@ -253,6 +265,7 @@ static void Note(const wchar_t* text)
 {
 	wcsncpy_s(g_note, 200, text, _TRUNCATE);
 	g_noteUntil = GetTickCount() + 8000;
+	if (g_wnd) SetWindowTextW(GetDlgItem(g_wnd, ID_NOTE), g_note);   // hidden: for the tests
 	if (g_wnd) InvalidateRect(g_wnd, NULL, FALSE);
 }
 
@@ -723,7 +736,7 @@ static const wchar_t* HintFor(int id)
 		if (!g_newer) return Tr(L"See if a newer Battle Lab is out.");
 		TrF(buf, 120, L"Battle Lab %s is out. Click to update.", g_rel.tag);
 		return buf;
-	case ID_SETTINGS: return Tr(L"Launcher options, repair and uninstall.");
+	case ID_SETTINGS: return Tr(L"Launcher options, your keys, repair and uninstall.");
 	case ID_WEB: return IsWindowEnabled(Ctl(id)) ? Tr(L"Open the Battle Lab website in your browser.") : Tr(L"The website isn't set up yet.");
 	case ID_DISCORD: return IsWindowEnabled(Ctl(id)) ? Tr(L"Join the community Discord.") : Tr(L"The community Discord isn't set up yet.");
 	case ID_GIT: return IsWindowEnabled(Ctl(id)) ? Tr(L"Open Battle Lab's source code and releases on GitHub.") : Tr(L"The GitHub page isn't set up yet.");
@@ -731,6 +744,10 @@ static const wchar_t* HintFor(int id)
 	case ID_REPAIR: return g_canMaint ? Tr(L"Put back missing or broken files.") : Tr(L"Only for a copy installed with Battle Lab Setup.");
 	case ID_UNINSTALL: return g_canMaint ? Tr(L"Remove Battle Lab from this PC.") : Tr(L"Only for a copy installed with Battle Lab Setup.");
 	case ID_FOLDER: return Tr(L"Open the Battle Lab folder in Explorer.");
+	case ID_KEYS: return Tr(L"Export your keys, or import a friend's.");
+	case ID_KEXPORT: return Tr(L"Save the keys you use now to a file you can share.");
+	case ID_KIMPORT: return Tr(L"Add a keys file to your presets.");
+	case ID_KFOLDER: return Tr(L"Open the Keyboard Presets folder in Explorer.");
 	}
 	return NULL;
 }
@@ -773,8 +790,7 @@ static void PaintMain(HDC dc)
 			Txt(dc, g_fBody, C_TEXT, 0, PlainText(), x, y + S(42), w, 0, DT_WORDBREAK);
 		} else if (g_play == PL_FAILED) {
 			Txt(dc, g_fBig, C_GOLD, S(2), Tr(L"THE GAME DIDN'T START"), x, y, w, 0, DT_SINGLELINE);
-			Txt(dc, g_fBody, C_TEXT, 0, g_hookFail ? HookFailText() : g_canMaint ? Tr(L"Yuri's Revenge closed before its window came up. Try again; if it keeps happening, use Settings, then Repair.")
-				: Tr(L"Yuri's Revenge closed before its window came up. Try again."), x, y + S(42), w, 0, DT_WORDBREAK);
+			Txt(dc, g_fBody, C_TEXT, 0, g_hookFail ? HookFailText() : g_failText[0] ? g_failText : GenericFailText(), x, y + S(42), w, 0, DT_WORDBREAK);
 		} else if (g_upd == U_CHECKING) {
 			Txt(dc, g_fBig, C_GOLD, S(2), Tr(L"CHECKING FOR UPDATES"), x, y, w, 0, DT_SINGLELINE);
 			Bar(dc, x, y + S(44), w, S(20), -1);
@@ -847,11 +863,24 @@ static void PaintMain(HDC dc)
 			: Tr(L"This copy wasn't installed with Battle Lab Setup, so there is nothing to repair it from."), x, S(388), tw, S(44), DT_WORDBREAK);
 		Txt(dc, g_fBody, C_TEXT, 0, Tr(L"Uninstall"), x, S(437), tw, 0, DT_SINGLELINE);
 		Txt(dc, g_fSmall, C_MUTED, 0, Tr(L"Removes Battle Lab and its shortcuts. Your own Yuri's Revenge isn't touched."), x, S(460), tw, S(44), DT_WORDBREAK);
+	} else if (g_screen == SC_KEYS) {
+		Txt(dc, g_fBig, C_GOLD, S(2), Tr(L"KEYBOARD"), x, S(SCR_Y), w, S(44), DT_SINGLELINE | DT_VCENTER);
+		Txt(dc, g_fBody, C_TEXT, 0, Tr(L"Share your keys, or use someone else's. In the game, pick a set on the Keyboard page under Key style."),
+			x, S(140), w, 0, DT_WORDBREAK);
+		Txt(dc, g_fHead, C_GOLDDIM, S(3), Tr(L"KEY PRESETS"), x, S(204), w, 0, DT_SINGLELINE);
+		Fill(dc, x, S(227), x + w, S(227) + px, C_RULE);
+		int tw = w - S(166);
+		Txt(dc, g_fBody, C_TEXT, 0, Tr(L"Export"), x, S(237), tw, 0, DT_SINGLELINE);
+		Txt(dc, g_fSmall, C_MUTED, 0, Tr(L"Saves the keys you use now to a file you can share."), x, S(260), tw, S(44), DT_WORDBREAK);
+		Txt(dc, g_fBody, C_TEXT, 0, Tr(L"Import"), x, S(309), tw, 0, DT_SINGLELINE);
+		Txt(dc, g_fSmall, C_MUTED, 0, Tr(L"Adds a keys file to your presets: an exported one, or someone's KeyboardMD.ini."), x, S(332), tw, S(44), DT_WORDBREAK);
+		Txt(dc, g_fBody, C_TEXT, 0, Tr(L"Your presets"), x, S(381), tw, 0, DT_SINGLELINE);
+		Txt(dc, g_fSmall, C_MUTED, 0, g_presets[0] ? g_presets : Tr(L"None yet."), x, S(404), tw, S(44), DT_WORDBREAK | DT_END_ELLIPSIS);
 	} else {
 		Txt(dc, g_fBig, C_GOLD, S(2), Tr(L"UNINSTALL BATTLE LAB?"), x, S(SCR_Y), w, S(44), DT_SINGLELINE | DT_VCENTER);
 		Txt(dc, g_fBody, C_TEXT, 0, Tr(L"Battle Lab, its shortcuts and its entry in Windows Settings › Apps are removed. Your own Yuri's Revenge isn't touched."),
 			x, S(140), w, 0, DT_WORDBREAK);
-		Txt(dc, g_fSmall, C_MUTED, 0, Tr(L"Left unticked, your saved games, screenshots and settings stay in the folder in case you come back."), x, S(254), w, 0, DT_WORDBREAK);
+		Txt(dc, g_fSmall, C_MUTED, 0, Tr(L"Left unticked, your saved games, screenshots, settings and key presets stay in the folder in case you come back."), x, S(254), w, 0, DT_WORDBREAK);
 	}
 
 	SkinReadout(dc, Tr(L"INSTALLED"), GEN_VERSION, Tr(L"NEWEST"), g_upd == U_CHECKING ? Tr(L"CHECKING") : g_latest[0] ? g_latest : Tr(L"NOT CHECKED"));
@@ -886,9 +915,9 @@ static void Layout(void)
 {
 	BOOL updating = g_upd == U_DOWNLOADING || g_upd == U_VERIFYING;
 	BOOL busy = updating || g_play == PL_STARTING || g_play == PL_RUNNING;
-	BOOL home = g_screen == SC_HOME, set = g_screen == SC_SETTINGS, un = g_screen == SC_UNINSTALL;
+	BOOL home = g_screen == SC_HOME, set = g_screen == SC_SETTINGS, un = g_screen == SC_UNINSTALL, keys = g_screen == SC_KEYS;
 	HWND focus = GetFocus();
-	wchar_t t[80];
+	wchar_t t[120];
 
 	Place(ID_MIN, 868, 0, 46, 36, TRUE);
 	Place(ID_CLOSE, 914, 0, 46, 36, TRUE);
@@ -914,7 +943,7 @@ static void Layout(void)
 	const wchar_t* a = NULL;
 	const wchar_t* b = NULL;
 	int by = BODY_Y + 100;
-	if (home && g_play == PL_FAILED) { a = Tr(L"OK"); if (g_hookFail || g_plain) by = BODY_Y + 170; }   // the longer text needs room
+	if (home && g_play == PL_FAILED) { a = Tr(L"OK"); b = g_plain ? NULL : Tr(L"COPY DETAILS"); by = BODY_Y + 170; }   // the longer texts need room
 	else if (home && g_play == PL_IDLE) {
 		if (g_upd == U_CURRENT || g_upd == U_OFF) a = Tr(L"OK");
 		else if (g_upd == U_AVAILABLE) { a = Tr(L"UPDATE NOW"); b = Tr(L"LATER"); by = BODY_Y + 222; }
@@ -924,9 +953,13 @@ static void Layout(void)
 	if (a) SetText(ID_A, a);
 	if (b) SetText(ID_B, b);
 	Place(ID_A, SCR_X, by, 160, 44, a != NULL);
-	Place(ID_B, a ? SCR_X + 170 : SCR_X, by, 160, 44, b != NULL);
+	Place(ID_B, a ? SCR_X + 170 : SCR_X, by, home && g_play == PL_FAILED ? 240 : 160, 44, b != NULL);   // COPY DETAILS is long in some languages
 
-	Place(ID_BACK, SCR_X + SCR_W - 130, SCR_Y, 130, 44, set);
+	Place(ID_BACK, SCR_X + SCR_W - 130, SCR_Y, 130, 44, set || keys);
+	Place(ID_KEYS, SCR_X + SCR_W - 270, SCR_Y, 130, 44, set);
+	Place(ID_KEXPORT, SCR_X + SCR_W - 150, 238, 150, 44, keys);
+	Place(ID_KIMPORT, SCR_X + SCR_W - 150, 310, 150, 44, keys);
+	Place(ID_KFOLDER, SCR_X + SCR_W - 150, 382, 150, 44, keys);
 	Place(ID_AUTO, SCR_X, 172, SCR_W, 44, set);
 	Place(ID_CLOSEPLAY, SCR_X, 216, SCR_W, 44, set);
 	Place(ID_FOLDER, SCR_X + SCR_W - 150, 308, 150, 44, set);
@@ -940,9 +973,9 @@ static void Layout(void)
 
 	// keep the keyboard on something that is still there
 	if (focus && (GetParent(focus) == g_wnd) && (!IsWindowVisible(focus) || !IsWindowEnabled(focus)))
-		SetFocus(Ctl(un ? ID_UNNO : set ? ID_BACK : a ? ID_A : b ? ID_B : busy ? ID_EXIT : ID_PLAY));
+		SetFocus(Ctl(un ? ID_UNNO : set || keys ? ID_BACK : a ? ID_A : b ? ID_B : busy ? ID_EXIT : ID_PLAY));
 
-	swprintf_s(t, 80, L"screen=%d upd=%d play=%d newer=%d err=%d ok=%d hook=%d plain=%d", g_screen, g_upd, g_play, g_newer, g_upd == U_ERROR ? g_err : 0, g_dlOk, g_hookFail, g_plain);
+	swprintf_s(t, 120, L"screen=%d upd=%d play=%d newer=%d err=%d ok=%d hook=%d plain=%d presets=%d", g_screen, g_upd, g_play, g_newer, g_upd == U_ERROR ? g_err : 0, g_dlOk, g_hookFail, g_plain, g_presetCount);
 	SetWindowTextW(Ctl(ID_STATE), t);
 	InvalidateRect(g_wnd, NULL, FALSE);
 	if (g_upd == U_CHECKING || g_play == PL_STARTING || (g_upd == U_DOWNLOADING && g_dlTotal <= 0)) SetTimer(g_wnd, TIMER_ANIM, 40, NULL);
@@ -965,6 +998,156 @@ static const wchar_t* PlainText(void)
 		: Tr(L"Yuri's Revenge started without Battle Lab's features: its display file ddraw.dll was replaced, or gamemd.exe isn't the one Battle Lab was set up for. Reinstall Battle Lab.");
 }
 
+static const wchar_t* GenericFailText(void)
+{
+	return g_canMaint ? Tr(L"Yuri's Revenge closed before its window came up. Try again; if it keeps happening, use Settings, then Repair.")
+		: Tr(L"Yuri's Revenge closed before its window came up. Try again.");
+}
+
+// ---------------------------------------------------------------- a game that closed before its window came up
+// the stock files Battle Lab's copy and the original game lack or have on top, the
+// exit code, and Copy details for a bug report.
+
+// The original game folder Setup copied from (its Apps entry), when this launcher is that install's; FALSE otherwise
+// (the dev copy, a moved folder) or when the folder is gone.
+static BOOL SourceGame(wchar_t* out)
+{
+	wchar_t inst[MAX_PATH], test[8];
+	DWORD n = sizeof inst;
+	out[0] = 0;
+	if (g_selftestFail) return GetEnvironmentVariableW(L"YRQOL_TEST_SOURCE", out, MAX_PATH) && GetFileAttributesW(out) != INVALID_FILE_ATTRIBUTES;
+	if (GetEnvironmentVariableW(L"YRQOL_TEST_OFFSCREEN", test, 8)) return FALSE;   // the tests never read the player's own install
+	if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\BattleLab", L"InstallLocation",
+		RRF_RT_REG_SZ, NULL, inst, &n) != ERROR_SUCCESS) return FALSE;
+	size_t a = wcslen(inst), b = wcslen(g_dir);
+	while (a && inst[a - 1] == L'\\') inst[--a] = 0;
+	if (b < 1 || a != b - 1 || _wcsnicmp(inst, g_dir, a)) return FALSE;
+	n = MAX_PATH * sizeof(wchar_t);
+	if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\BattleLab", L"BattleLabGame",
+		RRF_RT_REG_SZ, NULL, out, &n) != ERROR_SUCCESS) { out[0] = 0; return FALSE; }
+	return GetFileAttributesW(out) != INVALID_FILE_ATTRIBUTES;
+}
+
+// What the failed screen says (also --render's samples): `what` names the cause (FAIL_*), `names` the files.
+enum { FAIL_NONE, FAIL_COPY_MISSING, FAIL_SOURCE_MISSING, FAIL_EXTRA, FAIL_DIFFERS };
+static void FailText(int what, const wchar_t* names, DWORD code)
+{
+	wchar_t cause[900], ex[100], hex[16];
+	swprintf_s(hex, 16, L"0x%08lX", code);
+	if (what == FAIL_COPY_MISSING && g_canMaint) TrF(cause, 900, L"Yuri's Revenge closed before its window came up: Battle Lab's game is missing %s. Use Settings, then Repair.", names);
+	else if (what == FAIL_COPY_MISSING) TrF(cause, 900, L"Yuri's Revenge closed before its window came up: Battle Lab's game is missing %s. Reinstall Battle Lab.", names);
+	else if (what == FAIL_SOURCE_MISSING) TrF(cause, 900, L"Yuri's Revenge closed before its window came up: your game folder is missing %s too, so Repair can't put it back. Repair or reinstall Yuri's Revenge, then use Settings, then Repair.", names);
+	else if (what == FAIL_EXTRA && g_canMaint) TrF(cause, 900, L"Yuri's Revenge closed before its window came up: Battle Lab's game has another mod's files in it (%s). Use Settings, then Repair: it takes them out.", names);
+	else if (what == FAIL_EXTRA) TrF(cause, 900, L"Yuri's Revenge closed before its window came up: Battle Lab's game has another mod's files in it (%s). Move them out of its Game folder.", names);
+	else if (what == FAIL_DIFFERS) TrF(cause, 900, L"Yuri's Revenge closed before its window came up. Some game files differ from the Steam / EA app release (%s). If it keeps happening, use a clean install of the game, then run Setup again.", names);
+	else wcscpy_s(cause, 900, GenericFailText());
+	TrF(ex, 100, L"Exit code: %s", hex);
+	_snwprintf_s(g_failText, 1200, _TRUNCATE, L"%s\n%s", cause, ex);
+}
+
+// Drive paths ("D:\Games\Battle Lab\...\file") cut to the last name, so Copy details holds no folder names.
+static void StripPaths(wchar_t* t)
+{
+	for (wchar_t* p = t; *p; p++) {
+		BOOL drive = iswalpha(p[0]) && p[1] == L':' && (p[2] == L'\\' || p[2] == L'/');
+		BOOL unc = p[0] == L'\\' && p[1] == L'\\';
+		if (!drive && !unc) continue;
+		wchar_t* end = p;
+		// an apostrophe inside a name (O'Brien) is part of the path; one before a space or the line's end closes a quote
+		while (*end && !wcschr(L"\r\n\"<>|", *end) && !(*end == L'\'' && !iswalnum(end[1]))) end++;
+		wchar_t* last = NULL;
+		for (wchar_t* q = p; q < end; q++) if (*q == L'\\' || *q == L'/') last = q;
+		if (last) memmove(p, last + 1, (wcslen(last + 1) + 1) * sizeof(wchar_t));
+	}
+}
+
+// The last `bytes` of a text file as UTF-16 (FALSE: not there).
+static BOOL ReadTail(const wchar_t* path, DWORD bytes, wchar_t* out, int size)
+{
+	HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+	out[0] = 0;
+	if (f == INVALID_HANDLE_VALUE) return FALSE;
+	LARGE_INTEGER len = { 0 };
+	GetFileSizeEx(f, &len);
+	if (len.QuadPart > bytes) { LARGE_INTEGER at; at.QuadPart = len.QuadPart - bytes; SetFilePointerEx(f, at, NULL, FILE_BEGIN); }
+	char* buf = (char*)calloc(bytes + 1, 1);
+	DWORD got = 0;
+	if (buf) ReadFile(f, buf, bytes, &got, NULL);
+	CloseHandle(f);
+	if (!buf) return FALSE;
+	int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, buf, (int)got, out, size - 1);
+	if (!n) n = MultiByteToWideChar(CP_ACP, 0, buf, (int)got, out, size - 1);
+	out[n > 0 ? n : 0] = 0;
+	free(buf);
+	return TRUE;
+}
+
+static void Detail(const wchar_t* fmt, ...)
+{
+	size_t n = wcslen(g_details);
+	va_list a;
+	va_start(a, fmt);
+	_vsnwprintf_s(g_details + n, 8000 - n, _TRUNCATE, fmt, a);
+	va_end(a);
+}
+
+static void DetailReport(const wchar_t* what, const StockReport* r)
+{
+	Detail(L"%s: missing %s; other files missing %s; other mods' archives %s; size differs %s\r\n", what,
+		r->needs[0] ? r->needs : L"-", r->other[0] ? r->other : L"-", r->extra[0] ? r->extra : L"-", r->differs[0] ? r->differs : L"-");
+}
+
+// The game ended with `code` before its window came up: the text of the failed screen and Copy details.
+static void FailDiag(DWORD code)
+{
+	wchar_t game[MAX_PATH], source[MAX_PATH], path[MAX_PATH], text[8192];
+	StockReport copy, src;
+	wcscpy_s(game, MAX_PATH, g_game);
+	for (size_t n = wcslen(game); n > 3 && game[n - 1] == L'\\'; n--) game[n - 1] = 0;
+	BOOL haveCopy = StockCheck(game, &copy), haveSrc = SourceGame(source) && StockCheck(source, &src);
+	if (g_hookFail) FailText(FAIL_NONE, L"", code);
+	else if (haveCopy && copy.needs[0]) FailText(haveSrc && src.needs[0] ? FAIL_SOURCE_MISSING : FAIL_COPY_MISSING, haveSrc && src.needs[0] ? src.needs : copy.needs, code);
+	else if (haveCopy && copy.extra[0]) FailText(FAIL_EXTRA, copy.extra, code);
+	// A missing file the game starts without (copy.other) is not named as the cause: it is in Copy details only.
+	else if (haveCopy && copy.differs[0]) FailText(FAIL_DIFFERS, copy.differs, code);
+	else FailText(FAIL_NONE, L"", code);
+	if (g_hookFail) g_failText[0] = 0;   // its own text (HookFailText); the details still go to Copy details
+
+	g_details[0] = 0;
+	Detail(L"Battle Lab %s: Yuri's Revenge closed before its window came up, exit code 0x%08lX\r\n", GEN_VERSION, code);
+	if (haveCopy) DetailReport(L"Battle Lab's game", &copy); else Detail(L"Battle Lab's game: not readable\r\n");
+	if (haveSrc) DetailReport(L"Original game", &src); else Detail(L"Original game: not known or not there\r\n");
+	// hookplace.txt (the display DLL's report of this start): its summary, its errors and why it stopped
+	Detail(L"hookplace.txt:\r\n");
+	if (PathPrintf(path, MAX_PATH, L"%sdebug\\hookplace.txt", g_game) && ReadTail(path, 8000, text, 8192)) {
+		int shown = 0;
+		wchar_t* next = NULL;
+		for (wchar_t* line = wcstok_s(text, L"\r\n", &next); line && shown < 12; line = wcstok_s(NULL, L"\r\n", &next))
+			if (StartsWithI(line, L"placed ") || StartsWithI(line, L"STOPPED") || StartsWithI(line, L"SKIPPED") || StartsWithI(line, L"ERROR")
+				|| StartsWithI(line, L"could not load") || StartsWithI(line, L"hooks placed")) { Detail(L"  %.300s\r\n", line); shown++; }
+	} else Detail(L"  (none)\r\n");
+	// debug.log only exists after a start with -LOG (the next start after this one has it)
+	Detail(L"debug.log (last lines):\r\n");
+	if (PathPrintf(path, MAX_PATH, L"%sdebug\\debug.log", g_game) && ReadTail(path, 3000, text, 8192)) {
+		wchar_t* first = wcschr(text, L'\n');   // the first line is cut part way
+		Detail(L"%s\r\n", first ? first + 1 : text);
+	} else Detail(L"  (none: the next start writes it)\r\n");
+	StripPaths(g_details);
+}
+
+static void CopyDetails(void)
+{
+	size_t bytes = (wcslen(g_details) + 1) * sizeof(wchar_t);
+	HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, bytes);
+	void* p = h ? GlobalLock(h) : NULL;
+	if (!p) { if (h) GlobalFree(h); return; }
+	memcpy(p, g_details, bytes);
+	GlobalUnlock(h);
+	if (OpenClipboard(g_wnd) && EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, h)) { CloseClipboard(); Note(Tr(L"The details are copied. Paste them into your bug report.")); return; }
+	CloseClipboard();
+	GlobalFree(h);
+}
+
 static BOOL Run(const wchar_t* cmd, DWORD flags, HANDLE* proc)
 {
 	static wchar_t buf[4096];
@@ -985,7 +1168,9 @@ static BOOL StartGame(const wchar_t* args)
 	UINT sn = GetSystemDirectoryW(comspec, MAX_PATH - 10);
 	if (!sn || sn >= MAX_PATH - 10) return FALSE;
 	wcscat_s(comspec, MAX_PATH, L"\\cmd.exe");
-	if (!PathPrintf(cmd, 4096, L"\"%ls\" /c \"\"%lsPlay.cmd\" %ls\"", comspec, g_game, args ? args : L"")) return FALSE;   // a command line too long to pass on
+	// The start after one that failed writes debug.log (-LOG), for Copy details
+	BOOL log = GetPrivateProfileIntW(L"Launcher", L"LogNextStart", 0, g_ini) != 0;
+	if (!PathPrintf(cmd, 4096, L"\"%ls\" /c \"\"%lsPlay.cmd\" %ls%ls\"", comspec, g_game, args ? args : L"", log ? L" -LOG" : L"")) return FALSE;   // a command line too long to pass on
 	if (g_proc) { CloseHandle(g_proc); g_proc = NULL; }
 	// The game's display DLL shows its own (English) box when the hook DLLs don't load, unless it was started from
 	// here: then the launcher says it, in the player's language (exit code 3, see the timer).
@@ -993,6 +1178,7 @@ static BOOL StartGame(const wchar_t* args)
 	if (!Run(cmd, CREATE_NO_WINDOW, &g_proc)) return FALSE;
 	g_hookFail = FALSE;
 	g_plain = FALSE;
+	g_details[0] = 0;   // an earlier failed start's
 	g_playStart = GetTickCount();
 	g_play = PL_STARTING;
 	g_screen = SC_HOME;
@@ -1042,6 +1228,292 @@ static void Maintenance(const wchar_t* args)
 	HandOver(exe, args);
 }
 
+// ---------------------------------------------------------------- keys
+// Export and import of the game's keys (Keys screen). The game's Keyboard page lists every .ini in the game folder's
+// "Keyboard Presets" folder under Key style (KeyboardMenu.cpp): a file there is KeyboardMD.ini's [Hotkey] section
+// (Command=KeyCode) plus an optional [Preset] BuildKeys=yes|no. Export writes the keys in use now (KeyboardMD.ini,
+// and RA2MD.INI [QoL] ModernControls as BuildKeys) to a file the player picks (the box starts in Keyboard Presets,
+// Import's in Downloads: KeysStartFolder); Import copies a file's keys into the
+// folder under the file's own name ("<name> 2" when that is taken). Only lines of a command name and a number are
+// copied, so a file from someone else brings nothing else along. Test switches: YRQOL_TEST_KEYS_EXPORT /
+// YRQOL_TEST_KEYS_IMPORT = the file to use instead of asking with Windows' file box.
+static BOOL PresetDir(wchar_t* out)
+{
+	return PathPrintf(out, MAX_PATH, L"%sKeyboard Presets\\", g_game);
+}
+
+// A file saved as UTF-8 with a byte order mark (Notepad can do that): Windows' profile functions read the mark as part
+// of the first line, so the file's first section ([Hotkey] or [Preset]) would be lost. Such a file is read from a copy
+// without the mark in the temp folder: `out` is that copy (TRUE: delete it when done) or the file itself (FALSE).
+static BOOL WithoutBom(const wchar_t* path, wchar_t* out)
+{
+	static char data[1 << 20];
+	DWORD read = 0, written = 0, temp;
+	wcscpy_s(out, MAX_PATH, path);
+	HANDLE in = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+	if (in == INVALID_HANDLE_VALUE) return FALSE;
+	BOOL ok = ReadFile(in, data, sizeof data, &read, NULL);
+	CloseHandle(in);
+	if (!ok || read < 3 || read == sizeof data || (BYTE)data[0] != 0xEF || (BYTE)data[1] != 0xBB || (BYTE)data[2] != 0xBF) return FALSE;
+	wchar_t copy[MAX_PATH];
+	temp = GetTempPathW(MAX_PATH, copy);
+	if (!temp || temp > MAX_PATH - 32) return FALSE;
+	wcscat_s(copy, MAX_PATH, L"BattleLab keys import.ini");
+	HANDLE o = CreateFileW(copy, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY, NULL);
+	if (o == INVALID_HANDLE_VALUE) return FALSE;
+	ok = WriteFile(o, data + 3, read - 3, &written, NULL) && written == read - 3;
+	CloseHandle(o);
+	if (!ok) { DeleteFileW(copy); return FALSE; }
+	wcscpy_s(out, MAX_PATH, copy);
+	return TRUE;
+}
+
+static void ListPresets(void)
+{
+	wchar_t dir[MAX_PATH], pattern[MAX_PATH];
+	WIN32_FIND_DATAW fd;
+	g_presets[0] = 0;
+	g_presetCount = 0;
+	if (!PresetDir(dir) || !PathPrintf(pattern, MAX_PATH, L"%s*.ini", dir)) return;
+	HANDLE h = FindFirstFileW(pattern, &fd);
+	if (h == INVALID_HANDLE_VALUE) return;
+	do {
+		if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+		size_t n = wcslen(fd.cFileName);
+		wchar_t file[MAX_PATH], read[MAX_PATH], probe[4];
+		if (n <= 4 || _wcsicmp(fd.cFileName + n - 4, L".ini") || !PathPrintf(file, MAX_PATH, L"%s%s", dir, fd.cFileName)) continue;
+		BOOL copy = WithoutBom(file, read);
+		DWORD keys = GetPrivateProfileSectionW(L"Hotkey", probe, 4, read);
+		if (copy) DeleteFileW(read);
+		if (!keys) continue;   // a file with no keys isn't a preset
+		fd.cFileName[n - 4] = 0;
+		g_presetCount++;
+		if (g_presets[0]) wcscat_s(g_presets, 400, L", ");
+		if (wcslen(g_presets) + wcslen(fd.cFileName) >= 390) { wcscat_s(g_presets, 400, L"..."); break; }
+		wcscat_s(g_presets, 400, fd.cFileName);
+	} while (FindNextFileW(h, &fd));
+	FindClose(h);
+}
+
+// A mouse button's key code (1, 2, 4, 5, 6, with any modifier bits): the game would run the command on every click, so
+// neither Export nor Import passes one on. The game then uses the command's default key (KeyboardMenu.cpp).
+static BOOL MouseKey(long key)
+{
+	key &= 0xFF;
+	return key == 1 || key == 2 || (key >= 4 && key <= 6);
+}
+
+// A file's [Hotkey] lines that are a command name (printable ASCII, no brackets) = a number 0-65535, as a section for
+// WritePrivateProfileSectionW (each line ends in 0, the whole in a second 0). Returns how many there are.
+static int KeyLines(const wchar_t* path, wchar_t* out, size_t cap)
+{
+	static wchar_t raw[65536];
+	size_t used = 0;
+	int lines = 0;
+	DWORD n = GetPrivateProfileSectionW(L"Hotkey", raw, 65536, path);
+	out[0] = out[1] = 0;
+	for (const wchar_t* p = raw; n && *p; p += wcslen(p) + 1) {
+		const wchar_t* eq = wcschr(p, L'=');
+		if (!eq || eq == p) continue;
+		const wchar_t* end = eq;   // "Follow = 70" is written as Follow=70
+		while (end > p && end[-1] == L' ') end--;
+		if (end == p) continue;
+		BOOL ok = TRUE;
+		for (const wchar_t* c = p; c < end && ok; c++) ok = *c >= 0x20 && *c < 0x7F && *c != L'[' && *c != L']' && *c != L';';
+		const wchar_t* v = eq + 1;
+		while (*v == L' ') v++;
+		long key = 0;
+		int digits = 0;
+		for (; *v >= L'0' && *v <= L'9' && digits < 6; v++, digits++) key = key * 10 + (*v - L'0');
+		while (*v == L' ') v++;
+		if (!ok || !digits || *v || key > 0xFFFF || MouseKey(key) || end - p > 120) continue;   // no command name is that long
+		wchar_t line[160];
+		int len = swprintf_s(line, 160, L"%.*s=%ld", (int)(end - p), p, key);
+		if (len <= 0 || used + len + 2 > cap) continue;
+		wcscpy_s(out + used, cap - used, line);
+		used += len + 1;
+		out[used] = 0;
+		lines++;
+	}
+	return lines;
+}
+
+// Where the keys file boxes start: Export in the Keyboard Presets folder (made first when missing), so a file saved
+// there is a preset in the game at once; Import in Downloads, where a file someone sent usually is. No trailing slash.
+static BOOL KeysStartFolder(BOOL save, wchar_t* out)
+{
+	out[0] = 0;
+	if (save) {
+		if (!PresetDir(out)) return FALSE;
+		CreateDirectoryW(out, NULL);
+	} else {
+		PWSTR p = NULL;
+		BOOL ok = SUCCEEDED(SHGetKnownFolderPath(&FOLDERID_Downloads, 0, NULL, &p)) && p && wcslen(p) < MAX_PATH - 1;
+		if (ok) wcscpy_s(out, MAX_PATH, p);
+		CoTaskMemFree(p);
+		if (!ok) return FALSE;
+	}
+	size_t n = wcslen(out);
+	if (n > 3 && out[n - 1] == L'\\') out[n - 1] = 0;
+	DWORD a = GetFileAttributesW(out);
+	if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY)) { out[0] = 0; return FALSE; }
+	return TRUE;
+}
+
+// Windows' own file box (IFileDialog), which starts in `start` every time: the older box's lpstrInitialDir is used
+// only until the player has picked a folder once, then Windows opens wherever they last were. 1 = a file was picked,
+// 0 = cancelled, -1 = the box couldn't be made or failed (the caller falls back to the older one), -2 = the picked
+// file's path is too long for us.
+static int PickFileShell(BOOL save, const wchar_t* start, wchar_t* path)
+{
+	IFileDialog* d = NULL;
+	IShellItem* folder = NULL;
+	IShellItem* item = NULL;
+	PWSTR name = NULL;
+	int result = -1;
+	HRESULT init = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+	if (FAILED(CoCreateInstance(save ? &CLSID_FileSaveDialog : &CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileDialog, (void**)&d)))
+		goto done;
+	COMDLG_FILTERSPEC filter = { L"Keys (*.ini)", L"*.ini" };
+	FILEOPENDIALOGOPTIONS opts = 0;
+	IFileDialog_GetOptions(d, &opts);
+	IFileDialog_SetOptions(d, opts | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | FOS_PATHMUSTEXIST | (save ? FOS_OVERWRITEPROMPT : FOS_FILEMUSTEXIST));
+	IFileDialog_SetFileTypes(d, 1, &filter);
+	IFileDialog_SetDefaultExtension(d, L"ini");
+	if (save) IFileDialog_SetFileName(d, L"My Battle Lab keys.ini");
+	if (start[0] && SUCCEEDED(SHCreateItemFromParsingName(start, NULL, &IID_IShellItem, (void**)&folder)))
+		IFileDialog_SetFolder(d, folder);
+	HRESULT shown = IFileDialog_Show(d, g_wnd);
+	if (shown == HRESULT_FROM_WIN32(ERROR_CANCELLED)) { result = 0; goto done; }
+	// Any other failure (a shell extension, Wine's item dialog) gets the older box rather than nothing at all
+	if (FAILED(shown) || FAILED(IFileDialog_GetResult(d, &item)) || FAILED(IShellItem_GetDisplayName(item, SIGDN_FILESYSPATH, &name)))
+		goto done;
+	if (wcslen(name) >= MAX_PATH) { result = -2; goto done; }
+	wcscpy_s(path, MAX_PATH, name);
+	result = 1;
+done:
+	CoTaskMemFree(name);
+	if (item) IShellItem_Release(item);
+	if (folder) IShellItem_Release(folder);
+	if (d) IFileDialog_Release(d);
+	if (SUCCEEDED(init)) CoUninitialize();
+	return result;
+}
+
+static BOOL PickFile(BOOL save, wchar_t* path)
+{
+	const wchar_t* test = save ? L"YRQOL_TEST_KEYS_EXPORT" : L"YRQOL_TEST_KEYS_IMPORT";
+	wchar_t start[MAX_PATH], log[MAX_PATH];
+	KeysStartFolder(save, start);
+	// test switch: YRQOL_TEST_KEYS_START=<file> gets a line "export|<folder>" or "import|<folder>" per box opened
+	if (GetEnvironmentVariableW(L"YRQOL_TEST_KEYS_START", log, MAX_PATH) - 1 < MAX_PATH - 1) {
+		FILE* f = NULL;
+		if (!_wfopen_s(&f, log, L"a, ccs=UTF-8") && f) { fwprintf(f, L"%s|%s\n", save ? L"export" : L"import", start); fclose(f); }
+	}
+	if (GetEnvironmentVariableW(test, path, MAX_PATH) - 1 < MAX_PATH - 1) return TRUE;
+	int shell = PickFileShell(save, start, path);
+	if (shell == -2) { Note(Tr(L"That folder's path is too long. Pick a file in a shorter one.")); return FALSE; }
+	if (shell >= 0) return shell == 1;
+	OPENFILENAMEW ofn = { sizeof ofn };
+	ofn.lpstrInitialDir = start[0] ? start : NULL;
+	ofn.hwndOwner = g_wnd;
+	ofn.lpstrFilter = L"Keys (*.ini)\0*.ini\0";
+	ofn.lpstrFile = path;
+	ofn.nMaxFile = MAX_PATH;
+	ofn.lpstrDefExt = L"ini";
+	ofn.Flags = OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
+	if (save) wcscpy_s(path, MAX_PATH, L"My Battle Lab keys.ini"); else path[0] = 0;
+	return save ? GetSaveFileNameW(&ofn) : GetOpenFileNameW(&ofn);
+}
+
+static void ExportKeys(void)
+{
+	static wchar_t keys[65536];
+	wchar_t from[MAX_PATH], ra2md[MAX_PATH], path[MAX_PATH], modern[8];
+	if (!PathPrintf(from, MAX_PATH, L"%sKeyboardMD.ini", g_game) || !PathPrintf(ra2md, MAX_PATH, L"%sRA2MD.INI", g_game)) return;
+	if (!KeyLines(from, keys, 65536)) { Note(Tr(L"There are no keys to export yet. Start the game once first.")); return; }
+	if (!PickFile(TRUE, path)) return;
+	GetPrivateProfileStringW(L"QoL", L"ModernControls", L"no", modern, 8, ra2md);
+	BOOL build = modern[0] == L'y' || modern[0] == L'Y' || modern[0] == L't' || modern[0] == L'T' || modern[0] == L'1';
+	wchar_t scratch[MAX_PATH];
+	if (!PathPrintf(scratch, MAX_PATH, L"%s.new", path)) { Note(Tr(L"The keys couldn't be saved there. Pick another folder.")); return; }
+	DeleteFileW(scratch);
+	BOOL written = WritePrivateProfileSectionW(L"Hotkey", keys, scratch) && WritePrivateProfileStringW(L"Preset", L"BuildKeys", build ? L"yes" : L"no", scratch);
+	WritePrivateProfileStringW(NULL, NULL, NULL, scratch);
+	if (!written || !MoveFileExW(scratch, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+		DeleteFileW(scratch);   // the old file, if there was one, is left as it was
+		Note(Tr(L"The keys couldn't be saved there. Pick another folder."));
+		return;
+	}
+	ListPresets();   // the box starts in Keyboard Presets: a file saved there is a preset now
+	Note(Tr(L"Keys exported. Share the file; others add it with Import."));
+}
+
+// The longest preset name, as the game's Save Preset allows (KeyboardMenu.cpp MaxPresetName).
+#define PRESET_NAME_MAX 40
+
+// A name a preset can't have as it is (KeyboardMenu.cpp PresetNameProblem): Key style's own lines, Classic, Modern
+// and Custom, Custom also in every language the game has (the player may switch); or a name Windows keeps for a
+// device (CON, PRN, AUX, NUL, COM1-9, LPT1-9: "CON.ini" can't be a file). Import adds such a file as "<name> 2".
+static BOOL PresetNameTaken(const wchar_t* name)
+{
+	if (!_wcsicmp(name, L"Classic") || !_wcsicmp(name, L"Modern") || !_wcsicmp(name, Tr(L"Custom")) || !_wcsicmp(name, L"Custom"))
+		return TRUE;
+	for (int i = 0; i < (int)(sizeof LangTables / sizeof LangTables[0]); i++)
+		for (unsigned j = 0; j < LangTables[i].Count; j++)
+			if (!wcscmp(LangTables[i].Lines[j].English, L"Custom") && !_wcsicmp(name, LangTables[i].Lines[j].Text)) return TRUE;
+	static const wchar_t* devices[] = { L"CON", L"PRN", L"AUX", L"NUL" };
+	for (int i = 0; i < 4; i++) if (!_wcsicmp(name, devices[i])) return TRUE;
+	return wcslen(name) == 4 && (!_wcsnicmp(name, L"COM", 3) || !_wcsnicmp(name, L"LPT", 3)) && name[3] >= L'1' && name[3] <= L'9';
+}
+
+static void ImportKeys(void)
+{
+	static wchar_t keys[65536];
+	wchar_t path[MAX_PATH], read[MAX_PATH], dir[MAX_PATH], name[80], target[MAX_PATH], build[8], t[200];
+	if (!PickFile(FALSE, path) || !PresetDir(dir)) return;
+	BOOL copy = WithoutBom(path, read);
+	int lines = KeyLines(read, keys, 65536);
+	build[0] = 0;
+	GetPrivateProfileStringW(L"Preset", L"BuildKeys", L"", build, 8, read);
+	if (copy) DeleteFileW(read);
+	if (!lines) { Note(Tr(L"That file has no keys in it. A keys file has a [Hotkey] section, like KeyboardMD.ini.")); return; }
+	// the preset's name: the file's own, without folder and extension, by the rules of the game's Save Preset
+	// (KeyboardMenu.cpp PresetNameProblem): only letters Windows allows, 40 at most, no space or dot at the end
+	const wchar_t* base = wcsrchr(path, L'\\');
+	const wchar_t* slash = wcsrchr(path, L'/');
+	base = slash > base ? slash : base;
+	base = base ? base + 1 : path;
+	const wchar_t* ext = wcsrchr(base, L'.');
+	if (!ext) ext = base + wcslen(base);
+	size_t n = 0;
+	for (; base < ext && n < PRESET_NAME_MAX; base++) if (*base >= 0x20 && !wcschr(L"<>:\"/\\|?*", *base)) name[n++] = *base;
+	if (n && IS_HIGH_SURROGATE(name[n - 1])) n--;   // the cut fell inside a letter written as two (an emoji)
+	name[n] = 0;
+	while (n && (name[n - 1] == L' ' || name[n - 1] == L'.')) name[--n] = 0;
+	if (!name[0] || !_wcsicmp(name, L"KeyboardMD")) wcscpy_s(name, 80, Tr(L"Imported keys"));
+	CreateDirectoryW(dir, NULL);
+	wchar_t shown[80];
+	wcscpy_s(shown, 80, name);
+	BOOL own = PresetNameTaken(name);   // Key style's own lines, or a name Windows keeps
+	BOOL found = FALSE;
+	for (int i = 1; i < 100 && !found; i++) {
+		if (i > 1) swprintf_s(shown, 80, L"%s %d", name, i);
+		if (!PathPrintf(target, MAX_PATH, L"%s%s.ini", dir, shown)) { Note(Tr(L"The keys couldn't be added to the Keyboard Presets folder.")); return; }
+		found = !(i == 1 && own) && GetFileAttributesW(target) == INVALID_FILE_ATTRIBUTES;
+	}
+	if (!found) { Note(Tr(L"There are too many presets with that name. Rename the file and import it again.")); return; }
+	if (!WritePrivateProfileSectionW(L"Hotkey", keys, target)
+		|| (build[0] && !WritePrivateProfileStringW(L"Preset", L"BuildKeys", (build[0] == L'y' || build[0] == L'Y' || build[0] == L't' || build[0] == L'T' || build[0] == L'1') ? L"yes" : L"no", target))) {
+		Note(Tr(L"The keys couldn't be added to the Keyboard Presets folder."));
+		return;
+	}
+	WritePrivateProfileStringW(NULL, NULL, NULL, target);
+	ListPresets();
+	TrF(t, 200, L"Added \"%s\". In the game, pick it on the Keyboard page under Key style.", shown);
+	Note(t);
+}
+
 static void SaveSettings(void)
 {
 	WritePrivateProfileStringW(L"Launcher", L"CheckUpdates", g_autoCheck ? L"1" : L"0", g_ini);
@@ -1062,6 +1534,10 @@ static void OnCommand(int id)
 		else StartCheck(FALSE);
 		return;
 	case ID_SETTINGS: g_screen = g_screen == SC_HOME ? SC_SETTINGS : SC_HOME; Layout(); return;
+	case ID_KEYS: ListPresets(); g_screen = SC_KEYS; Layout(); return;
+	case ID_KEXPORT: ExportKeys(); Layout(); return;   // Layout: the test line's presets= count follows the list
+	case ID_KIMPORT: ImportKeys(); Layout(); return;
+	case ID_KFOLDER: { wchar_t dir[MAX_PATH]; if (PresetDir(dir)) { CreateDirectoryW(dir, NULL); ShellExecuteW(g_wnd, L"open", dir, NULL, NULL, SW_SHOWNORMAL); } return; }
 	case ID_WEB: ShellExecuteW(g_wnd, L"open", GEN_WEBSITE_URL, NULL, NULL, SW_SHOWNORMAL); return;
 	case ID_GIT: ShellExecuteW(g_wnd, L"open", GEN_SOURCE_URL, NULL, NULL, SW_SHOWNORMAL); return;
 	case ID_DISCORD: ShellExecuteW(g_wnd, L"open", GEN_DISCORD_URL, NULL, NULL, SW_SHOWNORMAL); return;
@@ -1078,11 +1554,12 @@ static void OnCommand(int id)
 		Layout();
 		return;
 	case ID_B:
+		if (g_play == PL_FAILED) { if (!g_plain) CopyDetails(); return; }
 		if (g_upd == U_DOWNLOADING) { g_cancel = 1; return; }
 		g_upd = U_IDLE;
 		Layout();
 		return;
-	case ID_BACK: g_screen = SC_HOME; Layout(); return;
+	case ID_BACK: g_screen = g_screen == SC_KEYS ? SC_SETTINGS : SC_HOME; Layout(); return;   // Keys is a page of Settings
 	case ID_AUTO: g_autoCheck = !g_autoCheck; SaveSettings(); InvalidateRect(Ctl(id), NULL, FALSE); return;
 	case ID_CLOSEPLAY: g_closeOnPlay = !g_closeOnPlay; SaveSettings(); InvalidateRect(Ctl(id), NULL, FALSE); return;
 	case ID_WIPE: g_wipe = !g_wipe; InvalidateRect(Ctl(id), NULL, FALSE); return;
@@ -1098,7 +1575,7 @@ static void OnCommand(int id)
 	}
 	case IDCANCEL:   // Esc: back out of where we are
 		if (g_screen == SC_UNINSTALL) OnCommand(ID_UNNO);
-		else if (g_screen == SC_SETTINGS) OnCommand(ID_BACK);
+		else if (g_screen == SC_SETTINGS || g_screen == SC_KEYS) OnCommand(ID_BACK);
 		else if (g_play == PL_FAILED || g_upd == U_CURRENT || g_upd == U_AVAILABLE || g_upd == U_ERROR || g_upd == U_OFF) { g_play = g_play == PL_FAILED ? PL_IDLE : g_play; g_upd = U_IDLE; Layout(); }
 		return;
 	}
@@ -1189,7 +1666,9 @@ static LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 			BOOL ended = WaitForSingleObject(g_proc, 0) == WAIT_OBJECT_0;
 			if (GameWindowShown() || (!ended && GetTickCount() - g_playStart > 120000)) {
 				g_plain = HookModuleLoaded(GameWindowShown() ? OurGameWindow() : NULL) == 0;
+				if (GameWindowShown() && GetPrivateProfileIntW(L"Launcher", L"LogNextStart", 0, g_ini)) WritePrivateProfileStringW(L"Launcher", L"LogNextStart", NULL, g_ini);
 				if (g_closeOnPlay || g_direct) {
+					g_play = PL_RUNNING;   // once: the timer keeps running while a box is open
 					if (g_plain) MessageBoxW(hwnd, PlainText(), L"Battle Lab", MB_ICONWARNING);
 					DestroyWindow(hwnd);
 					return 0;
@@ -1200,8 +1679,18 @@ static LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 			} else if (ended) {
 				DWORD code = 0;
 				g_hookFail = GetExitCodeProcess(g_proc, &code) && code == 3;   // cmd passes on gamemd.exe's exit code
-				if (g_direct) {
-					if (g_hookFail) MessageBoxW(hwnd, HookFailText(), L"Battle Lab", MB_ICONERROR);
+				FailDiag(code);
+				WritePrivateProfileStringW(L"Launcher", L"LogNextStart", L"1", g_ini);
+				if (g_direct) {   // no launcher window: the same text in a box (it used to close silently)
+					// Once: the timer keeps running while the box is open, so the state leaves PL_STARTING first. Not in
+					// the offline checks (YRQOL_TEST_OFFSCREEN), which start the game this way with no game to start.
+					wchar_t box[1600], off[4];
+					g_play = PL_FAILED;
+					KillTimer(hwnd, (UINT_PTR)wp);
+					if (GetEnvironmentVariableW(L"YRQOL_TEST_OFFSCREEN", off, 4)) { DestroyWindow(hwnd); return 0; }
+					_snwprintf_s(box, 1600, _TRUNCATE, L"%s\n\n%s", g_hookFail ? HookFailText() : g_failText,
+						Tr(L"Press Yes to copy the details for a bug report."));
+					if (MessageBoxW(hwnd, box, L"Battle Lab", MB_ICONERROR | MB_YESNO) == IDYES) CopyDetails();
 					DestroyWindow(hwnd);
 					return 0;
 				}
@@ -1299,14 +1788,14 @@ static void DrawAll(HDC mem)
 
 static void RenderAll(const wchar_t* dir)
 {
-	static const struct { const wchar_t* name; int screen, upd, play; BOOL newer; int err; BOOL maint, hook, plain; } k[] = {
+	static const struct { const wchar_t* name; int screen, upd, play; BOOL newer; int err; BOOL maint, hook, plain; int fail; } k[] = {
 		{ L"home", SC_HOME, U_IDLE, PL_IDLE, FALSE, 0 }, { L"starting", SC_HOME, U_IDLE, PL_STARTING, FALSE, 0 },
 		{ L"failed", SC_HOME, U_IDLE, PL_FAILED, FALSE, 0 }, { L"checking", SC_HOME, U_CHECKING, PL_IDLE, FALSE, 0 },
 		{ L"current", SC_HOME, U_CURRENT, PL_IDLE, FALSE, 0 }, { L"off", SC_HOME, U_OFF, PL_IDLE, FALSE, 0 },
 		{ L"available", SC_HOME, U_AVAILABLE, PL_IDLE, TRUE, 0 }, { L"downloading", SC_HOME, U_DOWNLOADING, PL_IDLE, TRUE, 0 },
 		{ L"verifying", SC_HOME, U_VERIFYING, PL_IDLE, TRUE, 0 }, { L"error", SC_HOME, U_ERROR, PL_IDLE, FALSE, R_CONNECT },
 		{ L"home-newer", SC_HOME, U_IDLE, PL_IDLE, TRUE, 0 }, { L"settings", SC_SETTINGS, U_IDLE, PL_IDLE, FALSE, 0 },
-		{ L"uninstall", SC_UNINSTALL, U_IDLE, PL_IDLE, FALSE, 0 }, { L"refused", SC_HOME, U_ERROR, PL_IDLE, FALSE, R_SIG },
+		{ L"uninstall", SC_UNINSTALL, U_IDLE, PL_IDLE, FALSE, 0 }, { L"keys", SC_KEYS, U_IDLE, PL_IDLE, FALSE, 0 }, { L"refused", SC_HOME, U_ERROR, PL_IDLE, FALSE, R_SIG },
 		{ L"running", SC_HOME, U_IDLE, PL_RUNNING, FALSE, 0 }, { L"failed-installed", SC_HOME, U_IDLE, PL_FAILED, FALSE, 0, TRUE },
 		{ L"settings-installed", SC_SETTINGS, U_IDLE, PL_IDLE, FALSE, 0, TRUE }, { L"error-limit", SC_HOME, U_ERROR, PL_IDLE, FALSE, R_LIMIT },
 		{ L"error-none", SC_HOME, U_ERROR, PL_IDLE, FALSE, R_NONE }, { L"error-bad", SC_HOME, U_ERROR, PL_IDLE, FALSE, R_BAD },
@@ -1314,6 +1803,13 @@ static void RenderAll(const wchar_t* dir)
 		{ L"error-run", SC_HOME, U_ERROR, PL_IDLE, FALSE, R_RUN }, { L"failed-hooks", SC_HOME, U_IDLE, PL_FAILED, FALSE, 0, FALSE, TRUE },
 		{ L"failed-hooks-installed", SC_HOME, U_IDLE, PL_FAILED, FALSE, 0, TRUE, TRUE },
 		{ L"plain", SC_HOME, U_IDLE, PL_FAILED, FALSE, 0, FALSE, FALSE, TRUE }, { L"plain-installed", SC_HOME, U_IDLE, PL_FAILED, FALSE, 0, TRUE, FALSE, TRUE },
+		// a game that closed early, what FailDiag names (fail: FAIL_*), the longest names a player is likely to see
+		{ L"failed-copy-missing", SC_HOME, U_IDLE, PL_FAILED, FALSE, 0, TRUE, FALSE, FALSE, FAIL_COPY_MISSING },
+		{ L"failed-copy-missing-dev", SC_HOME, U_IDLE, PL_FAILED, FALSE, 0, FALSE, FALSE, FALSE, FAIL_COPY_MISSING },
+		{ L"failed-source-missing", SC_HOME, U_IDLE, PL_FAILED, FALSE, 0, TRUE, FALSE, FALSE, FAIL_SOURCE_MISSING },
+		{ L"failed-extra", SC_HOME, U_IDLE, PL_FAILED, FALSE, 0, TRUE, FALSE, FALSE, FAIL_EXTRA },
+		{ L"failed-extra-dev", SC_HOME, U_IDLE, PL_FAILED, FALSE, 0, FALSE, FALSE, FALSE, FAIL_EXTRA },
+		{ L"failed-differs", SC_HOME, U_IDLE, PL_FAILED, FALSE, 0, TRUE, FALSE, FALSE, FAIL_DIFFERS },
 	};
 	wcscpy_s(g_rel.tag, 32, L"9.9.9");
 	wcscpy_s(g_rel.notes, 1500, L"• First sample line of release notes.\n• Second sample line, long enough to show how a line wraps inside the notes box of the launcher.\n• Third.");
@@ -1325,6 +1821,10 @@ static void RenderAll(const wchar_t* dir)
 		g_canMaint = k[i].maint;
 		g_hookFail = k[i].hook;
 		g_plain = k[i].plain;
+		g_failText[0] = 0;
+		if (StartsWithI(k[i].name, L"failed-") && !k[i].hook)
+			FailText(k[i].fail, k[i].fail == FAIL_EXTRA ? L"expandmd06.mix, expandmd07.mix" : k[i].fail == FAIL_DIFFERS
+				? L"ra2md.mix, multimd.mix, expandmd01.mix" : L"movmd03.mix, expandmd01.mix", 0xC0000005);
 		g_errDownload = g_err >= R_HASH;
 		g_dlDone = 13000000; g_dlTotal = 28619021;
 		wcscpy_s(g_latest, 32, k[i].newer ? L"9.9.9" : k[i].upd == U_CURRENT ? GEN_VERSION : L"");
@@ -1414,6 +1914,21 @@ static int SelfTestLang(const wchar_t* dir, const wchar_t* out)
 	return 0;
 }
 
+// FailDiag on a made-up game folder (scripts/test-launcher.py): "TEXT <the failed screen's text>", then Copy details.
+static int SelfTestFail(const wchar_t* dir, const wchar_t* code, const wchar_t* out)
+{
+	FILE* f = NULL;
+	if (_wfopen_s(&f, out, L"w, ccs=UTF-8") || !f) return 2;
+	g_selftestFail = TRUE;
+	PathPrintf(g_game, MAX_PATH, L"%s\\", dir);
+	g_canMaint = TRUE;
+	g_hookFail = wcstoul(code, NULL, 0) == 3;
+	FailDiag(wcstoul(code, NULL, 0));
+	fwprintf(f, L"TEXT %s\n%s", g_failText, g_details);
+	fclose(f);
+	return 0;
+}
+
 // 0 = done (the game was open: brought forward), 1 = refused, 2 = start the game.
 static int JoinLink(const wchar_t* link)
 {
@@ -1478,6 +1993,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR args, int show)
 	if (argc >= 3 && wcscmp(argv[1], L"--selftest-update") == 0) return SelfTestUpdate(argv[2]);
 	if (argc >= 4 && wcscmp(argv[1], L"--selftest-join") == 0) return SelfTestJoin(argv[2], argv[3]);
 	if (argc >= 4 && wcscmp(argv[1], L"--selftest-lang") == 0) return SelfTestLang(argv[2], argv[3]);
+	if (argc >= 5 && wcscmp(argv[1], L"--selftest-faildiag") == 0) return SelfTestFail(argv[2], argv[3], argv[4]);
 	if (argc >= 3 && wcscmp(argv[1], L"--join") == 0) {
 		int r = JoinLink(argv[2]);
 		if (r != 2) return r;
@@ -1521,17 +2037,18 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR args, int show)
 	SkinFonts(g_inst);
 
 	// the buttons, in Tab order
-	static const int ids[] = { ID_PLAY, ID_UPDATE, ID_SETTINGS, ID_A, ID_B, ID_BACK, ID_AUTO, ID_CLOSEPLAY, ID_FOLDER, ID_REPAIR,
-		ID_UNINSTALL, ID_WIPE, ID_UNYES, ID_UNNO, ID_DISCORD, ID_WEB, ID_GIT, ID_EXIT, ID_MIN, ID_CLOSE };
-	static const wchar_t* names[] = { TRN(L"PLAY"), TRN(L"CHECK FOR UPDATES"), TRN(L"SETTINGS"), TRN(L"OK"), TRN(L"CLOSE"), TRN(L"BACK"),
+	static const int ids[] = { ID_PLAY, ID_UPDATE, ID_SETTINGS, ID_A, ID_B, ID_KEYS, ID_BACK, ID_AUTO, ID_CLOSEPLAY, ID_FOLDER, ID_REPAIR,
+		ID_UNINSTALL, ID_KEXPORT, ID_KIMPORT, ID_KFOLDER, ID_WIPE, ID_UNYES, ID_UNNO, ID_DISCORD, ID_WEB, ID_GIT, ID_EXIT, ID_MIN, ID_CLOSE };
+	static const wchar_t* names[] = { TRN(L"PLAY"), TRN(L"CHECK FOR UPDATES"), TRN(L"SETTINGS"), TRN(L"OK"), TRN(L"CLOSE"), TRN(L"KEYBOARD"), TRN(L"BACK"),
 		TRN(L"Check for updates when the launcher opens"), TRN(L"Close the launcher when the game starts"), TRN(L"OPEN FOLDER"), TRN(L"REPAIR"),
-		TRN(L"UNINSTALL"), TRN(L"Also delete my saved games, screenshots and settings"), TRN(L"UNINSTALL"), TRN(L"CANCEL"), L"DISCORD", TRN(L"WEBSITE"), L"GITHUB", TRN(L"EXIT"),
+		TRN(L"UNINSTALL"), TRN(L"EXPORT"), TRN(L"IMPORT"), TRN(L"OPEN FOLDER"), TRN(L"Also delete my saved games, screenshots and settings"), TRN(L"UNINSTALL"), TRN(L"CANCEL"), L"DISCORD", TRN(L"WEBSITE"), L"GITHUB", TRN(L"EXIT"),
 		TRN(L"Minimise"), TRN(L"Close") };
 	for (int i = 0; i < (int)(sizeof ids / sizeof ids[0]); i++)
 		CreateWindowExW(0, L"BUTTON", Tr(names[i]), WS_CHILD | BS_OWNERDRAW | (ids[i] == ID_MIN || ids[i] == ID_CLOSE ? 0 : WS_TABSTOP),
 			0, 0, 10, 10, g_wnd, (HMENU)(INT_PTR)ids[i], inst, NULL);
 	CreateWindowExW(0, L"STATIC", L"", WS_CHILD, 0, 0, 0, 0, g_wnd, (HMENU)(INT_PTR)ID_STATE, inst, NULL);
 	CreateWindowExW(0, L"STATIC", L"", WS_CHILD, 0, 0, 0, 0, g_wnd, (HMENU)(INT_PTR)ID_UPDCMD, inst, NULL);
+	CreateWindowExW(0, L"STATIC", L"", WS_CHILD, 0, 0, 0, 0, g_wnd, (HMENU)(INT_PTR)ID_NOTE, inst, NULL);
 
 	if (renderDir) { RenderAll(renderDir); DestroyWindow(g_wnd); return 0; }
 

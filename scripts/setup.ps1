@@ -281,6 +281,8 @@ function Invoke-Apply {
     $p = Join-Path $DevDir $old
     if (Test-Path -LiteralPath $p -PathType Leaf) { Remove-Item -LiteralPath $p -Force; Info "removed $old (no Ares since 0.3.0)" }
   }
+  # Key presets' folder, as install_apply.py makes it (PRESETS_DIR)
+  New-Item -ItemType Directory -Force (Join-Path $DevDir 'Keyboard Presets') | Out-Null
   # The WINEDLLOVERRIDES line: under Wine our ddraw.dll and wsock32.dll must win over Wine's builtins (Windows ignores
   # it); the same line as install_apply.py PLAY_WINE.
   Set-Content (Join-Path $DevDir 'Play.cmd') "@echo off`r`ncd /d `"%~dp0`"`r`nset `"WINEDLLOVERRIDES=ddraw,wsock32=n,b;%WINEDLLOVERRIDES%`"`r`nset BATTLELAB_HOOK_DLLS=CnCNet-Spawner.dll,Phobos.dll`r`n`"%~dp0gamemd.exe`" $GameSwitches %*`r`n" -Encoding ascii

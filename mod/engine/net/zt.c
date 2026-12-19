@@ -876,6 +876,7 @@ static int g_nfriends;
 static int g_nrequests;   /* the last g_nrequests of g_friends: friend requests (no code, status "Friend request") */
 static char g_pblob[P_BLOB];
 static DWORD g_lastPresence;
+static volatile LONG g_saidBye;   /* the game is closing and said so: no status after that (zt_presence_bye) */
 static volatile LONG g_online;
 typedef struct { uint64_t node; char blob[P_BLOB]; DWORD seen; uint32_t theirTick; DWORD theirAt; int rtt;
 	uint64_t alias; DWORD aliasAt; } pres_t;   /* alias: the throwaway node a friend hosts an Open room on (P_ALIAS) */
@@ -1468,7 +1469,7 @@ static void presence_send(int bye)
 	uint32_t echo[MAX_FRIENDS], age[MAX_FRIENDS];
 	char blob[P_BLOB], rtok[MAX_FRIENDS][FTOK_LEN + 1];
 	DWORD now = GetTickCount();
-	if (!g_self) return;   /* restarting: no node yet */
+	if (!g_self || (!bye && g_saidBye)) return;   /* restarting: no node yet; or closing */
 	int const alias = g_onRoom != 0;   /* hosting an Open room: our status goes out from the throwaway node (P_ALIAS) */
 	uint64_t dst[MAX_FRIENDS];
 	EnterCriticalSection(&g_mlock);
@@ -3586,9 +3587,15 @@ void zt_lobby_activity(void)
 	if (InterlockedExchange(&g_inMatch, 0)) LOG("zt: our game is back in the lobby");
 }
 
-/* 1 = ZeroTier reports our own node offline (our side lost the internet), 0 = online or not started. */
-void zt_presence_bye(void) { if (g_online) presence_send(1); }
+/* The game is closing (it ends right after). The 4 s timer could still send our status before the process was gone, and
+   friends then saw us online for another PRESENCE_TTL_MS. */
+void zt_presence_bye(void)
+{
+	InterlockedExchange(&g_saidBye, 1);
+	if (g_online) presence_send(1);
+}
 
+/* 1 = ZeroTier reports our own node offline (our side lost the internet), 0 = online or not started. */
 int zt_offline(void) { return g_online && g_nodeOffline ? 1 : 0; }
 /* Milliseconds since any member was last heard from (0x7FFFFFFF with none). */
 DWORD zt_heard_ms(void)

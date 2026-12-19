@@ -29,7 +29,7 @@ Soviet / Yuri sidebar palette has no blue (our Phobos draws these with palette.p
 qolrdyg.pcx / qolrdyb.pcx / qolrdya.pcx (with --game): the game room's "ready" star, wolacpt.pcx recoloured green / sky blue / grey (AI rows)
 (colour-blind mode); our Phobos shows the game's red star for players who haven't accepted yet.
 """
-import argparse, os, struct, sys
+import argparse, hashlib, os, struct, sys
 
 CANVAS_W, CANVAS_H = 28, 27       # same canvas as the Allied tab art (tab00.shp in sidec01.mix)
 BAR_Y, BAR_H = 22, 5              # bottom five rows of the tab: border, 3 rows track/fill, border
@@ -227,45 +227,19 @@ def write_ready_stars(out_dir: str, game_dir: str):
         with open(p, 'wb') as f: f.write(out)
         print(f'wrote {p} ({len(out)} bytes, game room ready star)')
 
-YURI_HUE = 280 / 360                     # Yuri purple, as in FactionTheme.cpp and UIBKGDY.PAL
-YURI_SIDEBAR_PAL = 0x0B8D57C4            # sidec02md.mix's sidebar palette (its file name is not known)
+OLD_YURI_RADAR = '53a23a85d471074bdaee66dd35d7b1ed802eef1bd3ce8bfd4deee79c9b436f62'
 
-def is_gold(rgb) -> bool:
-    h, s, v = colorsys.rgb_to_hsv(*(c / 255 for c in rgb))
-    return (h < 70 / 360 or h > 340 / 360) and s > 0.25 and v > 0.08
-
-def purple_map(P, used):
-    """palette index -> index: each gold/red colour in `used` to the nearest purple of the same saturation and
-    brightness. Remap indices 16-31 (house colour) are never picked."""
-    candidates = [j for j in range(1, 256) if not 16 <= j <= 31 and not is_gold(P[j])]
-    out = {}
-    for i in used:
-        if i == 0 or 16 <= i <= 31 or not is_gold(P[i]):
-            continue
-        _, s, v = colorsys.rgb_to_hsv(*(c / 255 for c in P[i]))
-        t = [c * 255 for c in colorsys.hsv_to_rgb(YURI_HUE, s, v)]
-        out[i] = min(candidates, key=lambda j: sum(w * (a - b) ** 2 for w, a, b in zip((3, 4, 2), P[j], t)))
-    return out
-
-def write_yuri_radar(out_dir: str, game_dir: str):
-    """radary.shp: the Yuri sidebar's radar box (sidec02md.mix) has gold strips down both edges, the only gold left
-    on the otherwise purple Yuri sidebar. Same art with those colours purple, as a loose file (loose files win over
-    the archives). Only the Yuri side loads radary.shp, so Allied and Soviet are untouched."""
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    import mix
-    hits = [m for m in mix.find_all(game_dir, 'radary.shp') if YURI_SIDEBAR_PAL in m.entries]
-    if not hits:
-        print('radary.shp / Yuri sidebar palette not found: Yuri radar box left as it is')
-        return
-    m = hits[0]
-    P = palette_rgb(m._read(*m.entries[YURI_SIDEBAR_PAL]))
-    original = m.read('radary.shp')
-    _, _, fr = read_shp(original)
-    mapping = purple_map(P, set().union(*(set(px) for *_, px in fr)))
-    out = recolour_shp(original, mapping)
+def remove_old_yuri_radar(out_dir: str, game_dir: str):
+    """Up to 0.3.0 we wrote a loose radary.shp (Yuri's radar box with its gold strips recoloured), which hides the
+    game's own. Remove it: by its hash, or when the source game has no loose one. Any other file stays."""
     p = os.path.join(out_dir, 'radary.shp')
-    with open(p, 'wb') as f: f.write(out)
-    print(f'wrote {p} ({len(out)} bytes, Yuri radar box: {len(mapping)} gold colours purple)')
+    if not os.path.isfile(p):
+        return
+    with open(p, 'rb') as f: ours = hashlib.sha256(f.read()).hexdigest() == OLD_YURI_RADAR
+    other = os.path.normcase(os.path.abspath(game_dir)) != os.path.normcase(os.path.abspath(out_dir))
+    if ours or (other and not os.path.exists(os.path.join(game_dir, 'radary.shp'))):
+        os.remove(p)
+        print(f"removed {p} (our recoloured Yuri radar box: the game's own is back)")
 
 def write_all(out_dir: str):
     shp = progress_shp()
@@ -308,7 +282,7 @@ def main():
         write_pips(a.out, a.game)
         write_colorblind(a.out, a.game)
         write_ready_stars(a.out, a.game)
-        write_yuri_radar(a.out, a.game)
+        remove_old_yuri_radar(a.out, a.game)
 
 if __name__ == '__main__':
     main()

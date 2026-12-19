@@ -47,5 +47,6 @@ LRESULT vin_sync(HWND hwnd, WPARAM rounds, LPARAM number);
 LRESULT vin_stall(WPARAM ms);
 #define VIN_AWAY_PROP "YRQOL_AWAY"   /* set on the game window meanwhile: QoL::GameInFront in our Phobos answers no */
 LRESULT vin_away(HWND hwnd, BOOL away);
+LRESULT vin_resize(HWND hwnd, int width, int height);
 
 #endif

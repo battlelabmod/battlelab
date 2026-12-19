@@ -43,7 +43,10 @@ HOOK_DLLS = ','.join(a[3:] for a in DLL_ORDER.split())
 # Play.cmd's Wine line: the same DLLs mod/linux/play.sh overrides; setup.ps1
 # writes the same line into the dev copy's Play.cmd.
 PLAY_WINE = 'set "WINEDLLOVERRIDES=ddraw,wsock32=n,b;%WINEDLLOVERRIDES%"'
-SKIP_DIRS = {'savesdir', 'rmcache', 'debug', 'screenshots', 'saved games', 'zerotier'}
+PRESETS_DIR = 'Keyboard Presets'   # KeyboardMenu.cpp PresetDir, launcher.c PresetDir
+# Keyboard Presets: the player's own presets in Battle Lab; a source game folder with one of its own (another modded
+# copy) must not overwrite them on every repair or update.
+SKIP_DIRS = {'savesdir', 'rmcache', 'debug', 'screenshots', 'saved games', 'zerotier', PRESETS_DIR.lower()}
 SKIP_FILES = {'steam_autocloud.vdf'}
 # The player's own settings: never overwritten by the game's copy once Battle Lab has them (repair, reinstall,
 # update). ddraw.ini too: an original folder with its own cnc-ddraw would otherwise replace Battle Lab's display
@@ -114,6 +117,19 @@ def exe_layout_ok(exe):
     return ts == 0x3BDF544E and ep == 0x7CD80F
 
 
+_MIX = None
+
+
+def mixmod():
+    """scripts/mix.py, loaded once (the stock file table, the archive reader)."""
+    global _MIX
+    if _MIX is None:
+        spec = importlib.util.spec_from_file_location('mix', os.path.join(HERE, 'mix.py'))
+        _MIX = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(_MIX)
+    return _MIX
+
+
 def check_game(game):
     """'' when `game` is a usable Yuri's Revenge folder, else the reason (for the player)."""
     if not game or not os.path.isdir(game):
@@ -123,8 +139,14 @@ def check_game(game):
         if 'game.exe' in names or 'ra2.exe' in names:
             return "That's Red Alert 2 without Yuri's Revenge. Pick the folder that has gamemd.exe (Yuri's Revenge)."
         return "That folder has no gamemd.exe: it isn't a Yuri's Revenge folder."
-    missing = [m for m in ('ra2md.mix', 'langmd.mix', 'ra2.mix', 'language.mix') if m not in names]
+    missing = mixmod().stock_report(game)[0]
     if missing:
+        # A CD install can leave these on the disc, and installing again leaves them there again. The patch's own
+        # expandmd01.mix may be missing as well: it is named once these are in.
+        disc = [n for n in missing if n in mixmod().DISC_FILES]
+        if disc and all(n in disc or n == 'expandmd01.mix' for n in missing):
+            return ('Some game files are missing there (' + ', '.join(disc) + '). If you installed the game from CDs, copy them from '
+                    "the Yuri's Revenge disc into that folder. Otherwise repair or reinstall the game. Then try again.")
         return 'Some game files are missing there (' + ', '.join(missing) + '). Repair or reinstall the game, then try again.'
     exe = next(os.path.join(game, n) for n in os.listdir(game) if n.lower() == 'gamemd.exe')
     try:
@@ -134,6 +156,33 @@ def check_game(game):
     except (OSError, struct.error):
         return "gamemd.exe there couldn't be read."
     return ''
+
+
+def left_out(game):
+    """Top-level files of the game folder Battle Lab doesn't copy or build from: other mods' archives (any .mix that
+    isn't the stock game's) and loose INIs that would replace the game's rules (mix.MOD_INI). Names as on disk."""
+    mix = mixmod()
+    return sorted(n for n in os.listdir(game) if os.path.isfile(os.path.join(game, n))
+                  and ((n.lower().endswith('.mix') and n.lower() not in mix.STOCK_MIXES) or mix.MOD_INI.match(n)))
+
+
+def game_notes(game, optional=True):
+    """The game page's warnings for a usable folder (check_game ''), one line each, and whether it looks modded:
+    (lines, modded). Never a reason to refuse: a CD or Origin game can differ from the Steam sizes.
+    optional=False leaves out the missing files the game starts without (an update says nothing about them)."""
+    _, other, _, differs = mixmod().stock_report(game)
+    extra = left_out(game)
+    lines = []
+    if other and optional:
+        lines.append(f"Your game folder lacks some of the game's files ({', '.join(other)}). Battle Lab may still work "
+                     'without them; if the game doesn\'t start, repair or reinstall the game.')
+    if extra:
+        lines.append(f"Files of another mod are in your game folder ({', '.join(extra)}). Battle Lab leaves them out "
+                     'of its copy and uses the game\'s own files.')
+    if differs:
+        lines.append(f"Some game files differ from the Steam / EA app release ({', '.join(differs)}). If the game "
+                     "doesn't start, use a clean install of the game.")
+    return lines, bool(extra or differs)
 
 
 # ---------------------------------------------------------------- INI helpers (scripts/setup.ps1 Merge-Ini / Add-DefaultHotkeys)
@@ -381,10 +430,13 @@ def copy_file(src, out):
 
 def copy_game(game, dest, repair=False):
     files = []
+    skip_top = {n.lower() for n in left_out(game)}   # other mods' archives and INIs
     for root, dirs, names in os.walk(game):
         dirs[:] = [d for d in dirs if d.lower() not in SKIP_DIRS]
         for n in names:
             if n.lower() in SKIP_FILES or n.lower().endswith('.log'):
+                continue
+            if root == game and n.lower() in skip_top:
                 continue
             src = os.path.join(root, n)
             out = os.path.join(dest, os.path.relpath(src, game))
@@ -439,7 +491,7 @@ SETTINGS_NAMES = {'ra2md.ini', 'keyboardmd.ini'}
 def kept_name(n):
     """What an uninstall keeps unless the player asks for everything to go (installer.c KeptName)."""
     n = n.lower()
-    return n in {'saved games', 'screenshots'} | SETTINGS_NAMES or (len(n) > 4 and n.endswith('.sav'))
+    return n in {'saved games', 'screenshots', PRESETS_DIR.lower()} | SETTINGS_NAMES or (len(n) > 4 and n.endswith('.sav'))
 
 
 def needs_move(top):
@@ -490,14 +542,48 @@ def extract_base_from_mixes(game, names, out):
     """What mix.py extract-base writes for these names, from the MIX files alone. Battle Lab's own copy of the game has
     our merged INIs loose next to them, which extract-base would take for the base; they are only read past here,
     never moved or deleted, so an update that stops leaves them as they were."""
-    spec = importlib.util.spec_from_file_location('mix', os.path.join(HERE, 'mix.py'))
-    mix = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mix)
+    mix = mixmod()
     for name in names:
         hits = mix.find_all(game, name)
         if hits:
             with open(os.path.join(out, name), 'wb') as f:
                 f.write(hits[0].read(name))
+
+
+ASIDE_DIR = 'Left out by Battle Lab'   # other mods' files moved out of Battle Lab's copy when the original is gone
+
+
+def clean_copy(dest, from_copy, ours, game=None):
+    """Repair / update: another mod's archives and INIs an earlier Battle Lab copied in (it copied the whole folder)
+    leave the copy, so the game in it runs on the game's own files. One the original folder (`game`) still has is
+    deleted (the original keeps its own); one it doesn't have (the player put it into Battle Lab's game, or the
+    original is gone: from_copy) moves into ASIDE_DIR, which the game doesn't read. `ours`: INIs Battle Lab writes
+    itself next, which stay."""
+    gone = [n for n in left_out(dest) if n.lower() not in ours]
+    kept = None if from_copy or not game else {n.lower() for n in os.listdir(game)}
+    moved = []
+    for n in gone:
+        p = os.path.join(dest, n)
+        os.chmod(p, 0o666)
+        if from_copy or (kept is not None and n.lower() not in kept):
+            os.makedirs(os.path.join(dest, ASIDE_DIR), exist_ok=True)
+            os.replace(p, os.path.join(dest, ASIDE_DIR, n))
+            moved.append(n)
+        else:
+            os.remove(p)
+    if moved:
+        # ASIDE_DIR's name spelled out: Setup translates a line with one part in it (lang.h TrLine)
+        say('WARN', f"Files of another mod ({', '.join(moved)}) were moved out of Battle Lab's game into its folder "
+                    '"Left out by Battle Lab". Battle Lab runs on the game\'s own files.')
+    removed = [n for n in gone if n not in moved]
+    if removed:
+        say('INFO', f"removed other mods' files from the copy: {', '.join(removed)}")
+    return gone
+
+
+def repair_lacks(game, dest):
+    """Stock files neither the original game folder nor Battle Lab's copy has: Repair can't put them back."""
+    return [n for n in mixmod().stock_report(game)[1] if not os.path.exists(os.path.join(dest, n))]
 
 
 def install(a):
@@ -509,6 +595,9 @@ def install(a):
     # copy in Game: its MIX files are the game's, so the copy step is skipped and the base INIs come from its MIX files.
     real = lambda p: os.path.normcase(os.path.realpath(p))
     from_copy = a.repair and real(game) == real(os.path.join(top, GAME_DIR))
+    if not from_copy:   # the game page showed them; the Done page lists them again (Repair skips that page). Battle
+        for line in game_notes(game, not a.repair)[0]:   # Lab's own copy has our rulesmd.ini loose: no note on it
+            say('WARN', line)
     if not from_copy and folders_overlap(game, top):
         fail('Pick a Battle Lab folder outside your game folder, and a game folder outside Battle Lab\'s: '
              'your game stays as it is.')
@@ -529,6 +618,13 @@ def install(a):
     os.makedirs(dest, exist_ok=True)
 
     say('STEP', 'Checking your game files' if a.repair else 'Copying your game')
+    if a.repair:
+        overlays = os.path.join(payload, 'mod', 'overlays')
+        clean_copy(dest, from_copy, {n.lower() for n in os.listdir(overlays)} if os.path.isdir(overlays) else set(), game)
+        lacking = repair_lacks(game, dest)
+        if lacking and not from_copy:
+            # Only files the game starts without (check_game refuses the folder for any other): the log, no warning
+            say('INFO', f"not in the game folder either, so not put back: {', '.join(lacking)}")
     if from_copy:
         say('INFO', 'the original game folder is not there: updating from the game copy in Battle Lab')
     else:
@@ -575,6 +671,9 @@ def install(a):
     # PLAY_WINE: under Wine (Linux players run Setup and Battle Lab.exe there) the game must load our ddraw.dll, which
     # places the hooks, and our wsock32.dll, not Wine's builtins; Wine reads WINEDLLOVERRIDES from the environment a
     # program starts with, and Windows ignores it. The player's own overrides come after ours, so theirs still win.
+    # Key presets (the game's Keyboard page, the launcher's KEYBOARD page) are .ini files in this folder: made here so
+    # the player can find it before saving the first one (setup.ps1 makes the dev copy's).
+    os.makedirs(os.path.join(dest, PRESETS_DIR), exist_ok=True)
     with open(os.path.join(dest, 'Play.cmd'), 'w', encoding='ascii', newline='') as f:
         f.write(f'@echo off\r\ncd /d "%~dp0"\r\n{PLAY_WINE}\r\nset BATTLELAB_HOOK_DLLS={HOOK_DLLS}\r\n"%~dp0gamemd.exe" {GAME_SWITCHES} %*\r\n')
     # The copy's gamemd.exe stays exactly the player's own (its icon and name everywhere,
@@ -672,8 +771,16 @@ def main():
     ap.add_argument('--repair', action='store_true', help='repair / update an existing Battle Lab folder')
     a = ap.parse_args()
     if a.cmd == 'check':
+        # Setup's game page (installer.c CheckGame): the reason, or OK then a line per warning and MODDED when the
+        # folder looks like another mod's (Setup then offers a clean game it found, if any)
         why = check_game(a.game)
         print(why or 'OK')
+        if not why:
+            lines, modded = game_notes(a.game)
+            for line in lines:
+                print('WARN', line)
+            if modded:
+                print('MODDED')
         sys.exit(1 if why else 0)
     if a.cmd == 'selftest':
         assert pick_resolution(3840, 2160) == (1920, 1080) and pick_resolution(1024, 576) == (800, 600)
