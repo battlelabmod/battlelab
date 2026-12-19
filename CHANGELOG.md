@@ -27,7 +27,7 @@ What changed in each Battle Lab release, for players. Online play needs everyone
 - Friends: a friend who closes the game shows as offline at once. Now and then they stayed online in your list for another 15 seconds.
 - Multiplayer rooms: Start Game works at the first press when a joined player has picked a team. The countdown stopped at "5..." with "Countdown stopped", because that player's Ready went off by itself.
 - Multiplayer: a game room with 7 or 8 players no longer overflows the packet that carries the room's settings. The settings didn't fit, so the host's game could crash or the other players could get them cut short. Now settings that long are sent in parts.
-- Start-up: Battle Lab now starts with a CD / retail copy of Yuri's Revenge 1.001 too. Its game closed at once, before its window came up, or asked for the CD: that version still checks for its own launcher and its disc, which the Steam and EA app versions have switched off. Battle Lab now switches both off the same way.
+- Start-up: CD / retail copies of Yuri's Revenge 1.001 now start and run like the Steam and EA app versions. Before, the game closed before its window came up.
 - Tesla Coils, Tesla Tanks and Tesla Troopers fire their blue-white lightning again. Since 0.3.0 the bolts were drawn black.
 - Skirmish: in Battle, rows set to "None" show no team ("---") instead of a greyed-out "D". A row you set to a computer player still starts on team D, as before.
 - Random maps: Load Map gives you the map you saved. Before, it kept the settings but made a new map every time. Maps you saved earlier load right too.
