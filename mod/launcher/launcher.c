@@ -51,7 +51,16 @@
 #include <time.h>
 #include <tlhelp32.h>
 #include "skin.h"   // the look shared with the setup: colours, fonts, buttons, the window frame
+#include "skinbox.h"   // its message box
 #include "safefile.h"   // shared with the setup: private temp folders, random names, SHA-256 of an open file
+#include "mapcache.h"   // what the check said about the maps already here, so each is checked whole once
+#include "mapname.h"    // the map file names a room can send (also built into the game)
+#include "mapcheck.h"   // is a file a map the game can load (also built into the game for maps a host sends)
+#include "modecheck.h"  // is a file a mode pack the game can take (custom modes)
+#include "terrainpack.h" // the player's own copy of the Terrain Expansion, for the maps that need it
+#include "packread.h"   // what a terrain pack holds, and whether it is sound
+#include "packstore.h"  // where the terrain packs are kept, and in which order
+#include "zipread.h"    // the files of a zip given to Import
 #include "stockfiles.h"   // the stock game's files (scripts/mix.py STOCK_FILES): what a game that didn't start lacks
 #ifdef YRQOL_TEST_KEY
 #include "test_pubkey.h"     // test builds only (build-launcher.ps1 -TestPubKey, made by test-launcher.py): a throwaway key
@@ -67,10 +76,10 @@ typedef char k_releasePubIs72Bytes[sizeof k_releasePub == 72 ? 1 : -1];
 #define INI_NAME L"BattleLabLauncher.ini"
 #define GAME_DIR L"Game"   // install_apply.py GAME_DIR, installer.c GAME_DIR
 
-enum { ID_MIN = 100, ID_CLOSE, ID_PLAY = 110, ID_UPDATE, ID_SETTINGS, ID_WEB, ID_GIT, ID_EXIT, ID_DISCORD, ID_KEYS,
-	ID_A = 120, ID_B, ID_BACK = 130, ID_AUTO, ID_CLOSEPLAY, ID_FOLDER, ID_REPAIR, ID_UNINSTALL, ID_KEXPORT, ID_KIMPORT, ID_KFOLDER,
-	ID_WIPE = 140, ID_UNYES, ID_UNNO, ID_STATE = 150, ID_UPDCMD, ID_NOTE };   // ID_UPDCMD: test mode, the update command not run; ID_NOTE: the status bar's note
-enum { SC_HOME, SC_SETTINGS, SC_UNINSTALL, SC_KEYS };
+enum { ID_MIN = 100, ID_CLOSE, ID_PLAY = 110, ID_UPDATE, ID_SETTINGS, ID_WEB, ID_GIT, ID_EXIT, ID_DISCORD, ID_KEYS, ID_MAPS, ID_MIMPORT,
+	ID_A = 120, ID_B, ID_BACK = 130, ID_AUTO, ID_CLOSEPLAY, ID_FOLDER, ID_REPAIR, ID_UNINSTALL, ID_KEXPORT, ID_KIMPORT, ID_KFOLDER, ID_MFOLDER,
+	ID_WIPE = 140, ID_UNYES, ID_UNNO, ID_STATE = 150, ID_UPDCMD, ID_NOTE, ID_MODES = 160, ID_DIMPORT, ID_DFOLDER, ID_MDELETE, ID_DDELETE, ID_IMPORTLIST, ID_DRAWN, ID_ROWS, ID_MEXPORT, ID_DEXPORT, ID_MFIRST };   // ID_UPDCMD: test mode, the update command not run; ID_NOTE: the status bar's note; ID_DRAWN: test builds, what the status bar last drew; ID_ROWS: the list on the Maps and Modes pages
+enum { SC_HOME, SC_SETTINGS, SC_UNINSTALL, SC_KEYS, SC_MAPS, SC_MODES };
 enum { U_IDLE, U_CHECKING, U_CURRENT, U_AVAILABLE, U_DOWNLOADING, U_VERIFYING, U_ERROR, U_OFF };
 enum { PL_IDLE, PL_STARTING, PL_RUNNING, PL_FAILED };
 // results of the update check / download
@@ -115,8 +124,28 @@ static BOOL g_selftestFail;             // --selftest-faildiag: the original gam
 static int g_hover;                     // id of the button under the mouse (0 = none)
 static wchar_t g_presets[400];          // the key presets' names, for the Keys screen
 static int g_presetCount;               // how many (the tests read it on the state line)
+static int g_mapCount;                  // how many custom maps (maps= on the state line)
+static int g_dlCount;                   // how many downloaded from a host in a room (dl= on the state line)
+static BOOL g_terrain;                  // the Terrain Expansion is in Custom Maps (tx= on the state line)
+static int g_modeCount;                 // how many valid packs imported by hand (modes= on the state line)
+static int g_dlModeCount;               // how many downloaded from a host in a room, Custom Modes\BLDL-<hex>.blmode (mdl= on the state line)
+#define MODES_MAX 32                    // the most packs the game takes (CustomModes.cpp); past it the rest don't load
+#define MODE_LIST_MAX 64
+typedef struct { wchar_t file[MAX_PATH]; wchar_t item[120]; } mode_line;
+static mode_line g_modeList[MODE_LIST_MAX];   // for Import, which refuses a pack that is there already
+static int g_modeListCount;
+// The list on the Maps and on the Modes page, one line each, in the order of the kinds. bad: a map the game leaves out of
+// its list (those come first). name: what the player calls it; text: the whole line; file: its path.
+typedef enum { ROW_HEAD, ROW_NONE, ROW_TERRAIN, ROW_OWN, ROW_HEAD_DL, ROW_NONE_DL, ROW_DL } row_kind;
+typedef struct { row_kind kind; BOOL bad; int at; wchar_t name[200], text[280], file[MAX_PATH]; } list_row;   // at: the order it was added in
+typedef struct { list_row* e; int count, room, stamp; } row_set;   // stamp: another one each time it is read anew
+static row_set g_mapRows, g_modeRows;
+static int g_rowStamp;
 static wchar_t g_note[200];             // a line in the status bar until g_noteUntil
 static DWORD g_noteUntil;
+static BOOL g_noteStays;                // it says why something wasn't done: no time limit, it goes with the next action
+static int g_noteOver;                  // the button under the mouse when the line came: its hint waits until the mouse goes to another one
+static int g_importShown;               // ImportStep
 static volatile LONG g_netBusy, g_cancel;
 static volatile LONGLONG g_dlDone, g_dlTotal;
 static int g_dlOk;                      // downloads that passed the checksum (shown to the tests in ID_STATE)
@@ -261,12 +290,40 @@ static BOOL GameRunningHere(void)
 	return FALSE;
 }
 
-static void Note(const wchar_t* text)
+static void TrackHover(void);
+static void NoteFor(const wchar_t* text, BOOL stays)
 {
 	wcsncpy_s(g_note, 200, text, _TRUNCATE);
 	g_noteUntil = GetTickCount() + 8000;
+	g_noteStays = stays;
+	if (g_wnd) TrackHover();   // a file box or a menu may have closed with the mouse over another button
+	g_noteOver = g_hover;
 	if (g_wnd) SetWindowTextW(GetDlgItem(g_wnd, ID_NOTE), g_note);   // hidden: for the tests
 	if (g_wnd) InvalidateRect(g_wnd, NULL, FALSE);
+}
+
+// What was done: 8 seconds. Why something wasn't: until the player's next action.
+static void Note(const wchar_t* text) { NoteFor(text, FALSE); }
+static void NoteNo(const wchar_t* text) { NoteFor(text, TRUE); }
+
+// TrF for the status bar's one line, with a name (or a file's line, line > 0: its number goes in first) in quotes: a long
+// name is cut short, so that the sentence after it still fits.
+static void TrFit(wchar_t* out, size_t size, const wchar_t* english, int line, const wchar_t* name)
+{
+	wchar_t cut[128];
+	size_t n = wcslen(name);
+	HDC dc = GetDC(NULL);
+	HGDIOBJ old = SelectObject(dc, g_fSmall);
+	if (n > 120) n = 120;
+	for (;; n--) {
+		SIZE sz;
+		if (n && IS_HIGH_SURROGATE(name[n - 1])) n--;
+		swprintf_s(cut, 128, name[n] ? L"%.*s..." : L"%.*s", (int)n, name);
+		if (line > 0) TrF(out, size, english, line, cut); else TrF(out, size, english, cut);
+		if (n < 2 || (GetTextExtentPoint32W(dc, out, (int)wcslen(out), &sz) && sz.cx <= S(STATUS_W))) break;
+	}
+	SelectObject(dc, old);
+	ReleaseDC(NULL, dc);
 }
 
 // ---------------------------------------------------------------- update source
@@ -715,6 +772,13 @@ static int KindOf(int id)
 static BOOL Checked(int id) { return id == ID_AUTO ? g_autoCheck : id == ID_CLOSEPLAY ? g_closeOnPlay : g_wipe; }
 
 // One of our buttons, drawn into rc of dc (winTop: rc's top in window coordinates).
+// A list's heading with how many it holds: "Your maps (152)".
+static const wchar_t* Counted(wchar_t out[120], const wchar_t* heading, int count)
+{
+	_snwprintf_s(out, 120, _TRUNCATE, L"%s (%d)", heading, count);
+	return out;
+}
+
 static void DrawBtn(HDC dc, RECT rc, int id, BOOL hover, BOOL down, BOOL disabled, BOOL focus, int winTop)
 {
 	int kind = KindOf(id);
@@ -727,6 +791,140 @@ static void DrawBtn(HDC dc, RECT rc, int id, BOOL hover, BOOL down, BOOL disable
 	SkinButton(dc, rc, kind, text, f, winTop);
 }
 
+// ---------------------------------------------------------------- the list on the Maps and Modes pages
+// A list box of Windows' own (arrow keys, first letters and screen readers work as anywhere) whose lines we draw, with a scroll bar of
+// ours beside it: the window draws that and takes its clicks. One control for both pages, filled with the page's lines.
+enum { ROW_H = 23, LIST_Y = 238, LIST_W = 418, LIST_BAR = 12 };
+static int g_listScreen, g_listStamp;   // what is in the list box now
+static BOOL g_barDrag;                  // the thumb is held, g_barAt below its top
+static int g_barAt;
+
+static const row_set* RowsHere(void) { return g_screen == SC_MAPS ? &g_mapRows : g_screen == SC_MODES ? &g_modeRows : NULL; }
+static int RowsShown(void) { return g_screen == SC_MODES ? 10 : 12; }
+static int ListMsg(UINT msg, WPARAM wp, LPARAM lp) { return (int)SendMessageW(Ctl(ID_ROWS), msg, wp, lp); }
+
+// The line picked in the list, NULL = none.
+static const list_row* Picked(void)
+{
+	const row_set* rows = RowsHere();
+	int at = rows && g_listScreen == g_screen && g_listStamp == rows->stamp ? ListMsg(LB_GETCURSEL, 0, 0) : LB_ERR;
+	return at >= 0 && at < rows->count ? &rows->e[at] : NULL;
+}
+
+// Is it a map or a mode, not a heading or the Terrain Expansion?
+static BOOL OnePicked(void) { return Picked() && (Picked()->kind == ROW_OWN || Picked()->kind == ROW_DL); }
+
+static BOOL DeletablePicked(void)
+{
+	const list_row* r = Picked();
+	return OnePicked() || (r && r->kind == ROW_TERRAIN) || (r && r->kind == ROW_HEAD_DL && g_screen == SC_MAPS && g_dlCount > 0);
+}
+
+// The terrain packs on the Maps page (one line each, in the player's order), and whether the picked line is one that isn't first.
+static int TerrainRows(void)
+{
+	int n = 0;
+	for (int i = 0; i < g_mapRows.count; i++) n += g_mapRows.e[i].kind == ROW_TERRAIN;
+	return n;
+}
+
+static BOOL FirstablePicked(void)
+{
+	const list_row* r = g_screen == SC_MAPS ? Picked() : NULL;
+	return r && r->kind == ROW_TERRAIN && r > g_mapRows.e && r[-1].kind == ROW_TERRAIN;
+}
+
+static RECT ListFrame(void)
+{
+	RECT r = { S(SCR_X), S(LIST_Y), S(SCR_X + LIST_W), S(LIST_Y) + RowsShown() * S(ROW_H) + 2 * PX };
+	return r;
+}
+
+// Where the scroll bar and its thumb are; FALSE = every line is in view, no bar.
+static BOOL ListBar(RECT* bar, RECT* thumb)
+{
+	const row_set* rows = RowsHere();
+	int count = rows ? rows->count : 0, shown = RowsShown();
+	RECT f = ListFrame();
+	SetRect(bar, f.right - PX - S(LIST_BAR), f.top + PX, f.right - PX, f.bottom - PX);
+	*thumb = *bar;
+	if (count <= shown) return FALSE;
+	int high = bar->bottom - bar->top, t = MulDiv(high, shown, count);
+	if (t < S(24)) t = S(24);
+	thumb->top += MulDiv(high - t, ListMsg(LB_GETTOPINDEX, 0, 0), count - shown);
+	thumb->bottom = thumb->top + t;
+	return TRUE;
+}
+
+static void ListScroll(int top)
+{
+	const row_set* rows = RowsHere();
+	RECT f = ListFrame();
+	if (!rows) return;
+	if (top > rows->count - RowsShown()) top = rows->count - RowsShown();
+	ListMsg(LB_SETTOPINDEX, top < 0 ? 0 : top, 0);
+	InvalidateRect(g_wnd, &f, FALSE);
+}
+
+// The mouse on the scroll bar: hold the thumb, or press above or below it for a page. TRUE = it was ours.
+static BOOL ListPress(POINT p)
+{
+	RECT bar, thumb;
+	if (!RowsHere() || !ListBar(&bar, &thumb) || !PtInRect(&bar, p)) return FALSE;
+	if (PtInRect(&thumb, p)) { g_barDrag = TRUE; g_barAt = p.y - thumb.top; SetCapture(g_wnd); }
+	else ListScroll(ListMsg(LB_GETTOPINDEX, 0, 0) + (p.y < thumb.top ? -RowsShown() : RowsShown()));
+	return TRUE;
+}
+
+static void ListDrag(int y)
+{
+	RECT bar, thumb;
+	if (!RowsHere() || !ListBar(&bar, &thumb)) return;
+	int room = (bar.bottom - bar.top) - (thumb.bottom - thumb.top);
+	if (room > 0) ListScroll(MulDiv(max(0, y - g_barAt - bar.top), RowsHere()->count - RowsShown(), room));
+}
+
+// The page's lines into the list box when they changed or the page did. After a change on the same page nothing is picked, so a second
+// press on Delete deletes nothing, and the list stays where it was scrolled to.
+static void ListFill(void)
+{
+	const row_set* rows = RowsHere();
+	if (!rows) { g_listScreen = 0; return; }
+	ListMsg(LB_SETITEMHEIGHT, 0, S(ROW_H));
+	if (g_listScreen == g_screen && g_listStamp == rows->stamp) return;
+	int top = g_listScreen == g_screen ? ListMsg(LB_GETTOPINDEX, 0, 0) : 0;
+	ListMsg(WM_SETREDRAW, FALSE, 0);
+	ListMsg(LB_RESETCONTENT, 0, 0);
+	for (int i = 0; i < rows->count; i++) ListMsg(LB_ADDSTRING, 0, (LPARAM)rows->e[i].text);
+	g_listScreen = g_screen;
+	g_listStamp = rows->stamp;
+	ListScroll(top);
+	ListMsg(WM_SETREDRAW, TRUE, 0);
+	InvalidateRect(Ctl(ID_ROWS), NULL, TRUE);
+}
+
+static void DrawRow(HDC dc, const RECT* rc, const list_row* r, BOOL picked, BOOL focus)
+{
+	BOOL head = r->kind == ROW_HEAD || r->kind == ROW_HEAD_DL, dim = r->bad || r->kind == ROW_NONE || r->kind == ROW_NONE_DL;
+	int in = S(head ? 8 : 20);
+	Fill(dc, rc->left, rc->top, rc->right, rc->bottom, picked ? C_PRI2 : C_FIELD);
+	Txt(dc, head ? g_fBody : g_fSmall, head ? C_GOLDDIM : dim && !picked ? C_MUTED : C_TEXT, 0, r->text, rc->left + in, rc->top,
+		rc->right - rc->left - in - S(4), rc->bottom - rc->top, DT_SINGLELINE | DT_VCENTER);
+	if (focus) Bevel(dc, rc, C_GOLDDIM, C_GOLDDIM, PX);
+}
+
+// Its frame and scroll bar, on the page (PaintMain).
+static void DrawListFrame(HDC dc)
+{
+	RECT f = ListFrame(), bar, thumb;
+	Fill(dc, f.left, f.top, f.right, f.bottom, C_FIELD);
+	Bevel(dc, &f, C_RULE, C_RULE, PX);
+	if (!ListBar(&bar, &thumb)) return;
+	Fill(dc, bar.left, bar.top, bar.right, bar.bottom, C_SCAN);
+	Grad(dc, &thumb, C_STEEL1, C_STEEL2);
+	Bevel(dc, &thumb, C_STEELHI, C_STEELLO, PX);
+}
+
 static const wchar_t* HintFor(int id)
 {
 	static wchar_t buf[120];
@@ -736,7 +934,7 @@ static const wchar_t* HintFor(int id)
 		if (!g_newer) return Tr(L"See if a newer Battle Lab is out.");
 		TrF(buf, 120, L"Battle Lab %s is out. Click to update.", g_rel.tag);
 		return buf;
-	case ID_SETTINGS: return Tr(L"Launcher options, your keys, repair and uninstall.");
+	case ID_SETTINGS: return Tr(L"Launcher options, your keys and maps, repair and uninstall.");
 	case ID_WEB: return IsWindowEnabled(Ctl(id)) ? Tr(L"Open the Battle Lab website in your browser.") : Tr(L"The website isn't set up yet.");
 	case ID_DISCORD: return IsWindowEnabled(Ctl(id)) ? Tr(L"Join the community Discord.") : Tr(L"The community Discord isn't set up yet.");
 	case ID_GIT: return IsWindowEnabled(Ctl(id)) ? Tr(L"Open Battle Lab's source code and releases on GitHub.") : Tr(L"The GitHub page isn't set up yet.");
@@ -748,6 +946,18 @@ static const wchar_t* HintFor(int id)
 	case ID_KEXPORT: return Tr(L"Save the keys you use now to a file you can share.");
 	case ID_KIMPORT: return Tr(L"Add a keys file to your presets.");
 	case ID_KFOLDER: return Tr(L"Open the Keyboard Presets folder in Explorer.");
+	case ID_MAPS: return Tr(L"Add, share or delete maps.");
+	case ID_MIMPORT: case ID_DIMPORT: return Tr(L"Check maps, mode packs or a zip of them, and add them.");
+	case ID_MFOLDER: return Tr(L"Open the Custom Maps folder, where your maps are, in Explorer.");
+	case ID_MFIRST: return Tr(L"Pick a terrain pack, then use it first for a map that more than one of your packs fit.");
+	case ID_MEXPORT: return Tr(L"Pick a map in the list, then save a copy you can share.");
+	case ID_MDELETE: return Picked() && Picked()->kind == ROW_HEAD_DL ? Tr(L"Delete the maps you downloaded in rooms. A host can send them again.")
+		: Tr(L"Pick a map to delete, or the Downloaded maps line to delete all of those.");
+	case ID_ROWS: return Picked() ? Picked()->text : NULL;   // in full: the list cuts a long line
+	case ID_MODES: return Tr(L"Add, share or delete game modes.");
+	case ID_DFOLDER: return Tr(L"Open the Custom Modes folder in Explorer.");
+	case ID_DEXPORT: return Tr(L"Pick a mode in the list, then save a copy you can share.");
+	case ID_DDELETE: return Tr(L"Pick a mode to delete. It goes to the Recycle Bin if this drive has one.");
 	}
 	return NULL;
 }
@@ -864,7 +1074,7 @@ static void PaintMain(HDC dc)
 		Txt(dc, g_fBody, C_TEXT, 0, Tr(L"Uninstall"), x, S(437), tw, 0, DT_SINGLELINE);
 		Txt(dc, g_fSmall, C_MUTED, 0, Tr(L"Removes Battle Lab and its shortcuts. Your own Yuri's Revenge isn't touched."), x, S(460), tw, S(44), DT_WORDBREAK);
 	} else if (g_screen == SC_KEYS) {
-		Txt(dc, g_fBig, C_GOLD, S(2), Tr(L"KEYBOARD"), x, S(SCR_Y), w, S(44), DT_SINGLELINE | DT_VCENTER);
+		Txt(dc, g_fBig, C_GOLD, S(2), Tr(L"KEYS"), x, S(SCR_Y), w, S(44), DT_SINGLELINE | DT_VCENTER);
 		Txt(dc, g_fBody, C_TEXT, 0, Tr(L"Share your keys, or use someone else's. In the game, pick a set on the Keyboard page under Key style."),
 			x, S(140), w, 0, DT_WORDBREAK);
 		Txt(dc, g_fHead, C_GOLDDIM, S(3), Tr(L"KEY PRESETS"), x, S(204), w, 0, DT_SINGLELINE);
@@ -876,23 +1086,45 @@ static void PaintMain(HDC dc)
 		Txt(dc, g_fSmall, C_MUTED, 0, Tr(L"Adds a keys file to your presets: an exported one, or someone's KeyboardMD.ini."), x, S(332), tw, S(44), DT_WORDBREAK);
 		Txt(dc, g_fBody, C_TEXT, 0, Tr(L"Your presets"), x, S(381), tw, 0, DT_SINGLELINE);
 		Txt(dc, g_fSmall, C_MUTED, 0, g_presets[0] ? g_presets : Tr(L"None yet."), x, S(404), tw, S(44), DT_WORDBREAK | DT_END_ELLIPSIS);
+	} else if (g_screen == SC_MAPS) {
+		Txt(dc, g_fBig, C_GOLD, S(2), Tr(L"MAPS"), x, S(SCR_Y), w, S(44), DT_SINGLELINE | DT_VCENTER);
+		Txt(dc, g_fBody, C_TEXT, 0, Tr(L"Add maps someone sent you, or pick one to share or delete. In the game, they are in the map list."),
+			x, S(140), w, 0, DT_WORDBREAK);
+		Txt(dc, g_fHead, C_GOLDDIM, S(3), Tr(L"CUSTOM MAPS"), x, S(204), w, 0, DT_SINGLELINE);
+		Fill(dc, x, S(227), x + w, S(227) + px, C_RULE);
+		DrawListFrame(dc);
+	} else if (g_screen == SC_MODES) {
+		Txt(dc, g_fBig, C_GOLD, S(2), Tr(L"MODES"), x, S(SCR_Y), w, S(44), DT_SINGLELINE | DT_VCENTER);
+		Txt(dc, g_fBody, C_TEXT, 0, Tr(L"Add game modes someone sent you, or pick one to share or delete."), x, S(140), w, 0, DT_WORDBREAK);
+		Txt(dc, g_fHead, C_GOLDDIM, S(3), Tr(L"CUSTOM MODES"), x, S(204), w, 0, DT_SINGLELINE);
+		Fill(dc, x, S(227), x + w, S(227) + px, C_RULE);
+		DrawListFrame(dc);
+		// at the game's limit the rest don't load: say so where it is seen (the room's chat line sends players here)
+		if (g_modeCount + g_dlModeCount >= MODES_MAX)
+			Txt(dc, g_fSmall, C_GOLD, 0, Tr(L"You have 32 modes, the most the game takes. Delete one before you add another."), x, S(478), w, S(40), DT_WORDBREAK | DT_END_ELLIPSIS);
+		else Txt(dc, g_fSmall, C_MUTED, 0, Tr(L"Modes you add here can be played in rooms, and most of them in Skirmish too."), x, S(478), w, S(40), DT_WORDBREAK | DT_END_ELLIPSIS);
 	} else {
 		Txt(dc, g_fBig, C_GOLD, S(2), Tr(L"UNINSTALL BATTLE LAB?"), x, S(SCR_Y), w, S(44), DT_SINGLELINE | DT_VCENTER);
 		Txt(dc, g_fBody, C_TEXT, 0, Tr(L"Battle Lab, its shortcuts and its entry in Windows Settings › Apps are removed. Your own Yuri's Revenge isn't touched."),
 			x, S(140), w, 0, DT_WORDBREAK);
-		Txt(dc, g_fSmall, C_MUTED, 0, Tr(L"Left unticked, your saved games, screenshots, settings and key presets stay in the folder in case you come back."), x, S(254), w, 0, DT_WORDBREAK);
+		Txt(dc, g_fSmall, C_MUTED, 0, Tr(L"Left unticked, your saved games, screenshots, settings, key presets, maps and modes stay in the folder in case you come back."), x, S(254), w, 0, DT_WORDBREAK);
 	}
 
 	SkinReadout(dc, Tr(L"INSTALLED"), GEN_VERSION, Tr(L"NEWEST"), g_upd == U_CHECKING ? Tr(L"CHECKING") : g_latest[0] ? g_latest : Tr(L"NOT CHECKED"));
 	// status bar: what the button under the mouse does (as the game's own menus do), else a notice or the download
-	const wchar_t* hint = g_hover ? HintFor(g_hover) : NULL;
+	// (a fresh notice comes before the hint of the button it was pressed with, where the mouse still is)
+	const wchar_t* hint = g_hover && !(g_note[0] && g_hover == g_noteOver) ? HintFor(g_hover) : NULL;
 	BOOL note = !hint && g_note[0];
 	wchar_t dl[120] = L"";
 	LONGLONG sd = g_dlDone, st = g_dlTotal;   // the download thread writes these: read each once
 	if (g_upd == U_DOWNLOADING && st > 0)
 		TrF(dl, 120, L"Downloading Battle Lab %s: %d%% of %d MB", g_rel.tag, (int)(sd * 100 / st), (int)((st + 524288) / 1048576));
 	else if (g_upd == U_DOWNLOADING) TrF(dl, 120, L"Downloading Battle Lab %s", g_rel.tag);
-	SkinStatus(dc, hint ? hint : note ? g_note : dl[0] ? dl : Tr(L"Ready."), note);
+	const wchar_t* line = hint ? hint : note ? g_note : dl[0] ? dl : Tr(L"Ready.");
+	SkinStatus(dc, line, note);
+#ifdef YRQOL_TEST_KEY
+	SetWindowTextW(GetDlgItem(g_wnd, ID_DRAWN), line);
+#endif
 }
 
 // ---------------------------------------------------------------- state and layout
@@ -910,12 +1142,15 @@ static void SetText(int id, const wchar_t* t)
 	if (wcscmp(now, t)) SetWindowTextW(Ctl(id), t);
 }
 
+#define LIST_TEXT 600
+static void ListAdd(wchar_t into[LIST_TEXT], const wchar_t* item);
+
 // Shows, places, names and enables every button for the state we are in.
 static void Layout(void)
 {
 	BOOL updating = g_upd == U_DOWNLOADING || g_upd == U_VERIFYING;
 	BOOL busy = updating || g_play == PL_STARTING || g_play == PL_RUNNING;
-	BOOL home = g_screen == SC_HOME, set = g_screen == SC_SETTINGS, un = g_screen == SC_UNINSTALL, keys = g_screen == SC_KEYS;
+	BOOL home = g_screen == SC_HOME, set = g_screen == SC_SETTINGS, un = g_screen == SC_UNINSTALL, keys = g_screen == SC_KEYS, maps = g_screen == SC_MAPS, modes = g_screen == SC_MODES;
 	HWND focus = GetFocus();
 	wchar_t t[120];
 
@@ -955,8 +1190,30 @@ static void Layout(void)
 	Place(ID_A, SCR_X, by, 160, 44, a != NULL);
 	Place(ID_B, a ? SCR_X + 170 : SCR_X, by, home && g_play == PL_FAILED ? 240 : 160, 44, b != NULL);   // COPY DETAILS is long in some languages
 
-	Place(ID_BACK, SCR_X + SCR_W - 130, SCR_Y, 130, 44, set || keys);
-	Place(ID_KEYS, SCR_X + SCR_W - 270, SCR_Y, 130, 44, set);
+	Place(ID_BACK, SCR_X + SCR_W - 130, SCR_Y, 130, 44, set || keys || maps || modes);
+	Place(ID_KEYS, SCR_X + SCR_W - 234, SCR_Y, 100, 44, set);
+	Place(ID_MAPS, SCR_X + SCR_W - 328, SCR_Y, 90, 44, set);
+	Place(ID_MODES, SCR_X + SCR_W - 422, SCR_Y, 90, 44, set);
+	if (maps || modes) {
+		RECT f = ListFrame();
+		SetWindowPos(Ctl(ID_ROWS), NULL, f.left + PX, f.top + PX, f.right - f.left - 2 * PX - S(LIST_BAR), f.bottom - f.top - 2 * PX, SWP_NOZORDER | SWP_NOACTIVATE);
+	}
+	ListFill();   // before the buttons that go by what is picked
+	ShowWindow(Ctl(ID_ROWS), maps || modes ? SW_SHOWNA : SW_HIDE);
+	Place(ID_DIMPORT, SCR_X + SCR_W - 150, 238, 150, 44, modes);
+	Place(ID_DEXPORT, SCR_X + SCR_W - 150, 290, 150, 44, modes);
+	Place(ID_DDELETE, SCR_X + SCR_W - 150, 342, 150, 44, modes);
+	Place(ID_DFOLDER, SCR_X + SCR_W - 150, 394, 150, 44, modes);
+	EnableWindow(Ctl(ID_DEXPORT), OnePicked());
+	EnableWindow(Ctl(ID_DDELETE), DeletablePicked());
+	Place(ID_MIMPORT, SCR_X + SCR_W - 150, 238, 150, 44, maps);
+	Place(ID_MEXPORT, SCR_X + SCR_W - 150, 290, 150, 44, maps);
+	Place(ID_MDELETE, SCR_X + SCR_W - 150, 342, 150, 44, maps);
+	Place(ID_MFOLDER, SCR_X + SCR_W - 150, 394, 150, 44, maps);
+	Place(ID_MFIRST, SCR_X + SCR_W - 150, 446, 150, 44, maps && TerrainRows() >= 2);   // only with more than one terrain pack
+	EnableWindow(Ctl(ID_MFIRST), FirstablePicked());
+	EnableWindow(Ctl(ID_MEXPORT), OnePicked());
+	EnableWindow(Ctl(ID_MDELETE), DeletablePicked());
 	Place(ID_KEXPORT, SCR_X + SCR_W - 150, 238, 150, 44, keys);
 	Place(ID_KIMPORT, SCR_X + SCR_W - 150, 310, 150, 44, keys);
 	Place(ID_KFOLDER, SCR_X + SCR_W - 150, 382, 150, 44, keys);
@@ -973,10 +1230,17 @@ static void Layout(void)
 
 	// keep the keyboard on something that is still there
 	if (focus && (GetParent(focus) == g_wnd) && (!IsWindowVisible(focus) || !IsWindowEnabled(focus)))
-		SetFocus(Ctl(un ? ID_UNNO : set || keys ? ID_BACK : a ? ID_A : b ? ID_B : busy ? ID_EXIT : ID_PLAY));
+		SetFocus(Ctl(un ? ID_UNNO : maps || modes ? ID_ROWS : set || keys ? ID_BACK : a ? ID_A : b ? ID_B : busy ? ID_EXIT : ID_PLAY));
 
-	swprintf_s(t, 120, L"screen=%d upd=%d play=%d newer=%d err=%d ok=%d hook=%d plain=%d presets=%d", g_screen, g_upd, g_play, g_newer, g_upd == U_ERROR ? g_err : 0, g_dlOk, g_hookFail, g_plain, g_presetCount);
-	SetWindowTextW(Ctl(ID_STATE), t);
+	wchar_t line[760], own[LIST_TEXT] = L"";   // the names of your own maps or modes follow after " | ", for the test to read
+	const row_set* rows = RowsHere();
+	for (int i = 0; rows && i < rows->count; i++) if (rows->e[i].kind == ROW_TERRAIN || rows->e[i].kind == ROW_OWN) ListAdd(own, rows->e[i].text);
+	// the tile counts the map check takes from the pack (txt=- while it uses 2.02a's or there is none)
+	wchar_t tiles[80] = L"-";
+	if (mc_terrain_pack && mc_pack_read) swprintf_s(tiles, 80, L"%ld,%ld,%ld,%ld,%ld,%ld", mc_pack_tiles[0], mc_pack_tiles[1], mc_pack_tiles[2], mc_pack_tiles[3], mc_pack_tiles[4], mc_pack_tiles[5]);
+	swprintf_s(line, 760, L"screen=%d upd=%d play=%d newer=%d err=%d ok=%d hook=%d plain=%d presets=%d maps=%d dl=%d modes=%d mdl=%d mfull=%d prog=%d tx=%d txt=%s%s%s", g_screen, g_upd, g_play, g_newer, g_upd == U_ERROR ? g_err : 0, g_dlOk, g_hookFail, g_plain, g_presetCount, g_mapCount, g_dlCount, g_modeCount, g_dlModeCount, g_modeCount + g_dlModeCount >= MODES_MAX, g_importShown, g_terrain, tiles,
+		own[0] ? L" | " : L"", own);
+	SetWindowTextW(Ctl(ID_STATE), line);
 	InvalidateRect(g_wnd, NULL, FALSE);
 	if (g_upd == U_CHECKING || g_play == PL_STARTING || (g_upd == U_DOWNLOADING && g_dlTotal <= 0)) SetTimer(g_wnd, TIMER_ANIM, 40, NULL);
 	else KillTimer(g_wnd, TIMER_ANIM);
@@ -1164,6 +1428,13 @@ static BOOL StartGame(const wchar_t* args)
 {
 	// cmd /c ""<dir>Play.cmd" <args>": the outer quotes are cmd's own (its /c quote rule)
 	static wchar_t cmd[4096];
+#ifdef YRQOL_TEST_KEY
+	// Test builds only: a copy of the launcher named gamemd.exe stands in for the game, and starts none itself. A key
+	// typed while it had the focus pressed its Play and left another one open.
+	wchar_t self[MAX_PATH];
+	DWORD len = GetModuleFileNameW(NULL, self, MAX_PATH);
+	if (len > 11 && len < MAX_PATH && !_wcsicmp(self + len - 11, L"\\gamemd.exe")) return FALSE;
+#endif
 	wchar_t comspec[MAX_PATH];   // Windows' own cmd.exe by its full path (not %ComSpec%, not a search from this folder)
 	UINT sn = GetSystemDirectoryW(comspec, MAX_PATH - 10);
 	if (!sn || sn >= MAX_PATH - 10) return FALSE;
@@ -1217,14 +1488,14 @@ static void HandOver(const wchar_t* exe, const wchar_t* args)
 	wchar_t cmd[3 * MAX_PATH], dir[MAX_PATH + 2];
 	DirArg(dir, MAX_PATH + 2);
 	if (PathPrintf(cmd, 3 * MAX_PATH, L"\"%s\" %s --dir \"%s\" --wait-pid %lu", exe, args, dir, GetCurrentProcessId()) && Run(cmd, 0, NULL)) DestroyWindow(g_wnd);
-	else Note(Tr(L"That couldn't be started. Use Windows Settings › Apps instead."));
+	else NoteNo(Tr(L"That couldn't be started. Use Windows Settings › Apps instead."));
 }
 
 static void Maintenance(const wchar_t* args)
 {
 	wchar_t exe[MAX_PATH];
-	if (GameRunningHere()) { Note(Tr(L"Yuri's Revenge is running. Close it first.")); return; }
-	if (!PathPrintf(exe, MAX_PATH, L"%s" MAINT_EXE, g_dir)) { Note(Tr(L"That couldn't be started. Use Windows Settings › Apps instead.")); return; }
+	if (GameRunningHere()) { NoteNo(Tr(L"Yuri's Revenge is running. Close it first.")); return; }
+	if (!PathPrintf(exe, MAX_PATH, L"%s" MAINT_EXE, g_dir)) { NoteNo(Tr(L"That couldn't be started. Use Windows Settings › Apps instead.")); return; }
 	HandOver(exe, args);
 }
 
@@ -1363,28 +1634,62 @@ static BOOL KeysStartFolder(BOOL save, wchar_t* out)
 // Windows' own file box (IFileDialog), which starts in `start` every time: the older box's lpstrInitialDir is used
 // only until the player has picked a folder once, then Windows opens wherever they last were. 1 = a file was picked,
 // 0 = cancelled, -1 = the box couldn't be made or failed (the caller falls back to the older one), -2 = the picked
-// file's path is too long for us.
-static int PickFileShell(BOOL save, const wchar_t* start, wchar_t* path)
+// file's path is too long for us, -3 = the picks don't fit in path. bundle: the box of Import on the Maps and Modes pages, which takes several files; path
+// (cap letters) gets them one after the other, each ended by a 0, with one more 0 after the last.
+#define BUNDLE_TYPES L"*.yrm;*.mpr;*.map;*.blmode;*.zip;*.mix"
+// What the file box says it shows ("Maps, mode packs, terrain packs and zips (*.yrm, ...)"), in the player's language
+static const wchar_t* PickLabel(BOOL bundle)
+{
+	static wchar_t label[160];
+	_snwprintf_s(label, 160, _TRUNCATE, L"%s (%s)", bundle ? Tr(L"Maps, mode packs, terrain packs and zips") : Tr(L"Key presets"),
+		bundle ? L"*.yrm, *.mpr, *.map, *.blmode, *.zip, *.mix" : L"*.ini");
+	return label;
+}
+// saveAs: the file name a save box offers, of type ext; NULL: that of the keys.
+static int PickFileShell(BOOL save, BOOL bundle, const wchar_t* saveAs, const wchar_t* ext, const wchar_t* start, wchar_t* path, DWORD cap)
 {
 	IFileDialog* d = NULL;
 	IShellItem* folder = NULL;
 	IShellItem* item = NULL;
+	IFileOpenDialog* many = NULL;
+	IShellItemArray* items = NULL;
 	PWSTR name = NULL;
 	int result = -1;
 	HRESULT init = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
 	if (FAILED(CoCreateInstance(save ? &CLSID_FileSaveDialog : &CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileDialog, (void**)&d)))
 		goto done;
-	COMDLG_FILTERSPEC filter = { L"Keys (*.ini)", L"*.ini" };
+	wchar_t type[16];
+	swprintf_s(type, 16, L"*.%s", ext);
+	COMDLG_FILTERSPEC filter = { saveAs ? type : PickLabel(bundle), bundle ? BUNDLE_TYPES : type };
 	FILEOPENDIALOGOPTIONS opts = 0;
 	IFileDialog_GetOptions(d, &opts);
-	IFileDialog_SetOptions(d, opts | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | FOS_PATHMUSTEXIST | (save ? FOS_OVERWRITEPROMPT : FOS_FILEMUSTEXIST));
+	IFileDialog_SetOptions(d, opts | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | FOS_PATHMUSTEXIST | (save ? FOS_OVERWRITEPROMPT : FOS_FILEMUSTEXIST) | (bundle ? FOS_ALLOWMULTISELECT : 0));
 	IFileDialog_SetFileTypes(d, 1, &filter);
-	IFileDialog_SetDefaultExtension(d, L"ini");
-	if (save) IFileDialog_SetFileName(d, L"My Battle Lab keys.ini");
+	IFileDialog_SetDefaultExtension(d, ext);
+	if (save) IFileDialog_SetFileName(d, saveAs ? saveAs : L"My Battle Lab keys.ini");
 	if (start[0] && SUCCEEDED(SHCreateItemFromParsingName(start, NULL, &IID_IShellItem, (void**)&folder)))
 		IFileDialog_SetFolder(d, folder);
 	HRESULT shown = IFileDialog_Show(d, g_wnd);
 	if (shown == HRESULT_FROM_WIN32(ERROR_CANCELLED)) { result = 0; goto done; }
+	if (bundle) {
+		DWORD count = 0, at = 0;
+		if (FAILED(shown) || FAILED(IFileDialog_QueryInterface(d, &IID_IFileOpenDialog, (void**)&many)) || FAILED(IFileOpenDialog_GetResults(many, &items))
+			|| FAILED(IShellItemArray_GetCount(items, &count)) || !count) goto done;
+		for (DWORD i = 0; i < count; i++) {
+			if (FAILED(IShellItemArray_GetItemAt(items, i, &item)) || FAILED(IShellItem_GetDisplayName(item, SIGDN_FILESYSPATH, &name))) goto done;
+			DWORD n = (DWORD)wcslen(name) + 1;
+			if (n > MAX_PATH || n + 1 > cap - at) { result = n > MAX_PATH ? -2 : -3; goto done; }
+			wcscpy_s(path + at, cap - at, name);
+			at += n;
+			CoTaskMemFree(name);
+			name = NULL;
+			IShellItem_Release(item);
+			item = NULL;
+		}
+		path[at] = 0;
+		result = 1;
+		goto done;
+	}
 	// Any other failure (a shell extension, Wine's item dialog) gets the older box rather than nothing at all
 	if (FAILED(shown) || FAILED(IFileDialog_GetResult(d, &item)) || FAILED(IShellItem_GetDisplayName(item, SIGDN_FILESYSPATH, &name)))
 		goto done;
@@ -1394,36 +1699,108 @@ static int PickFileShell(BOOL save, const wchar_t* start, wchar_t* path)
 done:
 	CoTaskMemFree(name);
 	if (item) IShellItem_Release(item);
+	if (items) IShellItemArray_Release(items);
+	if (many) IFileOpenDialog_Release(many);
 	if (folder) IShellItem_Release(folder);
 	if (d) IFileDialog_Release(d);
 	if (SUCCEEDED(init)) CoUninitialize();
 	return result;
 }
 
-static BOOL PickFile(BOOL save, wchar_t* path)
+// The older box gives several picks as the folder, a 0, then each name and a 0: make them whole paths, as PickFileShell
+// gives them. One pick is a whole path already (its name starts before the first 0).
+static BOOL OlderBoxPaths(wchar_t* path, DWORD nameAt, DWORD cap)
 {
-	const wchar_t* test = save ? L"YRQOL_TEST_KEYS_EXPORT" : L"YRQOL_TEST_KEYS_IMPORT";
+	size_t dir = wcslen(path), at = 0;
+	if (nameAt <= dir) { path[dir + 1] = 0; return TRUE; }
+	wchar_t* out = (wchar_t*)malloc(cap * sizeof(wchar_t));
+	if (!out) return FALSE;
+	const wchar_t* slash = dir && path[dir - 1] == L'\\' ? L"" : L"\\";
+	for (const wchar_t* p = path + dir + 1; *p; p += wcslen(p) + 1) {
+		size_t n = dir + wcslen(slash) + wcslen(p) + 1;
+		if (at + n + 1 > cap) { free(out); NoteNo(Tr(L"Too many files at once. Pick fewer of them.")); return FALSE; }
+		if (n > MAX_PATH) { free(out); NoteNo(Tr(L"That folder's path is too long. Pick a file in a shorter one.")); return FALSE; }
+		swprintf_s(out + at, cap - at, L"%s%s%s", path, slash, p);
+		at += n;
+	}
+	out[at] = 0;
+	memcpy(path, out, (at + 1) * sizeof(wchar_t));
+	free(out);
+	return TRUE;
+}
+
+// page: L"maps" or L"modes" for their Import (several files, as PickFileShell's bundle), NULL for the keys boxes. The test
+// switches of Import, YRQOL_TEST_MAPS_IMPORT and YRQOL_TEST_MODES_IMPORT, take several paths with | between them.
+static BOOL PickFiles(BOOL save, const wchar_t* page, wchar_t* path, DWORD cap)
+{
+	const BOOL modes = page && !wcscmp(page, L"modes");
+	const wchar_t* ext = !page ? L"ini" : modes ? L"blmode" : L"yrm";
+	const wchar_t* test = modes ? L"YRQOL_TEST_MODES_IMPORT" : page ? L"YRQOL_TEST_MAPS_IMPORT" : save ? L"YRQOL_TEST_KEYS_EXPORT" : L"YRQOL_TEST_KEYS_IMPORT";
 	wchar_t start[MAX_PATH], log[MAX_PATH];
 	KeysStartFolder(save, start);
-	// test switch: YRQOL_TEST_KEYS_START=<file> gets a line "export|<folder>" or "import|<folder>" per box opened
+	// test switch: YRQOL_TEST_KEYS_START=<file> gets a line "export|<folder>" or "import|<folder>" per box opened,
+	// and for the Maps and Modes pages a line "types|<what the box says it shows>"
 	if (GetEnvironmentVariableW(L"YRQOL_TEST_KEYS_START", log, MAX_PATH) - 1 < MAX_PATH - 1) {
 		FILE* f = NULL;
-		if (!_wfopen_s(&f, log, L"a, ccs=UTF-8") && f) { fwprintf(f, L"%s|%s\n", save ? L"export" : L"import", start); fclose(f); }
+		if (!_wfopen_s(&f, log, L"a, ccs=UTF-8") && f) { fwprintf(f, L"%s|%s\n", page ? page : save ? L"export" : L"import", start); if (page) fwprintf(f, L"types|%s\n", PickLabel(TRUE)); fclose(f); }
 	}
-	if (GetEnvironmentVariableW(test, path, MAX_PATH) - 1 < MAX_PATH - 1) return TRUE;
-	int shell = PickFileShell(save, start, path);
-	if (shell == -2) { Note(Tr(L"That folder's path is too long. Pick a file in a shorter one.")); return FALSE; }
+	DWORD n = GetEnvironmentVariableW(test, path, cap - 1);
+	if (n - 1 < cap - 2) {
+		path[n + 1] = 0;
+		for (DWORD i = 0; page && i < n; i++) if (path[i] == L'|') path[i] = 0;
+		return TRUE;
+	}
+	int shell = PickFileShell(save, page != NULL, NULL, ext, start, path, cap);
+	if (shell == -2) { NoteNo(Tr(L"That folder's path is too long. Pick a file in a shorter one.")); return FALSE; }
+	if (shell == -3) { NoteNo(Tr(L"Too many files at once. Pick fewer of them.")); return FALSE; }
 	if (shell >= 0) return shell == 1;
 	OPENFILENAMEW ofn = { sizeof ofn };
 	ofn.lpstrInitialDir = start[0] ? start : NULL;
 	ofn.hwndOwner = g_wnd;
-	ofn.lpstrFilter = L"Keys (*.ini)\0*.ini\0";
+	wchar_t filter[240] = L"";   // the label, a 0, the types, two 0s
+	wcscpy_s(filter, 160, PickLabel(page != NULL));
+	wcscpy_s(filter + wcslen(filter) + 1, 78, page ? BUNDLE_TYPES : L"*.ini");
+	ofn.lpstrFilter = filter;
+	ofn.lpstrFile = path;
+	ofn.nMaxFile = cap - 1;
+	ofn.lpstrDefExt = ext;
+	ofn.Flags = OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST) | (page ? OFN_EXPLORER | OFN_ALLOWMULTISELECT : 0);
+	if (save) wcscpy_s(path, cap, L"My Battle Lab keys.ini"); else path[0] = path[1] = 0;
+	if (save) return GetSaveFileNameW(&ofn);
+	if (!GetOpenFileNameW(&ofn)) {
+		if (page && CommDlgExtendedError() == FNERR_BUFFERTOOSMALL) NoteNo(Tr(L"Too many files at once. Pick fewer of them."));
+		return FALSE;
+	}
+	return !page || OlderBoxPaths(path, ofn.nFileOffset, cap);
+}
+
+static BOOL PickFile(BOOL save, wchar_t* path) { return PickFiles(save, NULL, path, MAX_PATH); }
+
+// Where to save a map or a mode: path has the file name to offer (of type ext) and gets the whole path. The box starts in Downloads,
+// where Import's does.
+static BOOL PickSaveAs(const wchar_t* ext, wchar_t path[MAX_PATH])
+{
+	wchar_t start[MAX_PATH], name[MAX_PATH];
+	wcscpy_s(name, MAX_PATH, path);
+	DWORD n = GetEnvironmentVariableW(L"YRQOL_TEST_ITEM_EXPORT", start, MAX_PATH);
+	if (n - 1 < MAX_PATH - 1) return PathPrintf(path, MAX_PATH, L"%s\\%s", start, name);
+	KeysStartFolder(FALSE, start);
+	int shell = PickFileShell(TRUE, FALSE, name, ext, start, path, MAX_PATH);
+	if (shell == -2) { NoteNo(Tr(L"That folder's path is too long. Pick a file in a shorter one.")); return FALSE; }
+	if (shell >= 0) return shell == 1;
+	OPENFILENAMEW ofn = { sizeof ofn };
+	wchar_t filter[40] = L"";   // the type twice, each with a 0, and one more 0
+	swprintf_s(filter, 20, L"*.%s", ext);
+	wcscpy_s(filter + wcslen(filter) + 1, 19, filter);
+	wcscpy_s(path, MAX_PATH, name);
+	ofn.hwndOwner = g_wnd;
+	ofn.lpstrInitialDir = start[0] ? start : NULL;
+	ofn.lpstrFilter = filter;
 	ofn.lpstrFile = path;
 	ofn.nMaxFile = MAX_PATH;
-	ofn.lpstrDefExt = L"ini";
-	ofn.Flags = OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
-	if (save) wcscpy_s(path, MAX_PATH, L"My Battle Lab keys.ini"); else path[0] = 0;
-	return save ? GetSaveFileNameW(&ofn) : GetOpenFileNameW(&ofn);
+	ofn.lpstrDefExt = ext;
+	ofn.Flags = OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | OFN_OVERWRITEPROMPT;
+	return GetSaveFileNameW(&ofn);
 }
 
 static void ExportKeys(void)
@@ -1431,22 +1808,30 @@ static void ExportKeys(void)
 	static wchar_t keys[65536];
 	wchar_t from[MAX_PATH], ra2md[MAX_PATH], path[MAX_PATH], modern[8];
 	if (!PathPrintf(from, MAX_PATH, L"%sKeyboardMD.ini", g_game) || !PathPrintf(ra2md, MAX_PATH, L"%sRA2MD.INI", g_game)) return;
-	if (!KeyLines(from, keys, 65536)) { Note(Tr(L"There are no keys to export yet. Start the game once first.")); return; }
+	if (!KeyLines(from, keys, 65536)) { NoteNo(Tr(L"There are no keys to export yet. Start the game once first.")); return; }
 	if (!PickFile(TRUE, path)) return;
 	GetPrivateProfileStringW(L"QoL", L"ModernControls", L"no", modern, 8, ra2md);
 	BOOL build = modern[0] == L'y' || modern[0] == L'Y' || modern[0] == L't' || modern[0] == L'T' || modern[0] == L'1';
 	wchar_t scratch[MAX_PATH];
-	if (!PathPrintf(scratch, MAX_PATH, L"%s.new", path)) { Note(Tr(L"The keys couldn't be saved there. Pick another folder.")); return; }
+	if (!PathPrintf(scratch, MAX_PATH, L"%s.new", path)) { NoteNo(Tr(L"The keys couldn't be saved there. Pick another folder.")); return; }
 	DeleteFileW(scratch);
 	BOOL written = WritePrivateProfileSectionW(L"Hotkey", keys, scratch) && WritePrivateProfileStringW(L"Preset", L"BuildKeys", build ? L"yes" : L"no", scratch);
 	WritePrivateProfileStringW(NULL, NULL, NULL, scratch);
 	if (!written || !MoveFileExW(scratch, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
 		DeleteFileW(scratch);   // the old file, if there was one, is left as it was
-		Note(Tr(L"The keys couldn't be saved there. Pick another folder."));
+		NoteNo(Tr(L"The keys couldn't be saved there. Pick another folder."));
 		return;
 	}
 	ListPresets();   // the box starts in Keyboard Presets: a file saved there is a preset now
 	Note(Tr(L"Keys exported. Share the file; others add it with Import."));
+}
+
+// A name Windows keeps for a device (CON, PRN, AUX, NUL, COM1-9, LPT1-9): "CON.ini" or "CON.yrm" can't be a file.
+static BOOL DeviceName(const wchar_t* name)
+{
+	static const wchar_t* devices[] = { L"CON", L"PRN", L"AUX", L"NUL" };
+	for (int i = 0; i < 4; i++) if (!_wcsicmp(name, devices[i])) return TRUE;
+	return wcslen(name) == 4 && (!_wcsnicmp(name, L"COM", 3) || !_wcsnicmp(name, L"LPT", 3)) && name[3] >= L'1' && name[3] <= L'9';
 }
 
 // The longest preset name, as the game's Save Preset allows (KeyboardMenu.cpp MaxPresetName).
@@ -1462,9 +1847,7 @@ static BOOL PresetNameTaken(const wchar_t* name)
 	for (int i = 0; i < (int)(sizeof LangTables / sizeof LangTables[0]); i++)
 		for (unsigned j = 0; j < LangTables[i].Count; j++)
 			if (!wcscmp(LangTables[i].Lines[j].English, L"Custom") && !_wcsicmp(name, LangTables[i].Lines[j].Text)) return TRUE;
-	static const wchar_t* devices[] = { L"CON", L"PRN", L"AUX", L"NUL" };
-	for (int i = 0; i < 4; i++) if (!_wcsicmp(name, devices[i])) return TRUE;
-	return wcslen(name) == 4 && (!_wcsnicmp(name, L"COM", 3) || !_wcsnicmp(name, L"LPT", 3)) && name[3] >= L'1' && name[3] <= L'9';
+	return DeviceName(name);
 }
 
 static void ImportKeys(void)
@@ -1477,7 +1860,7 @@ static void ImportKeys(void)
 	build[0] = 0;
 	GetPrivateProfileStringW(L"Preset", L"BuildKeys", L"", build, 8, read);
 	if (copy) DeleteFileW(read);
-	if (!lines) { Note(Tr(L"That file has no keys in it. A keys file has a [Hotkey] section, like KeyboardMD.ini.")); return; }
+	if (!lines) { NoteNo(Tr(L"That file has no keys in it. A keys file has a [Hotkey] section, like KeyboardMD.ini.")); return; }
 	// the preset's name: the file's own, without folder and extension, by the rules of the game's Save Preset
 	// (KeyboardMenu.cpp PresetNameProblem): only letters Windows allows, 40 at most, no space or dot at the end
 	const wchar_t* base = wcsrchr(path, L'\\');
@@ -1499,19 +1882,1395 @@ static void ImportKeys(void)
 	BOOL found = FALSE;
 	for (int i = 1; i < 100 && !found; i++) {
 		if (i > 1) swprintf_s(shown, 80, L"%s %d", name, i);
-		if (!PathPrintf(target, MAX_PATH, L"%s%s.ini", dir, shown)) { Note(Tr(L"The keys couldn't be added to the Keyboard Presets folder.")); return; }
+		if (!PathPrintf(target, MAX_PATH, L"%s%s.ini", dir, shown)) { NoteNo(Tr(L"The keys couldn't be added to the Keyboard Presets folder.")); return; }
 		found = !(i == 1 && own) && GetFileAttributesW(target) == INVALID_FILE_ATTRIBUTES;
 	}
-	if (!found) { Note(Tr(L"There are too many presets with that name. Rename the file and import it again.")); return; }
+	if (!found) { NoteNo(Tr(L"There are too many presets with that name. Rename the file and import it again.")); return; }
 	if (!WritePrivateProfileSectionW(L"Hotkey", keys, target)
 		|| (build[0] && !WritePrivateProfileStringW(L"Preset", L"BuildKeys", (build[0] == L'y' || build[0] == L'Y' || build[0] == L't' || build[0] == L'T' || build[0] == L'1') ? L"yes" : L"no", target))) {
-		Note(Tr(L"The keys couldn't be added to the Keyboard Presets folder."));
+		NoteNo(Tr(L"The keys couldn't be added to the Keyboard Presets folder."));
 		return;
 	}
 	WritePrivateProfileStringW(NULL, NULL, NULL, target);
 	ListPresets();
-	TrF(t, 200, L"Added \"%s\". In the game, pick it on the Keyboard page under Key style.", shown);
+	TrFit(t, 200, L"Added \"%s\". In the game, pick it on the Keyboard page under Key style.", -1, shown);
 	Note(t);
+}
+
+// ---------------------------------------------------------------- maps
+// Custom maps (Maps screen). Import checks a file
+// with mapcheck.h (the same code the game will use for a map a host sends) and, when it passes, copies its bytes
+// UNCHANGED to <game folder>\Custom Maps\<name>.yrm: the game's digest of a map must be the same for every player, so a map is
+// never rewritten. The game lists the *.yrm of its own folder and of Custom Maps (Phobos' CustomMaps.cpp); the same name in both is
+// the game folder's map, here too.
+// Which files are "ours": every *.yrm in the game folder or in Custom Maps. The game ships none (its maps are .mmx, .yro and .map, in MIX
+// archives or loose), so the list needs no file of its own, a map copied there by hand counts too, and Uninstall keeps
+// *.yrm and Custom Maps (installer.c KeptName). The file is named by its content: the first 8 hex
+// letters of its SHA-256, upper case (an 8.3 ASCII name, so two friends who import the same file get the same name, which
+// is what the game matches a room's map by, and a host can always serve it); the next 8 if another file in the game
+// folder or Custom Maps has that name (any extension). The player never sees it: the game's map list shows the map's [Basic] Name, and
+// so does this screen. A file whose bytes are already a map here is not added again. Test switches: YRQOL_TEST_MAPS_IMPORT = the file to use instead of asking
+// with Windows' file box; --selftest-map OUT FILE... writes what the check says about each file.
+
+static BOOL MapsDir(wchar_t* out)
+{
+	return PathPrintf(out, MAX_PATH, L"%sCustom Maps\\", g_game);
+}
+
+// Where maps are read: 0 = the game folder, 1 = Custom Maps. FALSE: the path is too long.
+static BOOL MapsFrom(int which, wchar_t* out)
+{
+	return which ? MapsDir(out) : PathPrintf(out, MAX_PATH, L"%s", g_game);
+}
+
+static BOOL InGameFolder(const wchar_t* file)
+{
+	wchar_t path[MAX_PATH];
+	return PathPrintf(path, MAX_PATH, L"%s%s", g_game, file) && GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
+}
+
+// Reads a whole file of at most cap bytes into a new buffer (free it). NULL: it can't be read, or *big: over the cap.
+static BYTE* ReadFileUpTo(const wchar_t* path, DWORD cap, DWORD* size, BOOL* big)
+{
+	LARGE_INTEGER len;
+	DWORD got = 0;
+	BYTE* data;
+	*size = 0;
+	*big = FALSE;
+	HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+	if (h == INVALID_HANDLE_VALUE) return NULL;
+	if (GetFileType(h) != FILE_TYPE_DISK || !GetFileSizeEx(h, &len) || len.QuadPart < 0) { CloseHandle(h); return NULL; }
+	if (len.QuadPart > cap) { *big = TRUE; CloseHandle(h); return NULL; }
+	data = (BYTE*)malloc((size_t)len.QuadPart + 1);
+	if (!data || !ReadFile(h, data, (DWORD)len.QuadPart, &got, NULL) || got != (DWORD)len.QuadPart) { free(data); CloseHandle(h); return NULL; }
+	CloseHandle(h);
+	*size = got;
+	return data;
+}
+
+// The same for a map or a mode: at most the map size cap.
+static BYTE* ReadMapFile(const wchar_t* path, DWORD* size, BOOL* big) { return ReadFileUpTo(path, MC_MAX_SIZE, size, big); }
+
+// What Import did with a file; t = what it tells the player about it. IM_ADDED_NOTE: added, and t says more than that
+// (it changes the rules, it plays in rooms only).
+// IM_OTHER: not added, and nothing about it says it is meant to be a map or a mode (a readme, a picture).
+typedef enum { IM_ADDED, IM_ADDED_NOTE, IM_HAVE, IM_NOT, IM_OTHER } import_result;
+
+// Its text, cut when it is too long.
+static void Say(wchar_t t[200], const wchar_t* text) { wcsncpy_s(t, 200, text, _TRUNCATE); }
+
+static const wchar_t* BaseName(const wchar_t* path)
+{
+	const wchar_t* back = wcsrchr(path, L'\\');
+	const wchar_t* slash = wcsrchr(path, L'/');
+	back = slash > back ? slash : back;
+	return back ? back + 1 : path;
+}
+
+// What Import says about a file the check refused, in player words.
+static const wchar_t* MapRefusal(mapcheck_result r)
+{
+	switch (r) {
+	case MC_TOO_BIG: return Tr(L"Not added: that file is over 3 MB, more than any map needs.");
+	case MC_EMPTY: case MC_NUL: case MC_CONTROL: case MC_LONG_LINE: case MC_MANY_SECTIONS:
+		return Tr(L"Not added: that isn't a normal map file (binary data, huge lines or far too many parts).");
+	case MC_NO_MAP: case MC_NO_BASIC: case MC_NO_ISO: case MC_DUPLICATE: case MC_REPEATED_LINE: case MC_NAME_TWIN:
+		return Tr(L"Not added: that map is incomplete. A part every map has is missing, or there twice.");
+	case MC_BAD_SIZE: return Tr(L"Not added: that map's size isn't one the game can load.");
+	case MC_SHORT_LIST: return Tr(L"Not added: a line of that map's buildings or units has values missing. The game would crash loading it.");
+	case MC_BAD_SPOT: return Tr(L"Not added: a soldier on that map stands on a spot that doesn't exist. The game could crash loading it.");
+	case MC_NO_TERRAIN: return Tr(L"Not added: that map needs terrain from another mod, which Battle Lab doesn't support.");   // one the Terrain Expansion helps: AddFile
+	case MC_MISSION: return Tr(L"Not added: that's a single-player mission, not a multiplayer map.");
+	case MC_BAD_PLAYERS: return Tr(L"Not added: that map isn't set up for 2 to 8 players.");
+	case MC_FEW_STARTS: return Tr(L"Not added: that map has fewer than 2 start positions.");
+	case MC_PACKED_LINE: case MC_BAD_BASE64: case MC_BAD_ISO: case MC_BAD_OVERLAY: case MC_BAD_PREVIEW:
+		return Tr(L"Not added: that map's terrain or picture data is damaged.");
+	default: return Tr(L"Not added: that file couldn't be read.");
+	}
+}
+
+// A check's line ("line" and "line_text" of mapcheck_info / modecheck_info) in a message: the text as wide letters, UTF-8
+// first (packs are UTF-8), else the system's code page (a map's own text usually is).
+static void CheckLine(const char* text, wchar_t* out, int size)
+{
+	if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, out, size) <= 0
+		&& MultiByteToWideChar(CP_ACP, 0, text, -1, out, size) <= 0) out[0] = 0;
+}
+
+// What Import says about a map refused for its text, when the check named the line: one short line for the status bar.
+static const wchar_t* MapRefusalAt(mapcheck_result r, const mapcheck_info* info, wchar_t* out, size_t size)
+{
+	wchar_t text[40];
+	if (info->line <= 0 || (r != MC_NUL && r != MC_CONTROL && r != MC_LONG_LINE)) return MapRefusal(r);
+	CheckLine(info->line_text, text, 40);
+	TrFit(out, size, L"Not added: line %d isn't normal map text: \"%s\"", info->line, text);
+	return out;
+}
+
+// Maps downloaded from a host in a room: the game's network layer (mod/engine/net/mapxfer.c) adds each map file it saves
+// in Custom Maps to this list in the game folder, one a line: "<file name>|<SHA-256, 64 hex letters>". A file counts as downloaded only
+// while its bytes are the ones that were saved: another map the player put there under that name is their own.
+#define DOWNLOADED_LIST L"DownloadedMaps.txt"
+#define DOWNLOADED_NAME 100
+
+// The list's text ('\0'-ended), all of it. NULL: there is none, or it can't be read. Caller frees.
+static char* ReadDownloaded(void)
+{
+	wchar_t path[MAX_PATH];
+	LARGE_INTEGER len;
+	char* buf = NULL;
+	DWORD got = 0;
+	if (!PathPrintf(path, MAX_PATH, L"%s%s", g_game, DOWNLOADED_LIST)) return NULL;
+	HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+	if (f == INVALID_HANDLE_VALUE) return NULL;
+	if (GetFileSizeEx(f, &len) && len.QuadPart >= 0 && len.QuadPart < 0x1000000) buf = (char*)calloc((size_t)len.QuadPart + 1, 1);
+	if (buf && (!ReadFile(f, buf, (DWORD)len.QuadPart, &got, NULL) || got != (DWORD)len.QuadPart)) { free(buf); buf = NULL; }
+	CloseHandle(f);
+	return buf;
+}
+
+// One line of the list at p into name and sha; returns where the next one starts, NULL at the end of the list.
+// name is empty for a line the network layer never writes (no hash, a path, not a .yrm): nothing is done with those.
+static const char* DownloadedLine(const char* p, wchar_t name[DOWNLOADED_NAME], BYTE sha[32])
+{
+	name[0] = 0;
+	if (!p || !*p) return NULL;
+	const char* e = p + strcspn(p, "\r\n");
+	const char* bar = (const char*)memchr(p, '|', (size_t)(e - p));
+	size_t n = bar ? (size_t)(bar - p) : 0;
+	BOOL ok = bar && e - bar == 65 && n > 4 && n < DOWNLOADED_NAME;
+	for (size_t i = 0; ok && i < n; i++) ok = p[i] >= 0x20 && p[i] < 0x7F && !strchr("<>:\"/\\|?*", p[i]);
+	for (int i = 0; ok && i < 64; i++) {
+		char c = (char)tolower((unsigned char)bar[1 + i]);
+		int v = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+		if (v < 0) ok = FALSE;
+		else sha[i / 2] = (BYTE)(i % 2 ? sha[i / 2] | v : v << 4);
+	}
+	ok = ok && !_strnicmp(p + n - 4, ".yrm", 4);
+	if (ok) {
+		for (size_t i = 0; i < n; i++) name[i] = (wchar_t)p[i];
+		name[n] = 0;
+	}
+	return e + strspn(e, "\r\n");
+}
+
+// Is <file> (a name in Custom Maps, e.g. "Friend Map.yrm"; case as Windows: ignored) on the list with this SHA-256?
+// sha NULL: with any.
+static BOOL DownloadedHas(const char* list, const wchar_t* file, const BYTE* sha)
+{
+	wchar_t name[DOWNLOADED_NAME];
+	BYTE was[32];
+	for (const char* p = list; (p = DownloadedLine(p, name, was)) != NULL;)
+		if (name[0] && !_wcsicmp(name, file) && (!sha || !memcmp(sha, was, 32))) return TRUE;
+	return FALSE;
+}
+
+// Write the list again without <file> (an imported map took a name a deleted download had) and, with mine set, without
+// every map of that SHA-256 (the player imported it: it is their own now); no lines left: no file.
+static void DownloadedDrop(const wchar_t* file, const BYTE* mine)
+{
+	wchar_t path[MAX_PATH], name[DOWNLOADED_NAME];
+	BYTE sha[32];
+	BOOL hit = FALSE;
+	char* list = ReadDownloaded();
+	for (const char* q = list; !hit && (q = DownloadedLine(q, name, sha)) != NULL;)
+		hit = name[0] && (!_wcsicmp(name, file) || (mine && !memcmp(sha, mine, 32)));
+	if (!hit || !PathPrintf(path, MAX_PATH, L"%s%s", g_game, DOWNLOADED_LIST)) { free(list); return; }
+	char* out = (char*)malloc(2 * strlen(list) + 3);   // a line may gain its line end
+	size_t len = 0;
+	const char* p = list;
+	for (const char* next; out && (next = DownloadedLine(p, name, sha)) != NULL; p = next) {
+		size_t n = strcspn(p, "\r\n");
+		if (!name[0] || !_wcsicmp(name, file) || (mine && !memcmp(sha, mine, 32))) continue;
+		memcpy(out + len, p, n);
+		len += n;
+		out[len++] = '\r';
+		out[len++] = '\n';
+	}
+	if (out && len) {
+		HANDLE f = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+		DWORD put = 0;
+		if (f != INVALID_HANDLE_VALUE) { WriteFile(f, out, (DWORD)len, &put, NULL); CloseHandle(f); }
+	} else if (out) DeleteFileW(path);
+	free(out);
+	free(list);
+}
+
+// A map's title ([Basic] Name, in the game's code page as the game reads it) into out; FALSE = it has none.
+static BOOL MapTitle(const mapcheck_info* info, wchar_t* out, int size)
+{
+	if (!info->title[0]) return FALSE;
+	int n = MultiByteToWideChar(CP_ACP, 0, info->title, -1, out, size);
+	if (n <= 0) return FALSE;
+	for (wchar_t* p = out; *p; p++) if (*p < 0x20) *p = L' ';
+	return out[0] != 0;
+}
+
+// Add item to a text of at most 600 letters: after ", ", or "..." once and nothing more when it no longer fits
+// (the _s functions end the launcher on a text that is too long).
+static void ListAdd(wchar_t into[LIST_TEXT], const wchar_t* item)
+{
+	size_t n = wcslen(into);
+	if (n >= 5 && !wcscmp(into + n - 5, L", ...")) return;
+	if (n + 2 + wcslen(item) + 5 >= LIST_TEXT) { wcscat_s(into, LIST_TEXT, n ? L", ..." : L"..."); return; }
+	if (n) wcscat_s(into, LIST_TEXT, L", ");
+	wcscat_s(into, LIST_TEXT, item);
+}
+
+// By name, as Windows sorts for the player's language, "Map 2" before "Map 10".
+static int NameOrder(const wchar_t* a, const wchar_t* b)
+{
+	int r = CompareStringW(LOCALE_USER_DEFAULT, NORM_IGNORECASE | SORT_DIGITSASNUMBERS, a, -1, b, -1);
+	return r ? r - CSTR_EQUAL : _wcsicmp(a, b);
+}
+
+static int __cdecl RowOrder(const void* a, const void* b)
+{
+	const list_row* x = (const list_row*)a;
+	const list_row* y = (const list_row*)b;
+	if (x->kind == ROW_TERRAIN && y->kind == ROW_TERRAIN) return x->at - y->at;   // the terrain packs in the player's order
+	return x->kind != y->kind ? (int)x->kind - (int)y->kind : x->bad != y->bad ? (int)y->bad - (int)x->bad : NameOrder(x->text, y->text);
+}
+
+// A list is read anew: RowsStart, RowAdd for each line in any order, RowsEnd.
+static void RowsStart(row_set* rows) { rows->count = 0; rows->stamp = ++g_rowStamp; }
+
+static void RowAdd(row_set* rows, row_kind kind, BOOL bad, const wchar_t* name, const wchar_t* text, const wchar_t* file)
+{
+	if (rows->count == rows->room) {
+		int room = rows->room ? rows->room * 2 : 64;
+		list_row* more = (list_row*)realloc(rows->e, room * sizeof *more);
+		if (!more) return;
+		rows->e = more;
+		rows->room = room;
+	}
+	list_row* r = &rows->e[rows->count++];
+	r->kind = kind;
+	r->bad = bad;
+	r->at = rows->count;
+	wcsncpy_s(r->name, ARRAYSIZE(r->name), name, _TRUNCATE);
+	wcsncpy_s(r->text, ARRAYSIZE(r->text), text, _TRUNCATE);
+	wcsncpy_s(r->file, MAX_PATH, file, _TRUNCATE);
+}
+
+// Adds the two headings, sorts (the folder's order is that of the file names, hash letters for an imported map), and puts the file name
+// behind lines that would read the same: two versions of a map often share a title.
+static void RowsEnd(row_set* rows, const wchar_t* ownHead, int own, const wchar_t* dlHead, int dl, const wchar_t* none)
+{
+	wchar_t head[120];
+	RowAdd(rows, ROW_HEAD, FALSE, L"", Counted(head, ownHead, own), L"");
+	if (!own) RowAdd(rows, ROW_NONE, FALSE, L"", none, L"");
+	RowAdd(rows, ROW_HEAD_DL, FALSE, L"", Counted(head, dlHead, dl), L"");
+	if (!dl) RowAdd(rows, ROW_NONE_DL, FALSE, L"", none, L"");
+	qsort(rows->e, rows->count, sizeof *rows->e, RowOrder);
+	for (int i = 0, j; i < rows->count; i = j) {
+		for (j = i + 1; j < rows->count && rows->e[j].kind == rows->e[i].kind && !_wcsicmp(rows->e[j].text, rows->e[i].text); j++) {}
+		for (int k = i; j - i > 1 && k < j; k++) {
+			list_row* r = &rows->e[k];
+			wchar_t was[ARRAYSIZE(r->text)];
+			const wchar_t* file = BaseName(r->file);
+			const wchar_t* ext = wcsrchr(file, L'.');
+			int n = ext ? (int)(ext - file) : (int)wcslen(file);
+			if (n > 60) n = 60;
+			wcscpy_s(was, ARRAYSIZE(was), r->text);
+			_snwprintf_s(r->text, ARRAYSIZE(r->text), _TRUNCATE, L"%s (%.*s)", was, n, file);
+			wcscpy_s(was, ARRAYSIZE(was), r->name);
+			_snwprintf_s(r->name, ARRAYSIZE(r->name), _TRUNCATE, L"%s (%.*s)", was, n, file);
+		}
+	}
+}
+
+// Why the game leaves a map out of its list, in a few words: the reasons Import gives (MapRefusal). expansion: the Terrain
+// Expansion, which isn't here, would do (mapcheck_info).
+static const wchar_t* MapUnplayable(mapcheck_result r, BOOL expansion)
+{
+	switch (r) {
+	case MC_TOO_BIG: return Tr(L"over 3 MB");
+	case MC_EMPTY: case MC_NUL: case MC_CONTROL: case MC_LONG_LINE: case MC_MANY_SECTIONS: return Tr(L"not a normal map file");
+	case MC_BAD_SIZE: return Tr(L"a size the game can't load");
+	case MC_SHORT_LIST: return Tr(L"a building or unit line has values missing");
+	case MC_BAD_SPOT: return Tr(L"a soldier on a spot that doesn't exist");
+	case MC_NO_TERRAIN: return expansion ? Tr(L"needs the Terrain Expansion") : Tr(L"needs another mod's terrain");
+	case MC_MISSION: return Tr(L"a single-player mission");
+	case MC_BAD_PLAYERS: return Tr(L"not set up for 2 to 8 players");
+	case MC_FEW_STARTS: return Tr(L"fewer than 2 start positions");
+	case MC_PACKED_LINE: case MC_BAD_BASE64: case MC_BAD_ISO: case MC_BAD_OVERLAY: case MC_BAD_PREVIEW: return Tr(L"damaged terrain or picture data");
+	default: return Tr(L"a part is missing, or there twice");
+	}
+}
+
+// The Terrain Expansion (terrainpack.h) lies in Custom Maps. The whole file is read (69 MB) only when its size or time isn't the one
+// looked at last. Sets g_terrain and what the map check allows.
+#define TERRAIN_NAME L"Terrain Expansion 2.02a"
+static BOOL TerrainPath(wchar_t* out) { return PathPrintf(out, MAX_PATH, L"%sCustom Maps\\%s", g_game, TERRAINPACK_FILE); }
+
+// The map check's tile counts from the pack itself (packread.h): mc_pack_read = 1 when it could be read, else the map check
+// keeps 2.02a's counts. The file is mapped, not copied.
+static void TerrainCount(const wchar_t* path)
+{
+	packread_file file = { NULL, 0 };
+	packread_info info;
+	LARGE_INTEGER size = { 0 };
+	HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_RANDOM_ACCESS, NULL);
+	HANDLE map = h != INVALID_HANDLE_VALUE && GetFileSizeEx(h, &size) && !size.HighPart && size.LowPart ? CreateFileMappingW(h, NULL, PAGE_READONLY, 0, 0, NULL) : NULL;
+	file.data = map ? (const unsigned char*)MapViewOfFile(map, FILE_MAP_READ, 0, 0, 0) : NULL;
+	file.size = file.data ? size.LowPart : 0;
+	mc_pack_read = file.data && packread_run(&file, 1, &info) == PR_OK;
+	if (mc_pack_read) { memcpy(mc_pack_tiles, info.tiles, sizeof mc_pack_tiles); packread_free(&info); }
+	else memset(mc_pack_tiles, 0, sizeof mc_pack_tiles);
+	if (file.data) UnmapViewOfFile(file.data);
+	if (map) CloseHandle(map);
+	if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+}
+
+static void TerrainLook(void)
+{
+	static WIN32_FILE_ATTRIBUTE_DATA last;
+	WIN32_FILE_ATTRIBUTE_DATA now;
+	wchar_t path[MAX_PATH];
+	memset(&now, 0, sizeof now);
+	if (!TerrainPath(path) || !GetFileAttributesExW(path, GetFileExInfoStandard, &now)) { memset(&last, 0, sizeof last); g_terrain = FALSE; }
+	else if (now.nFileSizeLow != last.nFileSizeLow || CompareFileTime(&now.ftLastWriteTime, &last.ftLastWriteTime)) {
+		terrainpack_result r = terrainpack_check(path);
+		g_terrain = r == TP_OK;
+		if (g_terrain) TerrainCount(path);
+		if (r == TP_NONE) memset(&now, 0, sizeof now);   // couldn't be read now: look again next time
+		last = now;
+	}
+	if (!g_terrain) { mc_pack_read = 0; memset(mc_pack_tiles, 0, sizeof mc_pack_tiles); }
+	mc_terrain_pack = g_terrain;
+}
+
+// Import of a .mix, whatever its name (a browser makes it "expandmd06 (1).mix"): the contents decide. Any other version, or another mod's
+// file, isn't taken: everyone in a room must have the same terrain.
+static BOOL g_untilRestart;   // Import: one plain file while the game runs. It reads modes and lists maps only when it starts
+static import_result AddTerrain(const wchar_t* from, wchar_t t[200])
+{
+	wchar_t dir[MAX_PATH], path[MAX_PATH], temp[MAX_PATH];
+	if (terrainpack_check(from) != TP_OK) {
+		Say(t, Tr(L"Not added: that isn't version 2.02a of the Terrain Expansion, the one Battle Lab takes."));
+		return IM_NOT;
+	}
+	TerrainLook();
+	if (g_terrain) { Say(t, Tr(L"Not added: you already have the Terrain Expansion.")); return IM_HAVE; }
+	BOOL ok = MapsDir(dir) && TerrainPath(path) && PathPrintf(temp, MAX_PATH, L"%s.new", path);
+	if (ok) {
+		CreateDirectoryW(dir, NULL);
+		// through a temp file, checked again after the copy: half a file never counts as the pack
+		ok = CopyFileW(from, temp, FALSE) && SetFileAttributesW(temp, FILE_ATTRIBUTE_NORMAL) && terrainpack_check(temp) == TP_OK
+			&& MoveFileExW(temp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+		if (!ok) DeleteFileW(temp);
+	}
+	TerrainLook();
+	if (!ok || !g_terrain) { Say(t, Tr(L"Not added: the Terrain Expansion couldn't be saved in the Custom Maps folder. Is the disk full?")); return IM_NOT; }
+	if (g_untilRestart) Say(t, Tr(L"Added the Terrain Expansion. Restart the game to use it."));
+	else Say(t, Tr(L"Added the Terrain Expansion. Maps that need it now work, in rooms if every player has it."));
+	return IM_ADDED_NOTE;
+}
+
+// Every other terrain pack (packstore.h): its own folder under Custom Maps\Terrain Packs, named by its id. The game plays
+// maps with them in Skirmish and in rooms where every player has the host's.
+static void PackName(const wchar_t* folder, wchar_t out[200])
+{
+	wchar_t name[160];
+	if (packstore_name(folder, BaseName(folder), name, ARRAYSIZE(name))) wcscpy_s(out, 200, name);
+	else TrF(out, 200, L"Terrain pack: %s", name);
+}
+
+// A folder and what is in it, gone (a half-made pack's); no Recycle Bin, the files are copies.
+static void PackFolderGone(const wchar_t* folder)
+{
+	wchar_t pattern[MAX_PATH], path[MAX_PATH];
+	WIN32_FIND_DATAW fd;
+	if (!PathPrintf(pattern, MAX_PATH, L"%s\\*", folder)) return;
+	HANDLE h = FindFirstFileW(pattern, &fd);
+	if (h != INVALID_HANDLE_VALUE) {
+		do {
+			if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && PathPrintf(path, MAX_PATH, L"%s\\%s", folder, fd.cFileName)) {
+				SetFileAttributesW(path, FILE_ATTRIBUTE_NORMAL);
+				DeleteFileW(path);
+			}
+		} while (FindNextFileW(h, &fd));
+		FindClose(h);
+	}
+	RemoveDirectoryW(folder);
+}
+
+// packread.h on the files as they are on disk (mapped, not copied), in the game's order (packstore_id sorts them).
+static packread_result PackRead(const wchar_t** paths, int count)
+{
+	packread_file files[PR_MAX_FILES];
+	HANDLE h[PR_MAX_FILES], map[PR_MAX_FILES];
+	packread_info info;
+	packread_result r = PR_OK;
+	int i;
+	if (count > PR_MAX_FILES) return PR_NOT_MIX;
+	for (i = 0; i < count; i++) {
+		LARGE_INTEGER size = { 0 };
+		h[i] = CreateFileW(paths[i], GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_RANDOM_ACCESS, NULL);
+		map[i] = h[i] != INVALID_HANDLE_VALUE && GetFileSizeEx(h[i], &size) && !size.HighPart && size.LowPart ? CreateFileMappingW(h[i], NULL, PAGE_READONLY, 0, 0, NULL) : NULL;
+		files[i].data = map[i] ? (const unsigned char*)MapViewOfFile(map[i], FILE_MAP_READ, 0, 0, 0) : NULL;
+		files[i].size = files[i].data ? size.LowPart : 0;
+		if (!files[i].data) r = PR_NOT_MIX;
+	}
+	if (r == PR_OK) {
+		r = packread_run(files, count, &info);
+		if (r == PR_OK) packread_free(&info);
+	}
+	for (i = 0; i < count; i++) {
+		if (files[i].data) UnmapViewOfFile(files[i].data);
+		if (map[i]) CloseHandle(map[i]);
+		if (h[i] != INVALID_HANDLE_VALUE) CloseHandle(h[i]);
+	}
+	return r;
+}
+
+// Import of one or more .mix files picked together: one pack. Checked whole (packread.h) before it is kept, and again after the copy.
+static import_result AddPack(const wchar_t** paths, int count, wchar_t t[200])
+{
+	wchar_t dir[MAX_PATH], temp[MAX_PATH], to[MAX_PATH], copy[PACKSTORE_FILES][MAX_PATH];
+	const wchar_t* copies[PACKSTORE_FILES];
+	wchar_t id[PACKSTORE_ID], again[PACKSTORE_ID];
+	if (count > PACKSTORE_FILES) { Say(t, Tr(L"Not added: a terrain pack has at most 8 files.")); return IM_NOT; }
+	if (!packstore_id(paths, count, id)) { Say(t, Tr(L"Not added: that file couldn't be read.")); return IM_NOT; }
+	switch (PackRead(paths, count)) {
+	case PR_OK: break;
+	case PR_DAMAGED: case PR_FEWER: Say(t, Tr(L"Not added: that terrain pack is damaged, or lacks tiles the game's own maps use.")); return IM_NOT;
+	case PR_NOMEM: Say(t, Tr(L"Not added: there wasn't enough memory to check that terrain pack.")); return IM_NOT;
+	default: Say(t, Tr(L"Not added: that isn't a terrain pack Battle Lab can read.")); return IM_NOT;
+	}
+	if (!packstore_dir(g_game, dir) || !PathPrintf(to, MAX_PATH, L"%s%s", dir, id) || !PathPrintf(temp, MAX_PATH, L"%s%s.new", dir, id)) {
+		Say(t, Tr(L"Not added: the terrain pack couldn't be saved in the Custom Maps folder. Is the disk full?"));
+		return IM_NOT;
+	}
+	if (GetFileAttributesW(to) != INVALID_FILE_ATTRIBUTES) { Say(t, Tr(L"Not added: you already have that terrain pack.")); return IM_HAVE; }
+	wchar_t maps[MAX_PATH];
+	BOOL ok = MapsDir(maps);
+	if (ok) {
+		CreateDirectoryW(maps, NULL);
+		CreateDirectoryW(dir, NULL);
+		PackFolderGone(temp);   // a copy that was cut off last time
+		ok = CreateDirectoryW(temp, NULL);
+	}
+	for (int i = 0; ok && i < count; i++) {
+		ok = PathPrintf(copy[i], MAX_PATH, L"%s\\%s", temp, BaseName(paths[i])) && CopyFileW(paths[i], copy[i], TRUE)
+			&& SetFileAttributesW(copy[i], FILE_ATTRIBUTE_NORMAL);
+		copies[i] = copy[i];
+	}
+	// half a pack never counts: the copies must give the same id, then the folder gets its name
+	ok = ok && packstore_id(copies, count, again) && !wcscmp(id, again) && MoveFileExW(temp, to, MOVEFILE_WRITE_THROUGH);
+	if (!ok) {
+		PackFolderGone(temp);
+		Say(t, Tr(L"Not added: the terrain pack couldn't be saved in the Custom Maps folder. Is the disk full?"));
+		return IM_NOT;
+	}
+	TerrainLook();
+	packstore_save(g_game, g_terrain, NULL, id);   // a new one comes last; without the order file it would anyway
+	if (g_untilRestart) Say(t, Tr(L"Added the terrain pack. Restart the game to use it."));
+	else Say(t, Tr(L"Added the terrain pack. Maps that need it now work, in rooms if every player has it."));
+	return IM_ADDED_NOTE;
+}
+
+// The Maps screen's lists: every *.yrm in the game folder and in Custom Maps, "(rules changed)" after one whose sections change the game's
+// rules; the ones in Custom Maps on the downloaded list (name and bytes) under "Downloaded maps", the others (imported by hand) under "Your maps".
+// One that fails the whole check (copied in by hand: Import and a download never save it) isn't in the game's list (Phobos'
+// CustomMaps.cpp); here it comes first, "(not playable: <why>)".
+static void ListMapsFrom(int which, mapcache* cache)
+{
+	wchar_t dir[MAX_PATH], pattern[MAX_PATH];
+	WIN32_FIND_DATAW fd;
+	if (!MapsFrom(which, dir) || !PathPrintf(pattern, MAX_PATH, L"%s*.yrm", dir)) return;
+	HANDLE h = FindFirstFileW(pattern, &fd);
+	if (h == INVALID_HANDLE_VALUE) return;
+	char* list = ReadDownloaded();
+	do {
+		wchar_t file[MAX_PATH], item[200];
+		size_t n = wcslen(fd.cFileName);
+		if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || n <= 4 || _wcsicmp(fd.cFileName + n - 4, L".yrm")   // "x.yrm_bak" matches *.yrm by its short name
+			|| (which && InGameFolder(fd.cFileName)) || !PathPrintf(file, MAX_PATH, L"%s%s", dir, fd.cFileName)) continue;
+		DWORD size;
+		BOOL big;
+		mapcheck_info info;
+		BYTE sha[32];
+		BYTE* data = ReadMapFile(file, &size, &big);
+		BOOL dl = which && data && DownloadedHas(list, fd.cFileName, NULL) && Sha256Mem(data, size, sha) && DownloadedHas(list, fd.cFileName, sha);
+		fd.cFileName[n - 4] = 0;
+		if (dl) g_dlCount++;
+		else g_mapCount++;
+		BOOL ok = data && mapcheck_look(data, size, &info) == MC_OK;
+		mapcheck_result whole = big ? MC_TOO_BIG : MC_OK;   // a file that can't be read now: nothing is said about it
+		if (data && !mapcache_find(cache, file, &whole)) {
+			mapcheck_info all;
+			whole = mapcheck_run(data, size, &all);
+			mapcache_add(cache, file, whole);
+		}
+		BOOL bad = whole != MC_OK && whole != MC_NOMEM;
+		BOOL rules = ok && info.rules_changed, missing = ok && info.missing;
+		mapcheck_info lacks;   // which terrain it lacks isn't in the cache; with the Terrain Expansion here it is never that
+		BOOL expansion = whole == MC_NO_TERRAIN && !g_terrain && mapcheck_run(data, size, &lacks) == MC_NO_TERRAIN && lacks.expansion;
+		free(data);
+		// The map's own title, as the game's list shows it (an imported map's file is named by its hash); none: the file
+		// name. A name copied in by hand can be up to 255 letters: show the first 60 and "..." (swprintf_s / wcscpy_s would
+		// end the launcher on a name that doesn't fit; _TRUNCATE cuts a long translation instead).
+		wchar_t shown[64];
+		if (!data || !MapTitle(&info, shown, 64)) {   // info: also of a refused map, as far as the check came
+			if (wcslen(fd.cFileName) > 60) _snwprintf_s(shown, 64, _TRUNCATE, L"%.60s...", fd.cFileName);
+			else wcscpy_s(shown, 64, fd.cFileName);
+		}
+		if (bad) {
+			TrF(item, 200, L"%s (not playable: %s)", shown, MapUnplayable(whole, expansion));
+			RowAdd(&g_mapRows, dl ? ROW_DL : ROW_OWN, TRUE, shown, item, file);
+			continue;
+		}
+		if (rules && missing) _snwprintf_s(item, 120, _TRUNCATE, L"%s (%s, %s)", shown, Tr(L"rules changed"), Tr(L"objects missing"));
+		else if (rules || missing) _snwprintf_s(item, 120, _TRUNCATE, L"%s (%s)", shown, rules ? Tr(L"rules changed") : Tr(L"objects missing"));
+		else wcscpy_s(item, 120, shown);
+		RowAdd(&g_mapRows, dl ? ROW_DL : ROW_OWN, FALSE, shown, item, file);
+	} while (FindNextFileW(h, &fd));
+	FindClose(h);
+	free(list);
+}
+
+static void ListMaps(void)
+{
+	mapcache cache;
+	TerrainLook();
+	wchar_t path[MAX_PATH];
+	RowsStart(&g_mapRows);
+	g_mapCount = 0;
+	g_dlCount = 0;
+	mapcache_open(&cache, PathPrintf(path, MAX_PATH, L"%s%s", g_game, L"CheckedMapsLauncher.dat") ? path : L"");
+	ListMapsFrom(0, &cache);
+	ListMapsFrom(1, &cache);
+	mapcache_close(&cache);
+	packstore_id_t ids[PACKSTORE_MAX];
+	wchar_t dir[MAX_PATH], name[200];
+	int packs = packstore_list(g_game, g_terrain, ids, PACKSTORE_MAX);
+	for (int i = 0; i < packs; i++) {
+		if (!wcscmp(ids[i], PACKSTORE_CLASSIC)) {
+			if (TerrainPath(path)) RowAdd(&g_mapRows, ROW_TERRAIN, FALSE, TERRAIN_NAME, TERRAIN_NAME, path);
+		} else if (packstore_dir(g_game, dir) && PathPrintf(path, MAX_PATH, L"%s%s", dir, ids[i])) {
+			PackName(path, name);
+			RowAdd(&g_mapRows, ROW_TERRAIN, FALSE, name, name, path);
+		}
+	}
+	RowsEnd(&g_mapRows, Tr(L"Your maps"), g_mapCount, Tr(L"Downloaded maps"), g_dlCount, Tr(L"No maps yet."));
+}
+
+static int DeleteToBin(const wchar_t* file);
+static void PickedGone(BOOL modes);
+
+static void DeleteTerrain(const list_row* r)
+{
+	wchar_t path[MAX_PATH], t[200];
+	if (!TerrainPath(path)) return;
+	if (_wcsicmp(r->file, path)) {   // one of the other packs: its folder
+		if (GetFileAttributesW(r->file) == INVALID_FILE_ATTRIBUTES) { PickedGone(FALSE); return; }
+		int went = DeleteToBin(r->file);
+		ListMaps();
+		if (went < 0 || GetFileAttributesW(r->file) != INVALID_FILE_ATTRIBUTES) {
+			NoteNo(Tr(L"That terrain pack couldn't be deleted. Close the game and try again."));
+			return;
+		}
+		TrFit(t, 200, L"Deleted the terrain pack \"%s\".", -1, r->name);
+		Note(t);
+		return;
+	}
+	int went = DeleteToBin(path);
+	ListMaps();
+	NoteFor(went < 0 || g_terrain ? Tr(L"The Terrain Expansion couldn't be deleted. Close the game and try again.")
+		: Tr(L"Deleted the Terrain Expansion. Until it is back, maps that need it and saved games on them can't be played."), went < 0 || g_terrain);
+}
+
+// The downloaded maps: every map on the downloaded list goes to the Recycle Bin where there is one, then the list.
+// Only plain names in Custom Maps (DownloadedLine), never the game folder, and only a file whose bytes are still the downloaded ones: a map
+// the player put there since under that name stays.
+static void DeleteDownloaded(void)
+{
+	wchar_t dir[MAX_PATH], path[MAX_PATH], t[200], name[DOWNLOADED_NAME];
+	BYTE was[32], sha[32];
+	char* list = ReadDownloaded();
+	int gone = 0, binned = 0, lost = 0, left = list ? 0 : 1;   // a list that can't be read is never deleted
+	for (const char* p = list; (p = DownloadedLine(p, name, was)) != NULL;) {
+		DWORD size;
+		BOOL big;
+		if (!name[0] || !MapsDir(dir) || !PathPrintf(path, MAX_PATH, L"%s%s", dir, name) || GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) continue;
+		BYTE* data = ReadMapFile(path, &size, &big);
+		if (!data) { if (!big) left++; continue; }   // in use; over the map cap: never a download
+		BOOL same = Sha256Mem(data, size, sha) && !memcmp(sha, was, 32);
+		free(data);
+		if (!same) continue;
+		int went = DeleteToBin(path);
+		if (went < 0) { left++; continue; }
+		gone++;
+		if (went == 2) binned++;
+		else if (went == 1) lost++;
+	}
+	free(list);
+	if (!left && PathPrintf(path, MAX_PATH, L"%s%s", g_game, DOWNLOADED_LIST)) DeleteFileW(path);
+	ListMaps();
+	if (left) NoteNo(Tr(L"Some downloaded maps couldn't be deleted. Close the game and try again."));
+	else {
+		// where they went only when it is so for every one of them
+		BOOL running = gone && GameRunningHere();
+		if (gone && binned == gone) {
+			if (running) TrF(t, 200, L"Downloaded maps moved to the Recycle Bin: %d. The game still lists them until you restart it.", gone);
+			else TrF(t, 200, L"Downloaded maps moved to the Recycle Bin: %d.", gone);
+		}
+		else if (gone && lost == gone) {
+			if (running) TrF(t, 200, L"Downloaded maps deleted for good: %d. The game still lists them until you restart it.", gone);
+			else TrF(t, 200, L"Downloaded maps deleted for good: %d. There is no Recycle Bin for them here.", gone);
+		}
+		else if (running) TrF(t, 200, L"Downloaded maps deleted: %d. The game still lists them until you restart it.", gone);
+		else TrF(t, 200, L"Downloaded maps deleted: %d.", gone);
+		Note(t);
+	}
+}
+
+// Does the game folder (which 0) or Custom Maps (1) have a file or folder called <name> with any extension (or none)?
+static BOOL FolderHasName(int which, const wchar_t* name)
+{
+	wchar_t dir[MAX_PATH], pattern[MAX_PATH];
+	WIN32_FIND_DATAW fd;
+	if (!MapsFrom(which, dir) || !PathPrintf(pattern, MAX_PATH, L"%s%s.*", dir, name)) return TRUE;
+	HANDLE h = FindFirstFileW(pattern, &fd);
+	if (h == INVALID_HANDLE_VALUE) return FALSE;
+	FindClose(h);
+	return TRUE;
+}
+
+// The maps one Import finds already there: listed once when it needs them first, each read (its SHA-256) only when a file of
+// the same size is imported, and at most once. A big pack would otherwise read the same maps again for every file in it.
+typedef struct { int which; DWORD size; BOOL hashed; BYTE sha[32]; wchar_t file[MAX_PATH]; } have_map;
+static struct { BOOL listed, modes; have_map* e; int count, room; mapcache checked; } g_have;   // modes: g_modeList is up to date
+
+static void HaveAdd(int which, DWORD size, const BYTE* sha, const wchar_t* file)
+{
+	if (g_have.count == g_have.room) {
+		int room = g_have.room ? g_have.room * 2 : 256;
+		have_map* e = (have_map*)realloc(g_have.e, room * sizeof *e);
+		if (!e) return;
+		g_have.e = e;
+		g_have.room = room;
+	}
+	have_map* m = &g_have.e[g_have.count++];
+	m->which = which;
+	m->size = size;
+	m->hashed = sha != NULL;
+	if (sha) memcpy(m->sha, sha, 32);
+	wcscpy_s(m->file, MAX_PATH, file);
+}
+
+// Before and after one Import. The checks it makes are kept for the Maps screen's list (mapcache.h), which would make them again.
+static void HaveStart(void)
+{
+	wchar_t path[MAX_PATH];
+	memset(&g_have, 0, sizeof g_have);
+	mapcache_open(&g_have.checked, PathPrintf(path, MAX_PATH, L"%s%s", g_game, L"CheckedMapsLauncher.dat") ? path : L"");
+	for (unsigned i = 0; i < g_have.checked.count; i++) g_have.checked.e[i].seen = 1;   // keep them all: ListMaps drops the old ones
+}
+
+static void HaveEnd(void)
+{
+	mapcache_close(&g_have.checked);
+	free(g_have.e);
+	memset(&g_have, 0, sizeof g_have);
+}
+
+// Can a room send a map file of this name (mapname.h)? One copied in by hand can have any.
+static BOOL SendableName(const wchar_t* file)
+{
+	char name[MAPNAME_MAX];
+	size_t i = 0;
+	for (; file[i]; i++) {
+		if (i + 1 >= MAPNAME_MAX || file[i] > 0x7E) return FALSE;
+		name[i] = (char)file[i];
+	}
+	name[i] = 0;
+	return mapname_ok(name);
+}
+
+static int DeleteToBin(const wchar_t* file);
+
+// The *.yrm in the game folder and Custom Maps with these bytes: TRUE = there is one under a name a room can send; *unsendable
+// = there is one under a name it can't. went: those are deleted, 2 = to the Recycle Bin, 0 or 1 = deleted, -1 = one is still there.
+static BOOL MapAlreadyIn(DWORD size, const BYTE sha[32], BOOL* unsendable, int* went)
+{
+	wchar_t dir[MAX_PATH], pattern[MAX_PATH], file[MAX_PATH];
+	for (int which = 0; which < 2 && !g_have.listed; which++) {
+		WIN32_FIND_DATAW fd;
+		if (!MapsFrom(which, dir) || !PathPrintf(pattern, MAX_PATH, L"%s*.yrm", dir)) continue;
+		HANDLE h = FindFirstFileW(pattern, &fd);
+		if (h == INVALID_HANDLE_VALUE) continue;
+		do {
+			size_t n = wcslen(fd.cFileName);
+			if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !fd.nFileSizeHigh && n > 4 && !_wcsicmp(fd.cFileName + n - 4, L".yrm"))
+				HaveAdd(which, fd.nFileSizeLow, NULL, fd.cFileName);
+		} while (FindNextFileW(h, &fd));
+		FindClose(h);
+	}
+	g_have.listed = TRUE;
+	BOOL found = FALSE;
+	*unsendable = FALSE;
+	if (went) *went = 2;
+	for (int i = 0; i < g_have.count; i++) {
+		have_map* m = &g_have.e[i];
+		if (m->size != size) continue;
+		if (!m->hashed) {
+			DWORD got = 0;
+			BOOL big = FALSE;
+			BYTE* have = MapsFrom(m->which, dir) && PathPrintf(file, MAX_PATH, L"%s%s", dir, m->file) ? ReadMapFile(file, &got, &big) : NULL;
+			m->hashed = have && got == size && Sha256Mem(have, got, m->sha);
+			free(have);
+		}
+		if (!m->hashed || memcmp(m->sha, sha, 32)) continue;
+		if (SendableName(m->file)) { found = TRUE; continue; }
+		*unsendable = TRUE;
+		if (!went) continue;
+		int gone = MapsFrom(m->which, dir) && PathPrintf(file, MAX_PATH, L"%s%s", dir, m->file) ? DeleteToBin(file) : -1;
+		if (gone < *went) *went = gone;
+		if (gone >= 0) m->size = 0;   // matches no map
+	}
+	return found;
+}
+
+// Adds a map that passed the check. file: its file name, no folder.
+static import_result AddMap(const BYTE* data, DWORD size, const mapcheck_info* info, const wchar_t* file, wchar_t t[200])
+{
+	wchar_t dir[MAX_PATH], title[64], shown[80], target[MAX_PATH], temp[MAX_PATH];
+	BYTE hash[32];
+	// what the player is told: the map's title as the game's list shows it; none: the file's own name
+	if (!MapTitle(info, title, 64)) {
+		const wchar_t* ext = wcsrchr(file, L'.');
+		size_t n = ext ? (size_t)(ext - file) : wcslen(file);
+		_snwprintf_s(title, 64, _TRUNCATE, L"%.*s", (int)(n > 60 ? 60 : n), file);
+		if (!title[0]) wcscpy_s(title, 64, Tr(L"Imported map"));
+	}
+	BOOL hashed = Sha256Mem(data, size, hash), renames = FALSE;
+	if (hashed && MapAlreadyIn(size, hash, &renames, NULL)) {
+		// one you had downloaded in a room is your own from now on: off the downloaded list, so Delete keeps it
+		DownloadedDrop(L"", hash);
+		TrFit(t, 200, L"\"%s\" is already in your maps.", -1, title);
+		return IM_HAVE;
+	}
+	// the name: 8 hex letters of the SHA-256 (the same on every PC), the next 8 when the game folder or Custom Maps has that name
+	BOOL found = FALSE;
+	if (hashed)
+		for (int i = 0; i + 4 <= 32 && !found; i += 4) {
+			swprintf_s(shown, 80, L"%02X%02X%02X%02X", hash[i], hash[i + 1], hash[i + 2], hash[i + 3]);
+			found = !FolderHasName(0, shown) && !FolderHasName(1, shown);
+		}
+	if (!found) { Say(t, Tr(L"Not added: the map couldn't be saved in the Custom Maps folder. Is the disk full?")); return IM_NOT; }
+	// the bytes as they are, through a temp file: a stopped copy never leaves half a map for the game to list
+	BOOL ok = MapsDir(dir) && PathPrintf(target, MAX_PATH, L"%s%s.yrm", dir, shown) && PathPrintf(temp, MAX_PATH, L"%s%s.yrm.new", dir, shown)
+		&& (CreateDirectoryW(dir, NULL) || GetLastError() == ERROR_ALREADY_EXISTS);
+	if (ok) {
+		DWORD put = 0;
+		DeleteFileW(temp);
+		HANDLE o = CreateFileW(temp, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+		ok = o != INVALID_HANDLE_VALUE;
+		if (ok) {
+			ok = WriteFile(o, data, size, &put, NULL) && put == size && FlushFileBuffers(o);
+			CloseHandle(o);
+			ok = ok && MoveFileExW(temp, target, MOVEFILE_WRITE_THROUGH);   // no REPLACE: a map is never written over
+			if (!ok) DeleteFileW(temp);
+		}
+	}
+	if (!ok) { Say(t, Tr(L"Not added: the map couldn't be saved in the Custom Maps folder. Is the disk full?")); return IM_NOT; }
+	mapcache_add(&g_have.checked, target, MC_OK);
+	PathPrintf(temp, MAX_PATH, L"%s.yrm", shown);
+	HaveAdd(1, size, hash, temp);
+	DownloadedDrop(temp, NULL);   // a download of that name was deleted by hand: this one is imported
+	// here already, under a file name rooms can't send: this copy takes the old one's place
+	int went = -1;
+	if (renames) MapAlreadyIn(size, hash, &renames, &went);
+	if (went >= 0) {
+		if (went < 2) TrFit(t, 200, L"\"%s\" has a new file name now, so rooms can send it. The old copy was deleted.", -1, title);
+		else if (g_untilRestart) TrFit(t, 200, L"\"%s\" has a new file name; the old copy is in the Recycle Bin. Restart the game to see it.", -1, title);
+		else TrFit(t, 200, L"\"%s\" has a new file name now, so rooms can send it. The old copy is in the Recycle Bin.", -1, title);
+		return IM_ADDED_NOTE;
+	}
+	// objects of another mod: the game leaves them out, the map plays
+	if (g_untilRestart) {
+		if (info->rules_changed && info->missing) TrFit(t, 200, L"Added \"%s\". It changes rules and lacks some objects. Restart the game to see it.", -1, title);
+		else if (info->missing) TrFit(t, 200, L"Added \"%s\". Some objects will be missing. Restart the game to see it.", -1, title);
+		else if (info->rules_changed) TrFit(t, 200, L"Added \"%s\". It changes game rules. Restart the game to see it.", -1, title);
+		else TrFit(t, 200, L"Added \"%s\". Restart the game to see it.", -1, title);
+	}
+	else if (info->rules_changed && info->missing) TrFit(t, 200, L"Added \"%s\". It changes game rules, and objects this game doesn't have will be missing.", -1, title);
+	else if (info->missing) TrFit(t, 200, L"Added \"%s\". It uses objects this game doesn't have: they will be missing.", -1, title);
+	else if (info->rules_changed) TrFit(t, 200, L"Added \"%s\". It changes game rules. In the game, pick it in the map list.", -1, title);
+	else TrFit(t, 200, L"Added \"%s\". In the game, pick it in the map list.", -1, title);
+	return info->rules_changed || info->missing ? IM_ADDED_NOTE : IM_ADDED;
+}
+
+// ---------------------------------------------------------------- modes
+// Custom modes (Modes screen), the same way as maps: Import checks a file with modecheck.h and, when it passes, copies
+// its bytes UNCHANGED to <game folder>\Custom Modes\<name>.blmode (every player must read the same rules). The folder is
+// made on the first import; Uninstall keeps it (installer.c KeptName). The game does not read these yet.
+// Test switch: YRQOL_TEST_MODES_IMPORT = the file to use instead of asking with Windows' file box.
+static BOOL ModesDir(wchar_t* out)
+{
+	return PathPrintf(out, MAX_PATH, L"%sCustom Modes\\", g_game);
+}
+
+// The Modes screen's lists: the Name of every valid *.blmode in the Custom Modes folder (a file the check refuses isn't
+// one); a pack downloaded in a room (saved as BLDL-<hex>.blmode, mapxfer.c) under "Downloaded modes", the others under "Your
+// modes". Each also goes in g_modeList, for Import. A pack Skirmish doesn't list (its Base isn't Battle or Free For
+// All: the game's own rule) is marked "(rooms only)".
+static void ListModes(void)
+{
+	wchar_t dir[MAX_PATH], pattern[MAX_PATH];
+	WIN32_FIND_DATAW fd;
+	RowsStart(&g_modeRows);
+	g_modeCount = 0;
+	g_dlModeCount = 0;
+	g_modeListCount = 0;
+	HANDLE h = ModesDir(dir) && PathPrintf(pattern, MAX_PATH, L"%s*.blmode", dir) ? FindFirstFileW(pattern, &fd) : INVALID_HANDLE_VALUE;
+	if (h != INVALID_HANDLE_VALUE) do {
+		wchar_t file[MAX_PATH], item[120];
+		size_t n = wcslen(fd.cFileName);
+		if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || n <= 7 || _wcsicmp(fd.cFileName + n - 7, L".blmode")   // "x.blmode_bak" matches by its short name
+			|| !PathPrintf(file, MAX_PATH, L"%s%s", dir, fd.cFileName)) continue;
+		DWORD size;
+		BOOL big;
+		modecheck_info info;
+		BYTE* data = ReadMapFile(file, &size, &big);
+		BOOL ok = data && modecheck_run(data, size, &info) == MD_OK;
+		free(data);
+		if (!ok || !MultiByteToWideChar(CP_UTF8, 0, info.name, -1, item, 120)) continue;
+		BOOL dl = !_wcsnicmp(fd.cFileName, L"BLDL-", 5);
+		if (dl) g_dlModeCount++;
+		else g_modeCount++;
+		if (g_modeListCount < MODE_LIST_MAX) {
+			// a hand-imported pack by its Name and, when they differ, its file (two packs can share a Name)
+			wcscpy_s(g_modeList[g_modeListCount].file, MAX_PATH, file);
+			fd.cFileName[n - 7] = 0;
+			if (dl || !wcscmp(fd.cFileName, item)) wcscpy_s(g_modeList[g_modeListCount].item, 120, item);
+			else _snwprintf_s(g_modeList[g_modeListCount].item, 120, _TRUNCATE, L"%s (%s)", item, fd.cFileName);
+			g_modeListCount++;
+		}
+		wchar_t shown[160];
+		if (info.base == 0 || info.base == 2) wcscpy_s(shown, 160, item);
+		else TrF(shown, 160, L"%s (rooms only)", item);
+		RowAdd(&g_modeRows, dl ? ROW_DL : ROW_OWN, FALSE, item, shown, file);
+	} while (FindNextFileW(h, &fd));
+	if (h != INVALID_HANDLE_VALUE) FindClose(h);
+	RowsEnd(&g_modeRows, Tr(L"Your modes"), g_modeCount, Tr(L"Downloaded modes"), g_dlModeCount, Tr(L"No modes yet."));
+}
+
+// Windows tells through this whether a deleted file is in the Recycle Bin: the item it became there, none = gone for good
+// (no bin on that drive, or switched off). Only PostDeleteItem does anything.
+typedef struct { IFileOperationProgressSink face; BOOL binned; } delete_sink;
+static HRESULT STDMETHODCALLTYPE DsQuery(IFileOperationProgressSink* s, REFIID id, void** out)
+{
+	if (!IsEqualIID(id, &IID_IUnknown) && !IsEqualIID(id, &IID_IFileOperationProgressSink)) { *out = NULL; return E_NOINTERFACE; }
+	*out = s;
+	return S_OK;
+}
+static ULONG STDMETHODCALLTYPE DsRef(IFileOperationProgressSink* s) { (void)s; return 1; }   // on the caller's stack, outlives the operation
+static HRESULT STDMETHODCALLTYPE DsNone(IFileOperationProgressSink* s) { (void)s; return S_OK; }
+static HRESULT STDMETHODCALLTYPE DsFinish(IFileOperationProgressSink* s, HRESULT r) { (void)s; (void)r; return S_OK; }
+static HRESULT STDMETHODCALLTYPE DsPreRename(IFileOperationProgressSink* s, DWORD f, IShellItem* i, LPCWSTR n) { (void)s; (void)f; (void)i; (void)n; return S_OK; }
+static HRESULT STDMETHODCALLTYPE DsPostRename(IFileOperationProgressSink* s, DWORD f, IShellItem* i, LPCWSTR n, HRESULT r, IShellItem* c) { (void)s; (void)f; (void)i; (void)n; (void)r; (void)c; return S_OK; }
+static HRESULT STDMETHODCALLTYPE DsPreTo(IFileOperationProgressSink* s, DWORD f, IShellItem* i, IShellItem* to, LPCWSTR n) { (void)s; (void)f; (void)i; (void)to; (void)n; return S_OK; }
+static HRESULT STDMETHODCALLTYPE DsPostTo(IFileOperationProgressSink* s, DWORD f, IShellItem* i, IShellItem* to, LPCWSTR n, HRESULT r, IShellItem* c) { (void)s; (void)f; (void)i; (void)to; (void)n; (void)r; (void)c; return S_OK; }
+static HRESULT STDMETHODCALLTYPE DsPreDelete(IFileOperationProgressSink* s, DWORD f, IShellItem* i) { (void)s; (void)f; (void)i; return S_OK; }
+static HRESULT STDMETHODCALLTYPE DsPostDelete(IFileOperationProgressSink* s, DWORD f, IShellItem* i, HRESULT r, IShellItem* c)
+{
+	(void)f; (void)i;
+	if (SUCCEEDED(r) && c) ((delete_sink*)s)->binned = TRUE;
+	return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE DsPreNew(IFileOperationProgressSink* s, DWORD f, IShellItem* to, LPCWSTR n) { (void)s; (void)f; (void)to; (void)n; return S_OK; }
+static HRESULT STDMETHODCALLTYPE DsPostNew(IFileOperationProgressSink* s, DWORD f, IShellItem* to, LPCWSTR n, LPCWSTR t, DWORD a, HRESULT r, IShellItem* c) { (void)s; (void)f; (void)to; (void)n; (void)t; (void)a; (void)r; (void)c; return S_OK; }
+static HRESULT STDMETHODCALLTYPE DsProgress(IFileOperationProgressSink* s, UINT all, UINT done) { (void)s; (void)all; (void)done; return S_OK; }
+static IFileOperationProgressSinkVtbl g_deleteSink = { DsQuery, DsRef, DsRef, DsNone, DsFinish, DsPreRename, DsPostRename, DsPreTo, DsPostTo, DsPreTo, DsPostTo,
+	DsPreDelete, DsPostDelete, DsPreNew, DsPostNew, DsProgress, DsNone, DsNone, DsNone };
+
+// Delete a file, to the Recycle Bin where there is one. 2 = it is in the Recycle Bin, 1 = gone for good, 0 = deleted but
+// Windows (or Wine) didn't say where it went, -1 = not deleted. Test switch: YRQOL_TEST_NO_BIN = as on a drive without one.
+static int DeleteToBin(const wchar_t* file)
+{
+	wchar_t from[MAX_PATH + 1] = L"", off[4];
+	delete_sink sink = { { &g_deleteSink }, FALSE };
+	IFileOperation* op = NULL;
+	IShellItem* item = NULL;
+	DWORD flags = FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | (GetEnvironmentVariableW(L"YRQOL_TEST_NO_BIN", off, 4) ? 0 : FOF_ALLOWUNDO);
+	HRESULT init = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+	BOOL told = SUCCEEDED(CoCreateInstance(&CLSID_FileOperation, NULL, CLSCTX_ALL, &IID_IFileOperation, (void**)&op))
+		&& SUCCEEDED(SHCreateItemFromParsingName(file, NULL, &IID_IShellItem, (void**)&item))
+		&& SUCCEEDED(IFileOperation_SetOperationFlags(op, flags)) && SUCCEEDED(IFileOperation_SetOwnerWindow(op, g_wnd))
+		&& SUCCEEDED(IFileOperation_DeleteItem(op, item, &sink.face)) && SUCCEEDED(IFileOperation_PerformOperations(op));
+	if (item) IShellItem_Release(item);
+	if (op) IFileOperation_Release(op);
+	if (SUCCEEDED(init)) CoUninitialize();
+	if (GetFileAttributesW(file) == INVALID_FILE_ATTRIBUTES) return told ? (sink.binned ? 2 : 1) : 0;
+	if (told) return -1;   // in use
+	// no IFileOperation that works (Wine's is a stub): the older call; double-NUL ended
+	wcscpy_s(from, MAX_PATH, file);
+	from[wcslen(from) + 1] = 0;
+	SHFILEOPSTRUCTW old = { g_wnd, FO_DELETE, from, NULL, (FILEOP_FLAGS)flags };
+	return !SHFileOperationW(&old) && !old.fAnyOperationsAborted && GetFileAttributesW(file) == INVALID_FILE_ATTRIBUTES ? 0 : -1;
+}
+
+// The picked line's file went away by hand since the list was read: read it again and say so.
+static void PickedGone(BOOL modes)
+{
+	if (modes) ListModes(); else ListMaps();
+	NoteNo(Tr(L"That file isn't there any more. The list is up to date again."));
+}
+
+// USE FIRST on the Maps page: the picked terrain pack goes to the top of the player's order.
+static void TerrainFirst(void)
+{
+	wchar_t path[MAX_PATH], t[200];
+	if (!FirstablePicked()) return;
+	const list_row r = *Picked();   // a copy: the list is read anew below
+	BOOL classic = TerrainPath(path) && !_wcsicmp(r.file, path);
+	BOOL ok = GetFileAttributesW(r.file) != INVALID_FILE_ATTRIBUTES && packstore_save(g_game, g_terrain, classic ? PACKSTORE_CLASSIC : BaseName(r.file), NULL);
+	ListMaps();
+	if (!ok) { NoteNo(Tr(L"The order of the terrain packs couldn't be saved. Is the disk full?")); return; }
+	TrFit(t, 200, L"\"%s\" is used first now when more than one of your terrain packs fit a map.", -1, r.name);
+	Note(t);
+}
+
+// DELETE on the Maps and Modes pages: the line picked in the list. A map or a mode goes to the Recycle Bin (one someone sent can't be had
+// back otherwise); so do the Terrain Expansion and, by the line "Downloaded maps", every downloaded map. The game reads the folders when
+// it starts, so a running game keeps what it had until it restarts.
+static void DeletePicked(void)
+{
+	wchar_t t[200];
+	const BOOL modes = g_screen == SC_MODES;
+	if (!DeletablePicked()) return;
+	const list_row r = *Picked();   // a copy: the list is read anew below
+	if (r.kind == ROW_TERRAIN) { DeleteTerrain(&r); return; }
+	if (r.kind == ROW_HEAD_DL) { DeleteDownloaded(); return; }
+	if (GetFileAttributesW(r.file) == INVALID_FILE_ATTRIBUTES) { PickedGone(modes); return; }
+	int went = DeleteToBin(r.file);
+	if (went >= 0 && !modes && r.kind == ROW_DL) DownloadedDrop(BaseName(r.file), NULL);
+	if (modes) ListModes(); else ListMaps();
+	if (went < 0) {
+		NoteNo(modes ? Tr(L"That mode couldn't be deleted. Close the game and try again.") : Tr(L"That map couldn't be deleted. Close the game and try again."));
+		return;
+	}
+	if (GameRunningHere()) {
+		if (went == 2) TrFit(t, 200, L"Deleted \"%s\" (in the Recycle Bin). The game still has it until you restart it.", -1, r.name);
+		else if (went == 1) TrFit(t, 200, L"Deleted \"%s\" for good (no Recycle Bin). The game still has it until you restart it.", -1, r.name);
+		else TrFit(t, 200, L"Deleted \"%s\". The game still has it until you restart it.", -1, r.name);
+	}
+	else if (went == 2) TrFit(t, 200, L"Deleted \"%s\". It is in the Recycle Bin.", -1, r.name);
+	else if (went == 1) TrFit(t, 200, L"Deleted \"%s\". It is gone for good: there is no Recycle Bin for it here.", -1, r.name);
+	else TrFit(t, 200, L"Deleted \"%s\".", -1, r.name);
+	Note(t);
+}
+
+// A file name (no extension) from the text from..end: only letters Windows allows, `most` at most, no space or dot at the end.
+static void FileStem(const wchar_t* from, const wchar_t* end, size_t most, wchar_t name[80])
+{
+	size_t n = 0;
+	for (; from < end && n < most; from++) if (*from >= 0x20 && !wcschr(L"<>:\"/\\|?*", *from)) name[n++] = *from;
+	if (n && IS_HIGH_SURROGATE(name[n - 1])) n--;   // the cut fell inside a letter written as two (an emoji)
+	name[n] = 0;
+	while (n && (name[n - 1] == L' ' || name[n - 1] == L'.')) name[--n] = 0;
+}
+
+// Is that file in a folder the game reads maps or modes from?
+static BOOL WhereTheGameReads(const wchar_t* path)
+{
+	wchar_t dir[MAX_PATH];
+	const size_t n = BaseName(path) - path;
+	for (int i = 0; i < 3; i++)
+		if ((i == 2 ? ModesDir(dir) : MapsFrom(i, dir)) && wcslen(dir) == n && !_wcsnicmp(dir, path, n)) return TRUE;
+	return FALSE;
+}
+
+// EXPORT on the Maps and Modes pages: a copy of the picked map or mode, the bytes as they are, under the name the player knows it by (in
+// the game's folder an imported map is called something like 9F3A22C1.yrm). Test switch: YRQOL_TEST_ITEM_EXPORT = the folder
+// to save in instead of asking with Windows' file box.
+static void ExportPicked(void)
+{
+	wchar_t name[80], path[MAX_PATH], temp[MAX_PATH], t[200];
+	const BOOL modes = g_screen == SC_MODES;
+	const wchar_t* ext = modes ? L"blmode" : L"yrm";
+	if (!OnePicked()) return;
+	const list_row r = *Picked();
+	FileStem(r.name, r.name + wcslen(r.name), 70, name);
+	if (!name[0] || DeviceName(name)) {
+		const wchar_t* file = BaseName(r.file);
+		FileStem(file, wcsrchr(file, L'.') ? wcsrchr(file, L'.') : file + wcslen(file), 70, name);
+	}
+	if (!PathPrintf(path, MAX_PATH, L"%s.%s", name, ext) || !PickSaveAs(ext, path)) return;
+	if (GetFileAttributesW(r.file) == INVALID_FILE_ATTRIBUTES) { PickedGone(modes); return; }
+	if (WhereTheGameReads(path)) { NoteNo(Tr(L"The game reads that folder, so the copy would be listed twice. Pick another one.")); return; }
+	// through a temp file: a stopped copy never leaves half a file, or takes the place of the one that was there
+	if (!PathPrintf(temp, MAX_PATH, L"%s.new", path) || !CopyFileW(r.file, temp, FALSE) || !SetFileAttributesW(temp, FILE_ATTRIBUTE_NORMAL)
+		|| !MoveFileExW(temp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+		DeleteFileW(temp);
+		NoteNo(Tr(L"It couldn't be saved there. Pick another folder."));
+		return;
+	}
+	TrFit(t, 200, L"Exported \"%s\". Share the file; others add it with Import.", -1, r.name);
+	Note(t);
+}
+
+// What Import says about a pack the check refused, in player words.
+static const wchar_t* ModeRefusal(modecheck_result r)
+{
+	switch (r) {
+	case MD_TOO_BIG: return Tr(L"Not added: that file is over 256 KB, more than any mode pack needs.");
+	case MD_BOM: return Tr(L"Not added: save that file as UTF-8 without BOM and import it again.");
+	case MD_EMPTY: case MD_NUL: case MD_CONTROL: case MD_LONG_LINE: case MD_MANY_SECTIONS: case MD_BAD_HEADER: case MD_BAD_LINE: case MD_OUTSIDE:
+		return Tr(L"Not added: that isn't a normal mode pack (binary data, huge lines or lines that don't belong).");
+	case MD_INHERIT: case MD_INCLUDE:
+		return Tr(L"Not added: that pack inherits from or includes other sections or files. Mode packs can't.");
+	case MD_NO_MODE: return Tr(L"Not added: that pack has no [Mode] part, with its Name= and Base= lines.");
+	case MD_MODE_TWICE: case MD_UNKNOWN_KEY: case MD_BAD_NAME: case MD_BAD_BASE: case MD_BAD_AI: case MD_BAD_FILTER: case MD_BAD_TOOLTIP:
+		return Tr(L"Not added: the [Mode] part of that pack is missing or wrong.");
+	case MD_STOCK_NAME: return Tr(L"Not added: that pack is named like one of the game's own modes. It needs a name of its own.");
+	case MD_NO_RULES: return Tr(L"Not added: that pack changes no rules.");
+	default: return Tr(L"Not added: that file couldn't be read.");
+	}
+}
+
+// The same, naming the line when the check found one at fault: one short line for the status bar (a pack maker can find it).
+static const wchar_t* ModeRefusalAt(modecheck_result r, const modecheck_info* info, wchar_t* out, size_t size)
+{
+	wchar_t text[40];
+	if (info->line <= 0) return ModeRefusal(r);
+	CheckLine(info->line_text, text, 40);
+	switch (r) {
+	case MD_INHERIT: case MD_INCLUDE:
+		TrFit(out, size, L"Not added: line %d uses something mode packs can't use: \"%s\"", info->line, text); break;
+	case MD_MODE_TWICE: case MD_UNKNOWN_KEY:
+		TrFit(out, size, L"Not added: line %d of the [Mode] part is wrong: \"%s\"", info->line, text); break;
+	default:
+		TrFit(out, size, L"Not added: line %d doesn't belong in a mode pack: \"%s\"", info->line, text); break;
+	}
+	return out;
+}
+
+// Does the Custom Modes folder have a file called <name> with any extension?
+static BOOL ModesHaveName(const wchar_t* dir, const wchar_t* name)
+{
+	wchar_t pattern[MAX_PATH];
+	WIN32_FIND_DATAW fd;
+	if (!PathPrintf(pattern, MAX_PATH, L"%s%s.*", dir, name)) return TRUE;
+	HANDLE h = FindFirstFileW(pattern, &fd);
+	if (h == INVALID_HANDLE_VALUE) return FALSE;
+	FindClose(h);
+	return TRUE;
+}
+
+// Adds a mode pack that passed the check. file: its file name, no folder.
+static import_result AddMode(const BYTE* data, DWORD size, const modecheck_info* info, const wchar_t* file, wchar_t t[200])
+{
+	wchar_t dir[MAX_PATH], name[80], shown[80], target[MAX_PATH], temp[MAX_PATH];
+	// The game loads a pack's bytes once (a copy is skipped) and at most MODES_MAX packs (the rest don't load): refuse
+	// both here, so "Added" means the game will have it.
+	if (!g_have.modes) ListModes();
+	g_have.modes = TRUE;
+	for (int i = 0; i < g_modeListCount; i++) {
+		DWORD have = 0;
+		BOOL haveBig = FALSE;
+		WIN32_FILE_ATTRIBUTE_DATA a;
+		if (GetFileAttributesExW(g_modeList[i].file, GetFileExInfoStandard, &a) && a.nFileSizeLow != size) continue;
+		BYTE* other = ReadMapFile(g_modeList[i].file, &have, &haveBig);
+		BOOL same = other && have == size && !memcmp(other, data, size);
+		free(other);
+		if (same) { TrFit(t, 200, L"Not added: you already have that mode, as \"%s\".", -1, g_modeList[i].item); return IM_HAVE; }
+	}
+	if (g_modeCount + g_dlModeCount >= MODES_MAX) { Say(t, Tr(L"Not added: you have 32 modes, the most the game takes. Delete one first.")); return IM_NOT; }
+	if (!ModesDir(dir)) { Say(t, Tr(L"Not added: the mode couldn't be saved in the Custom Modes folder. Is the disk full?")); return IM_NOT; }
+	// the name: the file's own, without folder and extension, by the rules of the key presets
+	const wchar_t* base = file;
+	const wchar_t* ext = wcsrchr(base, L'.');
+	if (!ext) ext = base + wcslen(base);
+	FileStem(base, ext, PRESET_NAME_MAX, name);
+	if (!name[0]) wcscpy_s(name, 80, Tr(L"Imported mode"));
+	BOOL found = FALSE;
+	wcscpy_s(shown, 80, name);
+	for (int i = 1; i < 100 && !found; i++) {
+		if (i > 1) swprintf_s(shown, 80, L"%s %d", name, i);
+		found = !DeviceName(shown) && !ModesHaveName(dir, shown);
+	}
+	if (!found) { Say(t, Tr(L"There are too many modes with that name. Rename the file and import it again.")); return IM_NOT; }
+	// the bytes as they are, through a temp file: a stopped copy never leaves half a pack in the list
+	CreateDirectoryW(dir, NULL);
+	BOOL ok = PathPrintf(target, MAX_PATH, L"%s%s.blmode", dir, shown) && PathPrintf(temp, MAX_PATH, L"%s%s.blmode.new", dir, shown);
+	if (ok) {
+		DWORD put = 0;
+		DeleteFileW(temp);
+		HANDLE o = CreateFileW(temp, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+		ok = o != INVALID_HANDLE_VALUE;
+		if (ok) {
+			ok = WriteFile(o, data, size, &put, NULL) && put == size && FlushFileBuffers(o);
+			CloseHandle(o);
+			ok = ok && MoveFileExW(temp, target, MOVEFILE_WRITE_THROUGH);   // no REPLACE: a pack is never written over
+			if (!ok) DeleteFileW(temp);
+		}
+	}
+	if (!ok) { Say(t, Tr(L"Not added: the mode couldn't be saved in the Custom Modes folder. Is the disk full?")); return IM_NOT; }
+	g_have.modes = FALSE;
+	// Skirmish lists only Battle and Free For All types (the game's own rule); the other bases play in rooms.
+	const BOOL skirmish = info->base == 0 || info->base == 2;
+	// the player is told the pack's own Name, as the Modes page and the game show it (not the file's)
+	wchar_t title[120];
+	if (!MultiByteToWideChar(CP_UTF8, 0, info->name, -1, title, 120) || !title[0]) wcscpy_s(title, 120, shown);
+	if (g_untilRestart) {
+		if (info->strangers) TrFit(t, 200, L"Added \"%s\". It was made for another mod. Restart the game to see it.", -1, title);
+		else if (skirmish) TrFit(t, 200, L"Added \"%s\". Restart the game to see it.", -1, title);
+		else TrFit(t, 200, L"Added \"%s\". It plays in rooms only. Restart the game to see it.", -1, title);
+	}
+	else if (info->strangers) TrFit(t, 200, L"Added \"%s\". It was made for another mod: it changes units this game doesn't have.", -1, title);
+	else if (skirmish) TrFit(t, 200, L"Added \"%s\". You can play it in Skirmish and in rooms.", -1, title);
+	else TrFit(t, 200, L"Added \"%s\". You can play it in rooms only, not in Skirmish.", -1, title);
+	return skirmish && !info->strangers ? IM_ADDED : IM_ADDED_NOTE;
+}
+
+// ---------------------------------------------------------------- import
+// Import on the Maps page and on the Modes page is the same: any number of maps, mode packs and zips of them, each file
+// sorted by what it holds, not by the page. One plain file is answered in the status bar as ever; more than one, or a
+// zip, with a count there and, when there is more to say, a box that lists the files.
+typedef struct { int maps, modes, have, not, files, others; wchar_t* text; size_t len, cap; } import_tally;
+
+// Has the file a section of that name ("[Map]")? The checks refuse a broken file before they get to say what it is.
+static BOOL HasPart(const BYTE* data, DWORD size, const char* part)
+{
+	size_t n = strlen(part);
+	for (DWORD i = 0; i + n <= size; i++) {
+		if (data[i] == '[' && !_strnicmp((const char*)data + i, part, n)) return TRUE;
+		while (i < size && data[i] != '\n') i++;
+		while (i + 1 < size && (data[i + 1] == ' ' || data[i + 1] == '\t')) i++;   // the next i++ is on the line's first letter
+	}
+	return FALSE;
+}
+
+static BOOL HasExt(const wchar_t* file, const wchar_t* ext)
+{
+	const wchar_t* dot = wcsrchr(file, L'.');
+	return dot && !_wcsicmp(dot, ext);
+}
+
+// An archive Import can't open: a .rar or a .7z, or a zip in a zip. By how it starts, or by its name when it is too big to be read.
+static BOOL IsArchive(const BYTE* data, DWORD size, const wchar_t* file)
+{
+	if (!data) return HasExt(file, L".rar") || HasExt(file, L".7z") || HasExt(file, L".zip");
+	return size >= 6 && (!memcmp(data, "Rar!\x1A\x07", 6) || !memcmp(data, "7z\xBC\xAF\x27\x1C", 6) || !memcmp(data, "PK\3\4", 4));
+}
+
+// One file: a map, a mode pack or neither. data NULL: it couldn't be read, or big: over 3 MB. *mode: it went to the modes.
+static import_result AddFile(const BYTE* data, DWORD size, BOOL big, const wchar_t* file, BOOL* mode, wchar_t t[200])
+{
+	const BOOL mapName = HasExt(file, L".yrm") || HasExt(file, L".mpr") || HasExt(file, L".map"), modeName = HasExt(file, L".blmode");
+	mapcheck_info map;
+	modecheck_info pack;
+	*mode = FALSE;
+	t[0] = 0;
+	if ((data || big) && IsArchive(data, size, file)) {
+		Say(t, Tr(L"Not added: Battle Lab can't open that archive. Unpack it and import the files."));
+		return IM_NOT;
+	}
+	if (!_wcsicmp(file, TERRAINPACK_FILE)) {   // only out of a zip: a loose .mix goes to AddTerrain
+		Say(t, Tr(L"Not added: the Terrain Expansion is in that zip. Unpack it and import expandmd06.mix."));
+		return IM_NOT;
+	}
+	if (!data) {
+		Say(t, big && modeName ? ModeRefusal(MD_TOO_BIG) : MapRefusal(big ? MC_TOO_BIG : MC_NOMEM));
+		return big && !mapName && !modeName ? IM_OTHER : IM_NOT;
+	}
+	mapcheck_result asMap = mapcheck_run(data, size, &map);
+	if (asMap == MC_NO_TERRAIN && map.expansion) {
+		Say(t, Tr(L"Not added: that map needs the Terrain Expansion. Import expandmd06.mix (version 2.02a) first."));
+		return IM_NOT;
+	}
+	modecheck_result asMode = modecheck_run(data, size, &pack);
+	if (asMap == MC_OK && asMode == MD_OK) { Say(t, Tr(L"Not added: that file is a map and a mode pack in one.")); return IM_NOT; }
+	if (asMap == MC_OK) return AddMap(data, size, &map, file, t);
+	if (asMode == MD_OK) { *mode = TRUE; return AddMode(data, size, &pack, file, t); }
+	const wchar_t* why;
+	if (mapName || (!modeName && HasPart(data, size, "[Map]"))) why = MapRefusalAt(asMap, &map, t, 200);
+	else if (modeName || HasPart(data, size, "[Mode]")) why = ModeRefusalAt(asMode, &pack, t, 200);
+	else { Say(t, Tr(L"Not added: that isn't a map or a mode pack.")); return IM_OTHER; }
+	if (why != t) Say(t, why);
+	return IM_NOT;
+}
+
+static const wchar_t* ZipRefusal(zip_result r)
+{
+	switch (r) {
+	case ZR_DAMAGED: return Tr(L"Not added: that zip is damaged. Get it again.");
+	case ZR_TOO_BIG: return Tr(L"Not added: that zip is too big (at most 64 MB and 200 files). Unpack it and import the files.");
+	case ZR_PASSWORD: return Tr(L"Not added: that zip has a password. Unpack it and import the files.");
+	case ZR_KIND: return Tr(L"Not added: Battle Lab can't read that kind of zip. Unpack it and import the files.");
+	default: return Tr(L"Not added: that file couldn't be read.");
+	}
+}
+
+static void TallyText(import_tally* all, const wchar_t* a, const wchar_t* b, const wchar_t* c)
+{
+	size_t need = all->len + wcslen(a) + wcslen(b) + wcslen(c) + 1;
+	if (need > all->cap) {
+		wchar_t* more = (wchar_t*)realloc(all->text, need * 2 * sizeof(wchar_t));
+		if (!more) return;
+		all->text = more;
+		all->cap = need * 2;
+	}
+	swprintf_s(all->text + all->len, all->cap - all->len, L"%s%s%s", a, b, c);
+	all->len = need - 1;
+}
+
+static void TallyFile(import_tally* all, import_result r, BOOL mode, const wchar_t* file, const wchar_t* t)
+{
+	all->files++;
+	if (r == IM_HAVE) all->have++;
+	else if (r == IM_NOT || r == IM_OTHER) { all->not++; TallyText(all, file, L"\r\n", L""); TallyText(all, t, L"\r\n\r\n", L""); }
+	else {
+		if (mode) all->modes++; else all->maps++;
+		if (r == IM_ADDED_NOTE) TallyText(all, t, L"\r\n\r\n", L"");
+	}
+}
+
+// The box: the count, then the files not added, each with its reason, and what else there is to know. It scrolls, so it
+// lists them all. The tests read its text and press OK.
+static void ShowImportBox(const wchar_t* text)
+{
+	SkinBox(g_wnd, text, L"Battle Lab", MB_OK);
+}
+
+// A zip: named .zip, or it starts like one whatever its name.
+static BOOL IsZip(const wchar_t* path)
+{
+	BYTE head[4] = { 0 };
+	DWORD got = 0;
+	if (HasExt(path, L".zip")) return TRUE;
+	HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+	if (h == INVALID_HANDLE_VALUE) return FALSE;
+	BOOL ok = GetFileType(h) == FILE_TYPE_DISK && ReadFile(h, head, 4, &got, NULL) && got == 4 && !memcmp(head, "PK\3\4", 4);
+	CloseHandle(h);
+	return ok;
+}
+
+// The files of a zip into *list: all of them in memory before the first is added. t = why not.
+static BOOL ReadZip(const wchar_t* path, zip_list* list, wchar_t t[200])
+{
+	DWORD size;
+	BOOL big;
+	list->count = 0;
+	BYTE* data = ReadFileUpTo(path, ZIP_MAX_SIZE, &size, &big);
+	zip_result r = data ? zip_read(data, size, list) : big ? ZR_TOO_BIG : ZR_NOMEM;
+	free(data);
+	if (r == ZR_TOO_BIG && zip_lists(path, TERRAINPACK_FILE, TERRAINPACK_SIZE)) Say(t, Tr(L"Not added: the Terrain Expansion is in that zip. Unpack it and import expandmd06.mix."));   // it alone is over the limit
+	else if (r != ZR_OK) Say(t, ZipRefusal(r));
+	else if (!list->count) Say(t, Tr(L"Not added: there is nothing in that zip."));
+	return r == ZR_OK && list->count > 0;
+}
+
+// A pack of many files takes seconds: from half a second on, the status bar says how far it is (four times a second), and
+// asking for messages keeps Windows from calling the window "Not responding". Only messages sent to us run here: the filter
+// matches nothing, so clicks and keys wait until the import is done. g_importShown: how often it was shown, for the tests.
+static void ImportStep(int done, int total)
+{
+	static DWORD next;
+	MSG m;
+	DWORD now = GetTickCount();
+	if (!total) { next = now + 500; g_importShown = 0; return; }   // the import starts
+	PeekMessageW(&m, NULL, WM_APP + 0x3FF0, WM_APP + 0x3FF0, PM_NOREMOVE);
+	if ((int)(now - next) < 0) return;
+	next = now + 250;
+	g_importShown++;
+	TrF(g_note, 200, L"Adding files: %d of %d", done, total);   // not Note: the tests wait for the result there
+	g_noteUntil = now + 8000;
+	g_noteStays = FALSE;
+	TrackHover();
+	g_noteOver = g_hover;
+	RedrawWindow(g_wnd, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+}
+
+static BOOL IsTerrain(const wchar_t* path) { return HasExt(path, L".mix"); }   // AddTerrain looks at what is in it
+
+static void Import(const wchar_t* page)
+{
+	static wchar_t paths[65536];
+	wchar_t t[200] = L"";
+	import_tally all = { 0 };
+	BOOL mode, one;
+	if (!PickFiles(FALSE, page, paths, ARRAYSIZE(paths))) return;
+	zip_list* zip = (zip_list*)malloc(sizeof(zip_list));
+	if (!zip) return;
+	HCURSOR was = SetCursor(LoadCursorW(NULL, IDC_WAIT));
+	one = !paths[wcslen(paths) + 1];
+	const BOOL running = GameRunningHere();
+	g_untilRestart = running && one && !IsZip(paths);   // more than one: the count says it, once
+	int total = 0, done = 0;
+	for (const wchar_t* path = paths; *path; path += wcslen(path) + 1) total++;
+	// the terrain first: a map picked together with it can need it. The .mix files picked together are one pack; 2.02a alone is
+	// the Terrain Expansion the game opens today (AddTerrain), anything else a pack of its own (AddPack).
+	TerrainLook();
+	const wchar_t* mix[PACKSTORE_FILES];
+	int mixes = 0;
+	for (const wchar_t* path = paths; *path; path += wcslen(path) + 1)
+		if (IsTerrain(path)) { if (mixes < PACKSTORE_FILES) mix[mixes] = path; mixes++; }
+	if (mixes && mixes == total) { one = TRUE; g_untilRestart = running; }   // only the files of one pack: said as of one file, no box
+	if (mixes) {
+		import_result r = mixes == 1 && terrainpack_check(mix[0]) == TP_OK ? AddTerrain(mix[0], t) : AddPack(mix, mixes, t);
+		TallyFile(&all, r, FALSE, BaseName(mix[0]), t);
+		if (r == IM_ADDED_NOTE) all.maps--;   // no map: the box's line says what it is
+	}
+	HaveStart();
+	ImportStep(0, 0);
+	for (const wchar_t* path = paths; *path; path += wcslen(path) + 1) {
+		const wchar_t* file = BaseName(path);
+		ImportStep(++done, total);
+		if (IsTerrain(path)) continue;
+		if (IsZip(path)) {
+			if (!ReadZip(path, zip, t)) { TallyFile(&all, IM_NOT, FALSE, file, t); continue; }
+			int others = 0;   // a readme, a picture: only counted, a map pack often has some
+			for (int i = 0; i < zip->count; i++) {
+				const zip_file* f = &zip->file[i];
+				ImportStep(i + 1, zip->count);
+				import_result r = AddFile(f->data, f->size, f->big, f->name, &mode, t);
+				if (r == IM_OTHER) others++;
+				else TallyFile(&all, r, mode, f->name, t);
+			}
+			if (others == zip->count) {   // nothing usable in it: said as of a zip that is refused
+				Say(t, Tr(L"Not added: there are no maps or mode packs in that zip."));
+				TallyFile(&all, IM_NOT, FALSE, file, t);
+			} else {
+				one = FALSE;
+				all.others += others;
+			}
+			zip_free(zip);
+		} else {
+			DWORD size;
+			BOOL big;
+			BYTE* data = ReadMapFile(path, &size, &big);
+			import_result r = AddFile(data, size, big, file, &mode, t);
+			free(data);
+			TallyFile(&all, r, mode, file, t);
+		}
+	}
+	free(zip);
+	HaveEnd();
+	ListMaps();
+	ListModes();
+	SetCursor(was);
+	g_untilRestart = FALSE;
+	if (!one && running && all.maps + all.modes > 0)
+		TrF(t, 200, L"Maps added: %d. Modes added: %d. Already here: %d. Not added: %d. Restart the game to see them.", all.maps, all.modes, all.have, all.not);
+	else if (!one) TrF(t, 200, L"Maps added: %d. Game modes added: %d. Already here: %d. Not added: %d.", all.maps, all.modes, all.have, all.not);
+	NoteFor(t, all.not > 0);   // one plain file, or one zip that was refused: just what happened to it
+	Layout();  // the test line's maps= and modes= counts follow the lists
+	if (!one && all.len) {
+		import_tally box = { 0 };
+		wchar_t skipped[100];
+		TrF(skipped, 100, L"Other files skipped: %d", all.others);
+		TallyText(&box, t, L"\r\n\r\n", all.text);
+		if (all.others) TallyText(&box, skipped, L"\r\n", L"");
+		if (box.text) { ShowImportBox(box.text); NoteFor(t, all.not > 0); }   // its time starts when the box is closed
+		free(box.text);
+	}
+	free(all.text);
 }
 
 static void SaveSettings(void)
@@ -1522,12 +3281,13 @@ static void SaveSettings(void)
 
 static void OnCommand(int id)
 {
+	if (g_noteStays) { g_note[0] = 0; g_noteStays = FALSE; InvalidateRect(g_wnd, NULL, FALSE); }
 	switch (id) {
 	case ID_MIN: ShowWindow(g_wnd, SW_MINIMIZE); return;
 	case ID_CLOSE: case ID_EXIT: SendMessageW(g_wnd, WM_CLOSE, 0, 0); return;
 	case ID_PLAY:
 		if (StartGame(L"")) Layout();
-		else Note(Tr(L"Play.cmd is missing from Battle Lab's Game folder."));
+		else NoteNo(Tr(L"Play.cmd is missing from Battle Lab's Game folder."));
 		return;
 	case ID_UPDATE:
 		if (g_newer) { g_upd = U_AVAILABLE; g_screen = SC_HOME; Layout(); }
@@ -1537,6 +3297,15 @@ static void OnCommand(int id)
 	case ID_KEYS: ListPresets(); g_screen = SC_KEYS; Layout(); return;
 	case ID_KEXPORT: ExportKeys(); Layout(); return;   // Layout: the test line's presets= count follows the list
 	case ID_KIMPORT: ImportKeys(); Layout(); return;
+	case ID_MAPS: ListMaps(); g_screen = SC_MAPS; Layout(); return;
+	case ID_MIMPORT: Import(L"maps"); return;
+	case ID_MFOLDER: { wchar_t dir[MAX_PATH]; if (MapsDir(dir)) { CreateDirectoryW(dir, NULL); ShellExecuteW(g_wnd, L"open", dir, NULL, NULL, SW_SHOWNORMAL); } return; }
+	case ID_MEXPORT: case ID_DEXPORT: ExportPicked(); Layout(); return;
+	case ID_MDELETE: case ID_DDELETE: DeletePicked(); Layout(); return;   // Layout: the list and the test line follow
+	case ID_MFIRST: TerrainFirst(); Layout(); return;   // Layout: the list and the test line follow
+	case ID_MODES: ListModes(); g_screen = SC_MODES; Layout(); return;
+	case ID_DIMPORT: Import(L"modes"); return;
+	case ID_DFOLDER: { wchar_t dir[MAX_PATH]; if (ModesDir(dir)) { CreateDirectoryW(dir, NULL); ShellExecuteW(g_wnd, L"open", dir, NULL, NULL, SW_SHOWNORMAL); } return; }
 	case ID_KFOLDER: { wchar_t dir[MAX_PATH]; if (PresetDir(dir)) { CreateDirectoryW(dir, NULL); ShellExecuteW(g_wnd, L"open", dir, NULL, NULL, SW_SHOWNORMAL); } return; }
 	case ID_WEB: ShellExecuteW(g_wnd, L"open", GEN_WEBSITE_URL, NULL, NULL, SW_SHOWNORMAL); return;
 	case ID_GIT: ShellExecuteW(g_wnd, L"open", GEN_SOURCE_URL, NULL, NULL, SW_SHOWNORMAL); return;
@@ -1545,7 +3314,7 @@ static void OnCommand(int id)
 		if (g_play == PL_FAILED) g_play = PL_IDLE;
 		else if (g_upd == U_AVAILABLE) {
 			// The setup updates the installed Battle Lab (the one in Windows' Apps list), so only that copy offers it.
-			if (!g_canMaint && !g_test) Note(Tr(L"This copy wasn't installed with Battle Lab Setup. Get the new version from the GitHub page."));
+			if (!g_canMaint && !g_test) NoteNo(Tr(L"This copy wasn't installed with Battle Lab Setup. Get the new version from the GitHub page."));
 			else StartDownload();
 			return;
 		}
@@ -1559,7 +3328,7 @@ static void OnCommand(int id)
 		g_upd = U_IDLE;
 		Layout();
 		return;
-	case ID_BACK: g_screen = g_screen == SC_KEYS ? SC_SETTINGS : SC_HOME; Layout(); return;   // Keys is a page of Settings
+	case ID_BACK: g_screen = g_screen == SC_KEYS || g_screen == SC_MAPS || g_screen == SC_MODES ? SC_SETTINGS : SC_HOME; Layout(); return;   // Keys, Maps and Modes are pages of Settings
 	case ID_AUTO: g_autoCheck = !g_autoCheck; SaveSettings(); InvalidateRect(Ctl(id), NULL, FALSE); return;
 	case ID_CLOSEPLAY: g_closeOnPlay = !g_closeOnPlay; SaveSettings(); InvalidateRect(Ctl(id), NULL, FALSE); return;
 	case ID_WIPE: g_wipe = !g_wipe; InvalidateRect(Ctl(id), NULL, FALSE); return;
@@ -1575,7 +3344,7 @@ static void OnCommand(int id)
 	}
 	case IDCANCEL:   // Esc: back out of where we are
 		if (g_screen == SC_UNINSTALL) OnCommand(ID_UNNO);
-		else if (g_screen == SC_SETTINGS || g_screen == SC_KEYS) OnCommand(ID_BACK);
+		else if (g_screen == SC_SETTINGS || g_screen == SC_KEYS || g_screen == SC_MAPS || g_screen == SC_MODES) OnCommand(ID_BACK);
 		else if (g_play == PL_FAILED || g_upd == U_CURRENT || g_upd == U_AVAILABLE || g_upd == U_ERROR || g_upd == U_OFF) { g_play = g_play == PL_FAILED ? PL_IDLE : g_play; g_upd = U_IDLE; Layout(); }
 		return;
 	}
@@ -1586,6 +3355,7 @@ static void SetHover(int id)
 	if (id == g_hover) return;
 	int old = g_hover;
 	g_hover = id;
+	if (id && id != g_noteOver) g_noteOver = 0;
 	if (old) InvalidateRect(Ctl(old), NULL, FALSE);
 	if (id) InvalidateRect(Ctl(id), NULL, FALSE);
 	RECT bar = { 0, S(566), S(960), S(600) };
@@ -1595,6 +3365,11 @@ static void SetHover(int id)
 static void TrackHover(void)
 {
 	POINT p;
+#ifdef YRQOL_TEST_KEY
+	// the tests never move the mouse: they name the button it is over (1 = none)
+	int at = (int)(INT_PTR)GetPropW(g_wnd, L"BattleLabHover");
+	if (at) { SetHover(at == 1 ? 0 : at); return; }
+#endif
 	GetCursorPos(&p);
 	if (WindowFromPoint(p) != g_wnd && GetParent(WindowFromPoint(p)) != g_wnd) { SetHover(0); return; }
 	ScreenToClient(g_wnd, &p);
@@ -1623,8 +3398,24 @@ static LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		EndPaint(hwnd, &ps);
 		return 0;
 	}
+	case WM_MEASUREITEM:
+		((MEASUREITEMSTRUCT*)lp)->itemHeight = S(ROW_H);
+		return TRUE;
+	case WM_CTLCOLORLISTBOX:   // below the last line
+		SetDCBrushColor((HDC)wp, C_FIELD);
+		return (LRESULT)GetStockObject(DC_BRUSH);
+	case WM_CTLCOLORBTN:
+		// Windows fills an owner-drawn button with this brush before it asks us to draw it. Its own is a pale grey, which could
+		// be seen (and photographed) as a white button for a moment: an empty one leaves the old picture until ours is there.
+		return (LRESULT)GetStockObject(NULL_BRUSH);
 	case WM_DRAWITEM: {
 		DRAWITEMSTRUCT* d = (DRAWITEMSTRUCT*)lp;
+		if (d->CtlID == ID_ROWS) {
+			const row_set* rows = RowsHere();
+			if (rows && g_listScreen == g_screen && g_listStamp == rows->stamp && d->itemID < (UINT)rows->count)
+				DrawRow(d->hDC, &d->rcItem, &rows->e[d->itemID], (d->itemState & ODS_SELECTED) != 0, (d->itemState & ODS_FOCUS) && !(d->itemState & ODS_NOFOCUSRECT));
+			return TRUE;
+		}
 		RECT wr;
 		GetWindowRect(d->hwndItem, &wr);
 		MapWindowPoints(NULL, hwnd, (POINT*)&wr, 2);
@@ -1651,7 +3442,38 @@ static LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 	case WM_SETCURSOR:
 		TrackHover();
 		break;
+	case WM_LBUTTONDOWN: {
+		POINT p = { (short)LOWORD(lp), (short)HIWORD(lp) };
+		if (ListPress(p)) return 0;
+		break;
+	}
+	case WM_MOUSEMOVE:
+		if (g_barDrag) { ListDrag((short)HIWORD(lp)); return 0; }
+		break;
+	case WM_LBUTTONUP:
+		if (g_barDrag) ReleaseCapture();
+		break;
+	case WM_CAPTURECHANGED:
+		g_barDrag = FALSE;
+		break;
+	case WM_MOUSEWHEEL: {   // the list box has no scroll bar of its own, so it leaves the wheel to us, as the buttons do
+		static int rest;
+		UINT lines = 3;
+		SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
+		if (!RowsHere()) return 0;
+		if (lines == WHEEL_PAGESCROLL || lines > (UINT)RowsShown()) lines = RowsShown();
+		rest += GET_WHEEL_DELTA_WPARAM(wp) * (int)lines;
+		if (rest / WHEEL_DELTA) ListScroll(ListMsg(LB_GETTOPINDEX, 0, 0) - rest / WHEEL_DELTA);
+		rest %= WHEEL_DELTA;
+		return 0;
+	}
 	case WM_COMMAND:
+		if (LOWORD(wp) == ID_ROWS) {
+			if (HIWORD(wp) != LBN_SELCHANGE) return 0;
+			if (g_noteStays) { g_note[0] = 0; g_noteStays = FALSE; }
+			Layout();   // which buttons are on, and the scroll bar
+			return 0;
+		}
 		if (HIWORD(wp) == BN_CLICKED || LOWORD(wp) == IDOK || LOWORD(wp) == IDCANCEL) OnCommand(LOWORD(wp));
 		return 0;
 	case WM_TIMER:
@@ -1661,7 +3483,7 @@ static LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 			return 0;
 		}
 		if (g_hover) TrackHover();
-		if (g_note[0] && (int)(GetTickCount() - g_noteUntil) > 0) { g_note[0] = 0; InvalidateRect(hwnd, NULL, FALSE); }
+		if (g_note[0] && !g_noteStays && (int)(GetTickCount() - g_noteUntil) > 0) { g_note[0] = 0; InvalidateRect(hwnd, NULL, FALSE); }
 		if (g_play == PL_STARTING) {
 			BOOL ended = WaitForSingleObject(g_proc, 0) == WAIT_OBJECT_0;
 			if (GameWindowShown() || (!ended && GetTickCount() - g_playStart > 120000)) {
@@ -1669,7 +3491,7 @@ static LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 				if (GameWindowShown() && GetPrivateProfileIntW(L"Launcher", L"LogNextStart", 0, g_ini)) WritePrivateProfileStringW(L"Launcher", L"LogNextStart", NULL, g_ini);
 				if (g_closeOnPlay || g_direct) {
 					g_play = PL_RUNNING;   // once: the timer keeps running while a box is open
-					if (g_plain) MessageBoxW(hwnd, PlainText(), L"Battle Lab", MB_ICONWARNING);
+					if (g_plain) SkinBox(hwnd, PlainText(), L"Battle Lab", MB_ICONWARNING);
 					DestroyWindow(hwnd);
 					return 0;
 				}
@@ -1690,7 +3512,7 @@ static LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 					if (GetEnvironmentVariableW(L"YRQOL_TEST_OFFSCREEN", off, 4)) { DestroyWindow(hwnd); return 0; }
 					_snwprintf_s(box, 1600, _TRUNCATE, L"%s\n\n%s", g_hookFail ? HookFailText() : g_failText,
 						Tr(L"Press Yes to copy the details for a bug report."));
-					if (MessageBoxW(hwnd, box, L"Battle Lab", MB_ICONERROR | MB_YESNO) == IDYES) CopyDetails();
+					if (SkinBox(hwnd, box, L"Battle Lab", MB_ICONERROR | MB_YESNO) == IDYES) CopyDetails();
 					DestroyWindow(hwnd);
 					return 0;
 				}
@@ -1743,7 +3565,7 @@ static LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 			CloseHandle(f);
 			if (ok) { DestroyWindow(hwnd); return 0; }
 			DropDownload(g_dlPath);
-			if (GameRunningHere()) { g_upd = U_AVAILABLE; Note(Tr(L"Yuri's Revenge is running. Close it, then update.")); }
+			if (GameRunningHere()) { g_upd = U_AVAILABLE; NoteNo(Tr(L"Yuri's Revenge is running. Close it, then update.")); }
 			else { g_upd = U_ERROR; g_err = R_RUN; g_errDownload = TRUE; }
 		} else if (wp == R_CANCEL) g_upd = U_AVAILABLE;
 		else { g_upd = U_ERROR; g_err = (int)wp; g_errDownload = TRUE; }
@@ -1782,6 +3604,13 @@ static void DrawAll(HDC mem)
 		RECT wr;
 		GetWindowRect(c, &wr);
 		MapWindowPoints(NULL, g_wnd, (POINT*)&wr, 2);
+		if (id == ID_ROWS) {
+			for (int i = 0; i < RowsShown() && i < RowsHere()->count; i++) {
+				RECT rc = { wr.left, wr.top + i * S(ROW_H), wr.right, wr.top + (i + 1) * S(ROW_H) };
+				DrawRow(mem, &rc, &RowsHere()->e[i], i == ListMsg(LB_GETCURSEL, 0, 0), FALSE);
+			}
+			continue;
+		}
 		DrawBtn(mem, wr, id, id == g_hover, FALSE, !IsWindowEnabled(c), FALSE, wr.top);
 	}
 }
@@ -1795,7 +3624,7 @@ static void RenderAll(const wchar_t* dir)
 		{ L"available", SC_HOME, U_AVAILABLE, PL_IDLE, TRUE, 0 }, { L"downloading", SC_HOME, U_DOWNLOADING, PL_IDLE, TRUE, 0 },
 		{ L"verifying", SC_HOME, U_VERIFYING, PL_IDLE, TRUE, 0 }, { L"error", SC_HOME, U_ERROR, PL_IDLE, FALSE, R_CONNECT },
 		{ L"home-newer", SC_HOME, U_IDLE, PL_IDLE, TRUE, 0 }, { L"settings", SC_SETTINGS, U_IDLE, PL_IDLE, FALSE, 0 },
-		{ L"uninstall", SC_UNINSTALL, U_IDLE, PL_IDLE, FALSE, 0 }, { L"keys", SC_KEYS, U_IDLE, PL_IDLE, FALSE, 0 }, { L"refused", SC_HOME, U_ERROR, PL_IDLE, FALSE, R_SIG },
+		{ L"uninstall", SC_UNINSTALL, U_IDLE, PL_IDLE, FALSE, 0 }, { L"keys", SC_KEYS, U_IDLE, PL_IDLE, FALSE, 0 }, { L"maps", SC_MAPS, U_IDLE, PL_IDLE, FALSE, 0 }, { L"modes", SC_MODES, U_IDLE, PL_IDLE, FALSE, 0 }, { L"refused", SC_HOME, U_ERROR, PL_IDLE, FALSE, R_SIG },
 		{ L"running", SC_HOME, U_IDLE, PL_RUNNING, FALSE, 0 }, { L"failed-installed", SC_HOME, U_IDLE, PL_FAILED, FALSE, 0, TRUE },
 		{ L"settings-installed", SC_SETTINGS, U_IDLE, PL_IDLE, FALSE, 0, TRUE }, { L"error-limit", SC_HOME, U_ERROR, PL_IDLE, FALSE, R_LIMIT },
 		{ L"error-none", SC_HOME, U_ERROR, PL_IDLE, FALSE, R_NONE }, { L"error-bad", SC_HOME, U_ERROR, PL_IDLE, FALSE, R_BAD },
@@ -1814,6 +3643,22 @@ static void RenderAll(const wchar_t* dir)
 	wcscpy_s(g_rel.tag, 32, L"9.9.9");
 	wcscpy_s(g_rel.notes, 1500, L"• First sample line of release notes.\n• Second sample line, long enough to show how a line wraps inside the notes box of the launcher.\n• Third.");
 	g_rel.size = 28619021;
+	g_mapCount = 152; g_dlCount = 103; g_modeCount = 12; g_dlModeCount = 18;   // headings with numbers as long as they get
+	for (int m = 0; m < 2; m++) {
+		row_set* rows = m ? &g_modeRows : &g_mapRows;
+		wchar_t name[40];
+		RowsStart(rows);
+		for (int i = 0; i < (m ? 12 : 4); i++) {
+			swprintf_s(name, 40, m ? L"Sample mode %d" : L"Sample map %d", i + 1);
+			RowAdd(rows, ROW_OWN, FALSE, name, name, L"");
+		}
+		for (int i = 0; i < 18; i++) {
+			swprintf_s(name, 40, L"Sample download %d", i + 1);
+			RowAdd(rows, ROW_DL, FALSE, name, name, L"");
+		}
+		if (m) RowsEnd(rows, Tr(L"Your modes"), g_modeCount, Tr(L"Downloaded modes"), g_dlModeCount, L"");
+		else RowsEnd(rows, Tr(L"Your maps"), g_mapCount, Tr(L"Downloaded maps"), g_dlCount, L"");
+	}
 	SkinLintStart(dir);
 	for (int i = 0; i < (int)(sizeof k / sizeof k[0]); i++) {
 		wchar_t path[MAX_PATH];
@@ -1831,6 +3676,7 @@ static void RenderAll(const wchar_t* dir)
 		g_hover = i == 0 ? ID_PLAY : 0;
 		g_wipe = FALSE;
 		Layout();
+		if (RowsHere()) { ListMsg(LB_SETCURSEL, 1, 0); Layout(); }
 		swprintf_s(path, MAX_PATH, L"%s\\%s.bmp", dir, k[i].name);
 		SkinRenderTo(path, DrawAll);
 	}
@@ -1855,6 +3701,129 @@ static int SelfTestUpdate(const wchar_t* out)
 		fprintf(f, "DOWNLOAD %s\n", names[r]);
 		if (r == R_OK) { CloseHandle(h); DropDownload(path); }
 	}
+	fclose(f);
+	return 0;
+}
+
+// --selftest-map OUT FILE...: one line per file, "<result id>|<code>|<rules 0|1>|<starts>|<w>x<h>|<first rules section>|<look>"
+// (mapcheck.h; look = 1: mapcheck_look, the lists' quick look, passes it with the same answers), for scripts/test-launcher.py. No window.
+static int SelfTestMap(const wchar_t* out, int argc, wchar_t** argv)
+{
+	FILE* f = NULL;
+	if (_wfopen_s(&f, out, L"w") || !f) return 2;
+	// YRQOL_TEST_PACK_TILES=<6 counts>: as if this PC had a pack with those tiles (mc_pack_tiles); "2.02a": the pack, not read
+	char pack[80];
+	DWORD n = GetEnvironmentVariableA("YRQOL_TEST_PACK_TILES", pack, sizeof pack);
+	if (n && n < sizeof pack) {
+		mc_terrain_pack = 1;
+		mc_pack_read = sscanf_s(pack, "%ld,%ld,%ld,%ld,%ld,%ld", mc_pack_tiles, mc_pack_tiles + 1, mc_pack_tiles + 2, mc_pack_tiles + 3, mc_pack_tiles + 4, mc_pack_tiles + 5) == 6;
+	}
+	for (int i = 0; i < argc; i++) {
+		DWORD size;
+		BOOL big;
+		mapcheck_info info;
+		BYTE* data = ReadMapFile(argv[i], &size, &big);
+		mapcheck_result r = data ? mapcheck_run(data, size, &info) : big ? MC_TOO_BIG : MC_NOMEM;
+		if (!data) memset(&info, 0, sizeof info);
+		int const expansion = info.expansion;
+		info.expansion = 0;   // the quick look doesn't unpack the terrain
+		mapcheck_info quick;
+		int look = data && mapcheck_look(data, size, &quick) == MC_OK && !memcmp(&quick, &info, sizeof info);   // both start zeroed
+		free(data);
+		fprintf(f, "%s|%d|%d|%d|%dx%d|%s|%d|%d\n", mapcheck_id(r), (int)r, info.rules_changed, info.starts, info.width, info.height, info.rules_section, look, info.missing + 2 * expansion);
+	}
+	fclose(f);
+	return 0;
+}
+
+// --selftest-pack OUT FILE...: the files together are one terrain pack, the one that wins first. One line,
+// "<result id>|<entries>|<not terrain>|<tiles of each theater>|<entry it is about>" (packread.h), then the terrain's numbers, one a line. No window.
+static int SelfTestPack(const wchar_t* out, int argc, wchar_t** argv)
+{
+	packread_file files[PR_MAX_FILES];
+	packread_info info;
+	FILE* f = NULL;
+	if (argc > PR_MAX_FILES || _wfopen_s(&f, out, L"w") || !f) return 2;
+	for (int i = 0; i < argc; i++) {
+		LARGE_INTEGER size = { 0 };
+		HANDLE h = CreateFileW(argv[i], GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+		HANDLE map = h != INVALID_HANDLE_VALUE && GetFileSizeEx(h, &size) && !size.HighPart ? CreateFileMappingW(h, NULL, PAGE_READONLY, 0, 0, NULL) : NULL;
+		files[i].data = map ? (const unsigned char*)MapViewOfFile(map, FILE_MAP_READ, 0, 0, 0) : NULL;
+		files[i].size = files[i].data ? size.LowPart : 0;   // the process ends right after: nothing is closed
+	}
+	packread_result r = packread_run(files, argc, &info);
+	fprintf(f, "%s|%d|%d|%ld,%ld,%ld,%ld,%ld,%ld|%08lX\n", packread_id(r), info.entries, info.other,
+		info.tiles[0], info.tiles[1], info.tiles[2], info.tiles[3], info.tiles[4], info.tiles[5], info.bad);
+	for (int i = 0; i < info.idCount; i++) fprintf(f, "%08lX\n", info.ids[i]);
+	packread_free(&info);
+	fclose(f);
+	return 0;
+}
+
+// --selftest-mode OUT FILE...: one line per file, "<result id>|<code>|<base>|ai=0|1|<map filter>|<rules sections>|<rules lines>|<name>|<another mod's units>"
+// (modecheck.h), for scripts/test-launcher.py. No window.
+static int SelfTestMode(const wchar_t* out, int argc, wchar_t** argv)
+{
+	FILE* f = NULL;
+	if (_wfopen_s(&f, out, L"w") || !f) return 2;
+	for (int i = 0; i < argc; i++) {
+		DWORD size;
+		BOOL big;
+		modecheck_info info;
+		BYTE* data = ReadMapFile(argv[i], &size, &big);
+		modecheck_result r = data ? modecheck_run(data, size, &info) : big ? MD_TOO_BIG : MD_EMPTY;
+		if (!data) { memset(&info, 0, sizeof info); info.base = -1; }
+		free(data);
+		fprintf(f, "%s|%d|%s|%d|%s|%d|%d|%s|%d\n", modecheck_id(r), (int)r, info.base >= 0 ? modecheck_bases[info.base] : "-", info.ai,
+			info.map_filter, info.sections, info.lines, info.name, info.strangers);
+	}
+	fclose(f);
+	return 0;
+}
+
+// --selftest-picks OUT CAP FOLDER NAME...: what OlderBoxPaths makes of the older file box's answer for these picks, a path a
+// line, or "no" when they don't fit in CAP letters. No window.
+static int SelfTestPicks(const wchar_t* out, int argc, wchar_t** argv)
+{
+	static wchar_t paths[65536];
+	FILE* f = NULL;
+	if (argc < 3 || _wfopen_s(&f, out, L"w, ccs=UTF-8") || !f) return 2;
+	DWORD cap = (DWORD)_wtoi(argv[0]), at = 0, nameAt = (DWORD)wcslen(argv[1]) + 1;
+	if (cap > ARRAYSIZE(paths)) cap = ARRAYSIZE(paths);
+	if (argc == 3) swprintf_s(paths, ARRAYSIZE(paths), L"%s\\%s", argv[1], argv[2]);   // one pick: a whole path
+	else for (int i = 1; i < argc; i++) { wcscpy_s(paths + at, ARRAYSIZE(paths) - at, argv[i]); at += (DWORD)wcslen(argv[i]) + 1; }
+	if (!OlderBoxPaths(paths, nameAt, cap)) fwprintf(f, L"no\n");
+	else for (const wchar_t* p = paths; *p; p += wcslen(p) + 1) fwprintf(f, L"%s\n", p);
+	fclose(f);
+	return 0;
+}
+
+// --selftest-zip OUT FILE...: per zip a line "zip|<result id>|<files>" (zipread.h), then per file in it "file|<size>|<big 0|1>|<SHA-256>|<name>",
+// for scripts/test-launcher.py. Nothing is added, no window.
+static int SelfTestZip(const wchar_t* out, int argc, wchar_t** argv)
+{
+	FILE* f = NULL;
+	zip_list* list = (zip_list*)malloc(sizeof(zip_list));
+	if (!list || _wfopen_s(&f, out, L"w, ccs=UTF-8") || !f) return 2;
+	for (int i = 0; i < argc; i++) {
+		DWORD size;
+		BOOL big;
+		BYTE* data = ReadFileUpTo(argv[i], ZIP_MAX_SIZE, &size, &big);
+		list->count = 0;
+		zip_result r = data ? zip_read(data, size, list) : big ? ZR_TOO_BIG : ZR_NOMEM;
+		free(data);
+		fwprintf(f, L"zip|%hs|%d\n", zip_id(r), list->count);
+		for (int k = 0; k < list->count; k++) {
+			BYTE sha[32] = { 0 };
+			const zip_file* e = &list->file[k];
+			if (e->data) Sha256Mem(e->data, e->size, sha);
+			fwprintf(f, L"file|%u|%d|", e->size, e->big);
+			for (int b = 0; b < 32; b++) fwprintf(f, L"%02x", sha[b]);
+			fwprintf(f, L"|%s\n", e->name);
+		}
+		zip_free(list);
+	}
+	free(list);
 	fclose(f);
 	return 0;
 }
@@ -1934,7 +3903,7 @@ static int JoinLink(const wchar_t* link)
 {
 	char canon[16];
 	if (!ParseJoinLink(link, canon)) {
-		MessageBoxW(NULL, Tr(L"This Join link doesn't hold a Room Code. Ask the host for their code and use Join with Room Code "
+		SkinBox(NULL, Tr(L"This Join link doesn't hold a Room Code. Ask the host for their code and use Join with Room Code "
 			L"in Battle Lab's Multiplayer screen."), L"Battle Lab", MB_ICONINFORMATION);
 		return 1;
 	}
@@ -1949,7 +3918,7 @@ static int JoinLink(const wchar_t* link)
 	if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
 	SecureZeroMemory(text, sizeof text);
 	if (!ok) {
-		MessageBoxW(NULL, Tr(L"Battle Lab couldn't pass the Room Code to the game (its folder can't be written to). Use Join with "
+		SkinBox(NULL, Tr(L"Battle Lab couldn't pass the Room Code to the game (its folder can't be written to). Use Join with "
 			L"Room Code in the Multiplayer screen instead."), L"Battle Lab", MB_ICONERROR);
 		return 1;
 	}
@@ -1973,7 +3942,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR args, int show)
 	// Every file the launcher opens is g_dir + a short name: a folder too long for the longest of them is refused
 	// here, once, with a message (swprintf_s used to end the program with none).
 	if (!n || n + wcslen(MAINT_EXE) >= MAX_PATH || !PathPrintf(g_ini, MAX_PATH, L"%s" INI_NAME, g_dir)) {
-		MessageBoxW(NULL, Tr(L"Battle Lab's folder has a path too long for Windows. Move the Battle Lab folder somewhere with a shorter path "
+		SkinBox(NULL, Tr(L"Battle Lab's folder has a path too long for Windows. Move the Battle Lab folder somewhere with a shorter path "
 			L"and start it again."), L"Battle Lab", MB_ICONERROR);
 		return 1;
 	}
@@ -1991,9 +3960,17 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR args, int show)
 	const wchar_t* renderDir = NULL;
 	int renderScale = 100;
 	if (argc >= 3 && wcscmp(argv[1], L"--selftest-update") == 0) return SelfTestUpdate(argv[2]);
+	if (argc >= 4 && wcscmp(argv[1], L"--selftest-map") == 0) return SelfTestMap(argv[2], argc - 3, argv + 3);
+	if (argc >= 4 && wcscmp(argv[1], L"--selftest-pack") == 0) return SelfTestPack(argv[2], argc - 3, argv + 3);
+	if (argc >= 4 && wcscmp(argv[1], L"--selftest-mode") == 0) return SelfTestMode(argv[2], argc - 3, argv + 3);
+	if (argc >= 6 && wcscmp(argv[1], L"--selftest-picks") == 0) return SelfTestPicks(argv[2], argc - 3, argv + 3);
+	if (argc >= 4 && wcscmp(argv[1], L"--selftest-zip") == 0) return SelfTestZip(argv[2], argc - 3, argv + 3);
 	if (argc >= 4 && wcscmp(argv[1], L"--selftest-join") == 0) return SelfTestJoin(argv[2], argv[3]);
 	if (argc >= 4 && wcscmp(argv[1], L"--selftest-lang") == 0) return SelfTestLang(argv[2], argv[3]);
 	if (argc >= 5 && wcscmp(argv[1], L"--selftest-faildiag") == 0) return SelfTestFail(argv[2], argv[3], argv[4]);
+	wchar_t boxTest[4];
+	if (argc >= 4 && wcscmp(argv[1], L"--selftest-box") == 0 && GetEnvironmentVariableW(L"YRQOL_TEST_OFFSCREEN", boxTest, 4))   // --selftest-box TYPE TEXT: one message box (MB_ flags); exits with the answer
+		return SkinBox(NULL, argv[3], L"Battle Lab", (UINT)_wtoi(argv[2]));
 	if (argc >= 3 && wcscmp(argv[1], L"--join") == 0) {
 		int r = JoinLink(argv[2]);
 		if (r != 2) return r;
@@ -2037,23 +4014,30 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR args, int show)
 	SkinFonts(g_inst);
 
 	// the buttons, in Tab order
-	static const int ids[] = { ID_PLAY, ID_UPDATE, ID_SETTINGS, ID_A, ID_B, ID_KEYS, ID_BACK, ID_AUTO, ID_CLOSEPLAY, ID_FOLDER, ID_REPAIR,
-		ID_UNINSTALL, ID_KEXPORT, ID_KIMPORT, ID_KFOLDER, ID_WIPE, ID_UNYES, ID_UNNO, ID_DISCORD, ID_WEB, ID_GIT, ID_EXIT, ID_MIN, ID_CLOSE };
-	static const wchar_t* names[] = { TRN(L"PLAY"), TRN(L"CHECK FOR UPDATES"), TRN(L"SETTINGS"), TRN(L"OK"), TRN(L"CLOSE"), TRN(L"KEYBOARD"), TRN(L"BACK"),
+	static const int ids[] = { ID_PLAY, ID_UPDATE, ID_SETTINGS, ID_A, ID_B, ID_KEYS, ID_MAPS, ID_MODES, ID_BACK, ID_AUTO, ID_CLOSEPLAY, ID_FOLDER, ID_REPAIR,
+		ID_UNINSTALL, ID_KEXPORT, ID_KIMPORT, ID_KFOLDER, ID_MIMPORT, ID_MEXPORT, ID_MDELETE, ID_MFOLDER, ID_MFIRST, ID_DIMPORT, ID_DEXPORT, ID_DDELETE, ID_DFOLDER, ID_WIPE, ID_UNYES, ID_UNNO, ID_DISCORD, ID_WEB, ID_GIT, ID_EXIT, ID_MIN, ID_CLOSE };
+	static const wchar_t* names[] = { TRN(L"PLAY"), TRN(L"CHECK FOR UPDATES"), TRN(L"SETTINGS"), TRN(L"OK"), TRN(L"CLOSE"), TRN(L"KEYS"), TRN(L"MAPS"), TRN(L"MODES"), TRN(L"BACK"),
 		TRN(L"Check for updates when the launcher opens"), TRN(L"Close the launcher when the game starts"), TRN(L"OPEN FOLDER"), TRN(L"REPAIR"),
-		TRN(L"UNINSTALL"), TRN(L"EXPORT"), TRN(L"IMPORT"), TRN(L"OPEN FOLDER"), TRN(L"Also delete my saved games, screenshots and settings"), TRN(L"UNINSTALL"), TRN(L"CANCEL"), L"DISCORD", TRN(L"WEBSITE"), L"GITHUB", TRN(L"EXIT"),
+		TRN(L"UNINSTALL"), TRN(L"EXPORT"), TRN(L"IMPORT"), TRN(L"OPEN FOLDER"), TRN(L"IMPORT"), TRN(L"EXPORT"), TRN(L"DELETE"), TRN(L"OPEN FOLDER"), TRN(L"USE FIRST"), TRN(L"IMPORT"), TRN(L"EXPORT"), TRN(L"DELETE"), TRN(L"OPEN FOLDER"), TRN(L"Also delete my saved games, screenshots, settings and custom content"), TRN(L"UNINSTALL"), TRN(L"CANCEL"), L"DISCORD", TRN(L"WEBSITE"), L"GITHUB", TRN(L"EXIT"),
 		TRN(L"Minimise"), TRN(L"Close") };
-	for (int i = 0; i < (int)(sizeof ids / sizeof ids[0]); i++)
+	for (int i = 0; i < (int)(sizeof ids / sizeof ids[0]); i++) {
+		if (ids[i] == ID_MIMPORT)
+			CreateWindowExW(0, L"LISTBOX", L"", WS_CHILD | WS_TABSTOP | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
+				0, 0, 10, 10, g_wnd, (HMENU)(INT_PTR)ID_ROWS, inst, NULL);
 		CreateWindowExW(0, L"BUTTON", Tr(names[i]), WS_CHILD | BS_OWNERDRAW | (ids[i] == ID_MIN || ids[i] == ID_CLOSE ? 0 : WS_TABSTOP),
 			0, 0, 10, 10, g_wnd, (HMENU)(INT_PTR)ids[i], inst, NULL);
+	}
 	CreateWindowExW(0, L"STATIC", L"", WS_CHILD, 0, 0, 0, 0, g_wnd, (HMENU)(INT_PTR)ID_STATE, inst, NULL);
 	CreateWindowExW(0, L"STATIC", L"", WS_CHILD, 0, 0, 0, 0, g_wnd, (HMENU)(INT_PTR)ID_UPDCMD, inst, NULL);
 	CreateWindowExW(0, L"STATIC", L"", WS_CHILD, 0, 0, 0, 0, g_wnd, (HMENU)(INT_PTR)ID_NOTE, inst, NULL);
+#ifdef YRQOL_TEST_KEY
+	CreateWindowExW(0, L"STATIC", L"", WS_CHILD, 0, 0, 0, 0, g_wnd, (HMENU)(INT_PTR)ID_DRAWN, inst, NULL);
+#endif
 
 	if (renderDir) { RenderAll(renderDir); DestroyWindow(g_wnd); return 0; }
 
 	if (g_direct && !StartGame(args)) {
-		MessageBoxW(NULL, Tr(L"Couldn't start Play.cmd in Battle Lab's Game folder."), L"Battle Lab", MB_ICONERROR);
+		SkinBox(NULL, Tr(L"Couldn't start Play.cmd in Battle Lab's Game folder."), L"Battle Lab", MB_ICONERROR);
 		return 1;
 	}
 	Layout();

@@ -488,6 +488,41 @@ HWND vin_get_focus()
 
 static DWORD vin_cbt_thread;
 
+/* A letter's case. The menus' text boxes and the match chat read WM_CHAR, which
+ * TranslateMessage makes from the posted key and this thread's real key state: with Caps Lock on at the PC, a test's "hi"
+ * arrived as "HI". In background mode the case follows the test's own Shift alone (fake_ToAscii does the same for ToAscii).
+ * YRQOL_TEST_CAPSLOCK=1 (tests): this thread sees Caps Lock on; the real key and its light are not touched. */
+static HHOOK vin_msg_hook;
+static BOOL vin_test_caps;
+
+static LRESULT CALLBACK vin_msg_proc(int code, WPARAM wparam, LPARAM lparam)
+{
+    MSG* m = (MSG*)lparam;
+
+    if (code == HC_ACTION && wparam == PM_REMOVE && g_vin.active && m)
+    {
+        BYTE keys[256];
+
+        if (vin_test_caps && m->message == WM_KEYDOWN && GetKeyboardState(keys))
+        {
+            keys[VK_CAPITAL] |= 1;
+            SetKeyboardState(keys);
+        }
+
+        if (m->message == WM_CHAR)
+        {
+            BOOL shift = vin_key_state(VK_SHIFT) != 0;
+
+            if (m->wParam >= 'a' && m->wParam <= 'z' && shift)
+                m->wParam -= 'a' - 'A';
+            else if (m->wParam >= 'A' && m->wParam <= 'Z' && !shift)
+                m->wParam += 'a' - 'A';
+        }
+    }
+
+    return CallNextHookEx(vin_msg_hook, code, wparam, lparam);
+}
+
 static void vin_hook_thread(DWORD tid)
 {
     if (!g_vin.active || !tid || (vin_cbt_hook && vin_cbt_thread == tid))
@@ -498,6 +533,11 @@ static void vin_hook_thread(DWORD tid)
 
     vin_cbt_hook = real_SetWindowsHookExA(WH_CBT, vin_cbt_proc, NULL, tid);
     vin_cbt_thread = vin_cbt_hook ? tid : 0;
+
+    if (vin_msg_hook)
+        UnhookWindowsHookEx(vin_msg_hook);
+
+    vin_msg_hook = real_SetWindowsHookExA(WH_GETMESSAGE, vin_msg_proc, NULL, tid);
 }
 
 void vin_hook_init()
@@ -570,6 +610,8 @@ void vin_init()
     g_vin.active = GetEnvironmentVariableA("YRQOL_BGINPUT", buf, sizeof(buf)) && buf[0] == '1';
     buf[0] = 0;
     g_vin.swap_buttons = GetEnvironmentVariableA("YRQOL_TEST_SWAPBUTTONS", buf, sizeof(buf)) && buf[0] == '1';
+    buf[0] = 0;
+    vin_test_caps = GetEnvironmentVariableA("YRQOL_TEST_CAPSLOCK", buf, sizeof(buf)) && buf[0] == '1';
     vin_user_window = g_vin.active ? real_GetForegroundWindow() : NULL;
 
     if (g_vin.active && !vin_org_SetWindowPos)
@@ -608,6 +650,12 @@ void vin_release()
         UnhookWindowsHookEx(vin_cbt_hook);
         vin_cbt_hook = NULL;
         vin_cbt_thread = 0;
+    }
+
+    if (vin_msg_hook)
+    {
+        UnhookWindowsHookEx(vin_msg_hook);
+        vin_msg_hook = NULL;
     }
 
     if (vin_org_SetWindowPos)
@@ -669,7 +717,7 @@ static HWND vin_target(HWND hwnd, int x, int y)
 
     for (int depth = 0; depth < 8; depth++)
     {
-        HWND child = ChildWindowFromPointEx(parent, pt, CWP_SKIPINVISIBLE | CWP_SKIPDISABLED);
+        HWND child = util_child_at(parent, pt, CWP_SKIPINVISIBLE | CWP_SKIPDISABLED);
 
         if (!child || child == parent)
             break;

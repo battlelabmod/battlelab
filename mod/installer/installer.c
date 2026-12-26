@@ -53,7 +53,9 @@
 #include <netfw.h>
 #include <stdio.h>
 #include <wchar.h>
+#include "../launcher/inflate.h"   // unpacks deflated data and checks CRC-32 (shared with the launcher, which reads zips for Import)
 #include "../launcher/skin.h"   // the launcher's look: this setup is the launcher before Battle Lab is installed
+#include "../launcher/skinbox.h"   // its message box
 #include "../launcher/safefile.h"   // private temp folders, random names, SHA-256 of an open file (shared with the launcher)
 
 #ifndef YRQOL_VERSION
@@ -82,6 +84,8 @@ enum {
 // that into Game on its next repair, so every check here looks in both places.
 #define GAME_DIR L"Game"
 #define PRESETS_DIR L"Keyboard Presets"   // key presets (install_apply.py PRESETS_DIR)
+#define MAPS_DIR L"Custom Maps"     // maps added in the launcher's Maps page or downloaded, and saved random maps (launcher.c MapsDir)
+#define MODES_DIR L"Custom Modes"   // mode packs added in the launcher's Modes page (launcher.c ModesDir)
 // battlelab://join/<Room Code>: Rally Point's Join buttons open it through
 // join.battlelab.games. Per user, like the Apps entry; uninstall removes it.
 #define LINK_KEY L"Software\\Classes\\battlelab"
@@ -128,6 +132,8 @@ static wchar_t g_selfDelete[MAX_PATH]; // this exe, when it is our own temp copy
 static BOOL g_keptFiles;               // uninstall kept saves / settings in the folder
 static BOOL g_keptSaves;               // ... and among them saved games or screenshots, not only the two settings files
 static BOOL g_keptPresets;             // ... and among them key presets (a Keyboard Presets folder with files in it)
+static BOOL g_keptModes;               // ... and among them custom modes (a Custom Modes folder with files in it)
+static BOOL g_keptMaps;                // ... and among them custom maps (*.yrm and saved random maps in the game folder, or a Custom Maps folder with files in it)
 // From the launcher (mod/launcher/launcher.c), which has already asked the player:
 static BOOL g_now;                     // --now: skip the maintenance page (repair, or with --uninstall the removal)
 static BOOL g_update;                  // --update: a repair with a newer setup, worded as an update (implies --now)
@@ -145,181 +151,6 @@ static HWND Ctl(int id) { return GetDlgItem(g_wnd, id); }
 // before Windows 10 1803 and under Wine, and a missing tool looked like a damaged download). Stored and deflated
 // entries, sizes from the central directory, every file's CRC-32 checked.
 static void DeleteTree(const wchar_t* dir);
-
-typedef struct {
-	const unsigned char* in;
-	size_t inLen, inPos;
-	unsigned bitBuf;
-	int bitCnt;
-	unsigned char* out;
-	size_t outLen, outPos;
-	int err;
-} inf_t;
-typedef struct { short count[16], symbol[288]; } huff_t;
-
-static int Bits(inf_t* s, int need)
-{
-	unsigned v = s->bitBuf;
-	while (s->bitCnt < need) {
-		if (s->inPos >= s->inLen) { s->err = 1; return 0; }
-		v |= (unsigned)s->in[s->inPos++] << s->bitCnt;
-		s->bitCnt += 8;
-	}
-	s->bitBuf = v >> need;
-	s->bitCnt -= need;
-	return (int)(v & ((1u << need) - 1));
-}
-
-static int Decode(inf_t* s, const huff_t* h)
-{
-	int code = 0, first = 0, index = 0;
-	for (int len = 1; len <= 15; len++) {
-		code |= Bits(s, 1);
-		if (s->err) return -1;
-		int count = h->count[len];
-		if (code - count < first) return h->symbol[index + (code - first)];
-		index += count;
-		first += count;
-		first <<= 1;
-		code <<= 1;
-	}
-	return -1;
-}
-
-// Canonical Huffman table from code lengths. 0 = complete, > 0 = incomplete, < 0 = over-subscribed.
-static int Construct(huff_t* h, const short* length, int n)
-{
-	short offs[16];
-	int left = 1;
-	for (int len = 0; len <= 15; len++) h->count[len] = 0;
-	for (int sym = 0; sym < n; sym++) h->count[length[sym]]++;
-	if (h->count[0] == n) return 0;
-	for (int len = 1; len <= 15; len++) {
-		left <<= 1;
-		left -= h->count[len];
-		if (left < 0) return left;
-	}
-	offs[1] = 0;
-	for (int len = 1; len < 15; len++) offs[len + 1] = offs[len] + h->count[len];
-	for (int sym = 0; sym < n; sym++)
-		if (length[sym]) h->symbol[offs[length[sym]]++] = (short)sym;
-	return left;
-}
-
-static BOOL Codes(inf_t* s, const huff_t* lencode, const huff_t* distcode)
-{
-	static const short lens[29] = { 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258 };
-	static const short lext[29] = { 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0 };
-	static const short dists[30] = { 1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577 };
-	static const short dext[30] = { 0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13 };
-	for (;;) {
-		int sym = Decode(s, lencode);
-		if (sym < 0) return FALSE;
-		if (sym < 256) {
-			if (s->outPos >= s->outLen) return FALSE;
-			s->out[s->outPos++] = (unsigned char)sym;
-		}
-		else if (sym == 256) return TRUE;
-		else {
-			sym -= 257;
-			if (sym >= 29) return FALSE;
-			size_t len = (size_t)lens[sym] + Bits(s, lext[sym]);
-			sym = Decode(s, distcode);
-			if (sym < 0 || sym >= 30) return FALSE;
-			size_t dist = (size_t)dists[sym] + Bits(s, dext[sym]);
-			if (s->err || dist > s->outPos || len > s->outLen - s->outPos) return FALSE;
-			while (len--) { s->out[s->outPos] = s->out[s->outPos - dist]; s->outPos++; }
-		}
-	}
-}
-
-// Raw deflate: exactly outLen bytes must come out.
-static BOOL Inflate(const unsigned char* in, size_t inLen, unsigned char* out, size_t outLen)
-{
-	static const short order[19] = { 16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15 };
-	inf_t s = { in, inLen, 0, 0, 0, out, outLen, 0, 0 };
-	huff_t lencode, distcode;
-	short lengths[320];
-	int last;
-	do {
-		last = Bits(&s, 1);
-		int type = Bits(&s, 2);
-		if (s.err) return FALSE;
-		if (type == 0) {
-			s.bitBuf = 0;
-			s.bitCnt = 0;
-			if (s.inLen - s.inPos < 4) return FALSE;
-			unsigned len = s.in[s.inPos] | (s.in[s.inPos + 1] << 8), nlen = s.in[s.inPos + 2] | (s.in[s.inPos + 3] << 8);
-			s.inPos += 4;
-			if (len != (~nlen & 0xFFFF) || len > s.inLen - s.inPos || len > s.outLen - s.outPos) return FALSE;
-			memcpy(s.out + s.outPos, s.in + s.inPos, len);
-			s.inPos += len;
-			s.outPos += len;
-		}
-		else if (type == 1) {
-			int i = 0;
-			for (; i < 144; i++) lengths[i] = 8;
-			for (; i < 256; i++) lengths[i] = 9;
-			for (; i < 280; i++) lengths[i] = 7;
-			for (; i < 288; i++) lengths[i] = 8;
-			Construct(&lencode, lengths, 288);
-			for (i = 0; i < 30; i++) lengths[i] = 5;
-			Construct(&distcode, lengths, 30);
-			if (!Codes(&s, &lencode, &distcode)) return FALSE;
-		}
-		else if (type == 2) {
-			int nlen = Bits(&s, 5) + 257, ndist = Bits(&s, 5) + 1, ncode = Bits(&s, 4) + 4, index = 0;
-			if (s.err || nlen > 286 || ndist > 30) return FALSE;
-			for (; index < ncode; index++) lengths[order[index]] = (short)Bits(&s, 3);
-			for (; index < 19; index++) lengths[order[index]] = 0;
-			if (s.err || Construct(&lencode, lengths, 19) != 0) return FALSE;
-			index = 0;
-			while (index < nlen + ndist) {
-				int sym = Decode(&s, &lencode);
-				if (sym < 0) return FALSE;
-				if (sym < 16) lengths[index++] = (short)sym;
-				else {
-					short len = 0;
-					int rep;
-					if (sym == 16) {
-						if (index == 0) return FALSE;
-						len = lengths[index - 1];
-						rep = 3 + Bits(&s, 2);
-					}
-					else if (sym == 17) rep = 3 + Bits(&s, 3);
-					else rep = 11 + Bits(&s, 7);
-					if (s.err || index + rep > nlen + ndist) return FALSE;
-					while (rep--) lengths[index++] = len;
-				}
-			}
-			if (lengths[256] == 0) return FALSE;
-			int e = Construct(&lencode, lengths, nlen);
-			if (e < 0 || (e > 0 && nlen - lencode.count[0] != 1)) return FALSE;
-			e = Construct(&distcode, lengths + nlen, ndist);
-			if (e < 0 || (e > 0 && ndist - distcode.count[0] != 1)) return FALSE;
-			if (!Codes(&s, &lencode, &distcode)) return FALSE;
-		}
-		else return FALSE;
-	} while (!last);
-	return s.outPos == s.outLen;
-}
-
-static unsigned Crc32(const unsigned char* p, size_t n)
-{
-	static unsigned table[256];
-	if (!table[1])
-		for (unsigned i = 0; i < 256; i++) {
-			unsigned c = i;
-			for (int k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
-			table[i] = c;
-		}
-	unsigned c = 0xFFFFFFFFu;
-	while (n--) c = table[(c ^ *p++) & 0xFF] ^ (c >> 8);
-	return ~c;
-}
-
-static unsigned Le16(const unsigned char* p) { return p[0] | (p[1] << 8); }
-static unsigned Le32(const unsigned char* p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((unsigned)p[3] << 24); }
 
 // Unpacks every entry of the zip under dir (which exists).
 static BOOL UnzipTo(const unsigned char* zip, size_t size, const wchar_t* dir)
@@ -486,7 +317,7 @@ static void Say(const wchar_t* text, UINT icon)
 		DWORD w;
 		if (n > 0) { u[n - 1] = '\n'; WriteFile(out, u, (DWORD)n, &w, NULL); return; }
 	}
-	MessageBoxW(NULL, text, TITLE, icon);
+	SkinBox(NULL, text, TITLE, icon);
 }
 
 static void DeleteTree(const wchar_t* dir)
@@ -709,13 +540,25 @@ static void PostLine(const wchar_t* text)
 // install makes it). A game started from the
 // main menu (Play.cmd, no spawner) saves as SAVExxxx.SAV in the game folder itself, and the campaign keeps its
 // mission saves (ALL01UMD.SAV ...) there too, so every *.SAV at the top level stays
-// (the game ships no .SAV file).
+// (the game ships no .SAV file). Custom maps the player added in the launcher (Maps page) are in Custom Maps;
+// a *.yrm at the top level of the game folder is the player's too: the game ships none (its maps are .mmx / .yro / .map), so they are kept the same way.
+// So is a random map saved with Save Map before 0.4.0 (SAVExxxx.SED; since then in Custom Maps), but not the two *.sed files
+// the game itself writes as it works.
+static BOOL MapName(const wchar_t* name)
+{
+	size_t const n = wcslen(name);
+	return (n > 4 && !_wcsicmp(name + n - 4, L".yrm"))
+		|| (n > 4 && !_wcsicmp(name + n - 4, L".sed") && _wcsicmp(name, L"RandMap.Sed") && _wcsicmp(name, L"lastmap.sed"))
+		|| !_wcsicmp(name, MAPS_DIR)
+		|| !_wcsicmp(name, L"DownloadedMaps.txt");   // the launcher's list of the downloaded ones (launcher.c DOWNLOADED_LIST)
+}
+
 static BOOL KeptName(const wchar_t* name)
 {
-	static const wchar_t* keep[] = { L"Saved Games", L"Screenshots", L"RA2MD.INI", L"KeyboardMD.ini", PRESETS_DIR };
+	static const wchar_t* keep[] = { L"Saved Games", L"Screenshots", L"RA2MD.INI", L"KeyboardMD.ini", PRESETS_DIR, MODES_DIR };
 	for (int i = 0; i < (int)(sizeof keep / sizeof keep[0]); i++) if (!_wcsicmp(name, keep[i])) return TRUE;
 	size_t const n = wcslen(name);
-	return n > 4 && !_wcsicmp(name + n - 4, L".sav");
+	return MapName(name) || (n > 4 && !_wcsicmp(name + n - 4, L".sav"));
 }
 
 // A folder with nothing in it (or one that can't be listed: then it isn't taken for empty).
@@ -779,9 +622,12 @@ static int DeleteContents(const wchar_t* dir, BOOL top, BOOL keep, const wchar_t
 	do {
 		if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
 		// an empty Keyboard Presets folder is only the one every install makes: it goes
-		BOOL emptyPresets = !_wcsicmp(fd.cFileName, PRESETS_DIR) && (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && EmptyFolder(dir, fd.cFileName);
+		// (the same for Custom Maps and Custom Modes: the launcher makes those only when one is added, but a player may have emptied it)
+		BOOL emptyPresets = (!_wcsicmp(fd.cFileName, PRESETS_DIR) || !_wcsicmp(fd.cFileName, MAPS_DIR) || !_wcsicmp(fd.cFileName, MODES_DIR)) && (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && EmptyFolder(dir, fd.cFileName);
 		if (top && keep && KeptName(fd.cFileName) && !emptyPresets) {
 			if (!_wcsicmp(fd.cFileName, PRESETS_DIR)) { g_keptFiles = g_keptPresets = TRUE; continue; }   // not saves (end page)
+			if (!_wcsicmp(fd.cFileName, MODES_DIR)) { g_keptFiles = g_keptModes = TRUE; continue; }   // not saves (end page)
+			if (MapName(fd.cFileName)) { g_keptFiles = g_keptMaps = TRUE; continue; }   // not saves (end page)
 			g_keptFiles = TRUE;
 			if (!SettingsName(fd.cFileName)) g_keptSaves = TRUE;
 			continue;
@@ -1698,10 +1544,20 @@ static void ShowPage(int page)
 	}
 	if (page == P_DONE && g_mode == M_UNINSTALL) {
 		SetWindowTextW(Ctl(ID_HEAD), Tr(L"Battle Lab was removed"));
-		if (g_keptFiles && !g_keptSaves && g_keptPresets)
+		if (g_keptFiles && g_keptModes && !g_keptSaves)
+			TrF(t, 900, L"Your settings and custom content (key presets, maps, modes) are still in %s, in case you come back. Delete that folder if you don't need them.", g_inst);
+		else if (g_keptFiles && g_keptModes)
+			TrF(t, 900, L"Your saved games, screenshots, settings and custom content (key presets, maps, modes) are still in %s, in case you come back. Delete that folder if you don't need them.", g_inst);
+		else if (g_keptFiles && !g_keptSaves && g_keptMaps && g_keptPresets)
+			TrF(t, 900, L"Your settings, key presets and custom maps are still in %s, in case you come back. Delete that folder if you don't need them.", g_inst);
+		else if (g_keptFiles && !g_keptSaves && g_keptMaps)
+			TrF(t, 900, L"Your settings and custom maps are still in %s, in case you come back. Delete that folder if you don't need them.", g_inst);
+		else if (g_keptFiles && !g_keptSaves && g_keptPresets)
 			TrF(t, 900, L"Your settings and key presets are still in %s, in case you come back. Delete that folder if you don't need them.", g_inst);
 		else if (g_keptFiles && !g_keptSaves)
 			TrF(t, 900, L"Your settings are still in %s, in case you come back. Delete that folder if you don't need them.", g_inst);
+		else if (g_keptFiles && g_keptMaps)
+			TrF(t, 900, L"Your saved games, screenshots, settings, key presets and custom maps are still in %s, in case you come back. Delete that folder if you don't need them.", g_inst);
 		else if (g_keptFiles)
 			TrF(t, 900, L"Your saved games, screenshots, settings and key presets are still in %s, in case you come back. Delete that folder if you don't need them.", g_inst);
 		else
@@ -1754,7 +1610,7 @@ static void StartInstall(void)
 	FieldPath(ID_GAMEPATH, game);
 	FieldPath(ID_DESTPATH, dest);
 	const wchar_t* running = CloseFirst(dest, FALSE);
-	if (running) { MessageBoxW(g_wnd, running, TITLE, MB_ICONINFORMATION); return; }
+	if (running) { SkinBox(g_wnd, running, TITLE, MB_ICONINFORMATION); return; }
 	const wchar_t* preset = SendMessageW(Ctl(ID_CLASSIC), BM_GETCHECK, 0, 0) == BST_CHECKED ? L"classic"
 		: SendMessageW(Ctl(ID_MODERN), BM_GETCHECK, 0, 0) == BST_CHECKED ? L"modern" : L"hybrid";
 	int w = GetSystemMetrics(SM_CXSCREEN), h = GetSystemMetrics(SM_CYSCREEN);
@@ -1784,9 +1640,9 @@ static void StartInstall(void)
 static void StartUninstall(void)
 {
 	const wchar_t* running = CloseFirst(g_inst, TRUE);
-	if (running) { MessageBoxW(g_wnd, running, TITLE, MB_ICONINFORMATION); return; }
+	if (running) { SkinBox(g_wnd, running, TITLE, MB_ICONINFORMATION); return; }
 	BOOL wipe = SendMessageW(Ctl(ID_WIPE), BM_GETCHECK, 0, 0) == BST_CHECKED;
-	if (wipe && MessageBoxW(g_wnd, Tr(L"Also delete your saved games, settings, key presets and online identity? Your friends would have to add you again. This can't be undone."),
+	if (wipe && SkinBox(g_wnd, Tr(L"Also delete your saved games, settings, key presets, custom maps, custom modes and online identity? Your friends would have to add you again. This can't be undone."),
 			TITLE, MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) != IDYES)
 		return;
 	uninst_t* job = (uninst_t*)malloc(sizeof *job);
@@ -1924,7 +1780,7 @@ static void Build(void)
 	Add(L"BUTTON", L"Repair or update", BS_AUTORADIOBUTTON | WS_GROUP, OPT_X, 190, OPT_W, 38, ID_REPAIR);
 	Add(L"STATIC", L"Puts back missing or broken files (and updates them to this version). Your settings, saved games and friends stay.", 0, 0, 0, 0, 0, ID_REPAIRT);
 	Add(L"BUTTON", L"Uninstall", BS_AUTORADIOBUTTON, OPT_X, 286, OPT_W, 38, ID_UNINSTALL);
-	Add(L"STATIC", L"Removes Battle Lab, its shortcuts and its entry in Settings > Apps. Everything in the Battle Lab folder goes, except your saved games, screenshots, settings and key presets. Your own Yuri's Revenge isn't touched.", 0, 0, 0, 0, 0, ID_UNINSTALLT);
+	Add(L"STATIC", L"Removes Battle Lab, its shortcuts and its entry in Settings > Apps. Everything in the Battle Lab folder goes, except your saved games, screenshots, settings, key presets, maps and modes. Your own Yuri's Revenge isn't touched.", 0, 0, 0, 0, 0, ID_UNINSTALLT);
 	Add(L"BUTTON", L"Also delete my saved games, settings and online identity", BS_AUTOCHECKBOX, OPT_X + 32, 400, OPT_W - 32, 44, ID_WIPE);
 	SendMessageW(Ctl(ID_REPAIR), BM_SETCHECK, BST_CHECKED, 0);
 	SendMessageW(Ctl(ID_PLAYNOW), BM_SETCHECK, BST_CHECKED, 0);
@@ -2080,7 +1936,7 @@ static void DrawAll(HDC mem)
 
 static void RenderAll(const wchar_t* dir)
 {
-	enum { V_FOUND = 1, V_WRONG, V_LINUX, V_REMOVE, V_FAILED, V_SAVES, V_SETTINGS, V_NOTE, V_WARN, V_MODDED, V_DISC };   // variants of a page
+	enum { V_FOUND = 1, V_WRONG, V_LINUX, V_REMOVE, V_FAILED, V_SAVES, V_SETTINGS, V_NOTE, V_WARN, V_MAPS, V_MAPSONLY, V_MAPSAVES, V_MODES, V_MODESAVES, V_MODDED, V_DISC };   // variants of a page
 	static const struct { const wchar_t* name; int page, mode, variant; } k[] = {
 		{ L"setup-welcome", P_WELCOME, M_INSTALL }, { L"setup-game", P_GAME, M_INSTALL }, { L"setup-dest", P_DEST, M_INSTALL },
 		{ L"setup-controls", P_CONTROLS, M_INSTALL }, { L"setup-shortcuts", P_SHORTCUTS, M_INSTALL },
@@ -2090,6 +1946,9 @@ static void RenderAll(const wchar_t* dir)
 		{ L"setup-dest-note", P_DEST, M_INSTALL, V_NOTE }, { L"setup-maint-remove", P_MAINT, M_INSTALL, V_REMOVE }, { L"setup-updated", P_DONE, M_REPAIR },
 		{ L"setup-failed", P_DONE, M_INSTALL, V_FAILED }, { L"setup-removed-saves", P_DONE, M_UNINSTALL, V_SAVES },
 		{ L"setup-removed-settings", P_DONE, M_UNINSTALL, V_SETTINGS }, { L"setup-done-warn", P_DONE, M_INSTALL, V_WARN },
+		{ L"setup-removed-maps", P_DONE, M_UNINSTALL, V_MAPS }, { L"setup-removed-maps-only", P_DONE, M_UNINSTALL, V_MAPSONLY },
+		{ L"setup-removed-maps-saves", P_DONE, M_UNINSTALL, V_MAPSAVES },
+		{ L"setup-removed-modes", P_DONE, M_UNINSTALL, V_MODES }, { L"setup-removed-modes-saves", P_DONE, M_UNINSTALL, V_MODESAVES },
 		{ L"setup-game-modded", P_GAME, M_INSTALL, V_MODDED }, { L"setup-game-disc", P_GAME, M_REPAIR, V_DISC },
 	};
 	SkinLintStart(dir);
@@ -2102,8 +1961,11 @@ static void RenderAll(const wchar_t* dir)
 		g_update = k[i].mode == M_REPAIR;
 		g_installed = v != V_FAILED;
 		g_fwResult = k[i].mode == M_INSTALL ? FWR_OK : FWR_NO;
-		g_keptFiles = v == V_SAVES || v == V_SETTINGS;
-		g_keptSaves = v == V_SAVES;
+		g_keptFiles = v == V_SAVES || v == V_SETTINGS || v == V_MAPS || v == V_MAPSONLY || v == V_MAPSAVES || v == V_MODES || v == V_MODESAVES;
+		g_keptSaves = v == V_SAVES || v == V_MAPSAVES || v == V_MODESAVES;
+		g_keptModes = v == V_MODES || v == V_MODESAVES;
+		g_keptMaps = v == V_MAPS || v == V_MAPSONLY || v == V_MAPSAVES;
+		g_keptPresets = v == V_MAPS;
 		g_error[0] = 0;
 		g_warn[0] = 0;
 		if (v == V_WARN) {   // the two longest warnings, as OnLine collects them
@@ -2447,8 +2309,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdLine, int show)
 		if (i + 1 < argc && wcscmp(argv[i], L"--selftest-delete") == 0 && GetEnvironmentVariableW(L"YRQOL_TEST_OFFSCREEN", off, 4)) {
 			BOOL foreign;
 			int failed = RemoveInstallFiles(argv[i + 1], TRUE, NULL, &foreign);
-			wchar_t line[80];
-			swprintf_s(line, 80, L"DELETE failed=%d kept=%d saves=%d presets=%d foreign=%d", failed, g_keptFiles ? 1 : 0, g_keptSaves ? 1 : 0, g_keptPresets ? 1 : 0, foreign ? 1 : 0);
+			wchar_t line[110];
+			swprintf_s(line, 110, L"DELETE failed=%d kept=%d saves=%d presets=%d foreign=%d maps=%d modes=%d", failed, g_keptFiles ? 1 : 0, g_keptSaves ? 1 : 0, g_keptPresets ? 1 : 0, foreign ? 1 : 0, g_keptMaps ? 1 : 0, g_keptModes ? 1 : 0);
 			Say(line, MB_ICONINFORMATION);
 			return 0;
 		}
@@ -2594,7 +2456,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdLine, int show)
 	if (!renderDir && ReadInstall()) LangPick(g_inst);
 	int target = maint && !renderDir ? MaintTarget(g_inst, g_inst[0] != 0, g_dirArg) : MT_OK;
 	if (maint && target == MT_GONE) {
-		MessageBoxW(NULL, Tr(L"Battle Lab isn't installed any more, so there is nothing to repair or remove."), TITLE, MB_ICONINFORMATION);
+		SkinBox(NULL, Tr(L"Battle Lab isn't installed any more, so there is nothing to repair or remove."), TITLE, MB_ICONINFORMATION);
 		UnregisterInstall();   // a leftover Settings > Apps entry
 		return SetupStops(0);
 	}
@@ -2614,7 +2476,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdLine, int show)
 				L"so nothing was changed.\n\n%s", g_dirArg, reg, what);
 		else
 			TrF(t, 3 * MAX_PATH + 600, L"This copy of Battle Lab (in %s) isn't the one Battle Lab Setup installed, so nothing was changed.\n\n%s", g_dirArg, what);
-		MessageBoxW(NULL, t, TITLE, MB_ICONINFORMATION);
+		SkinBox(NULL, t, TITLE, MB_ICONINFORMATION);
 		return SetupStops(0);
 	}
 	// Run from inside the Battle Lab folder: carry on from a temp copy, so the folder (and this file) can be replaced or

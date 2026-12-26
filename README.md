@@ -28,7 +28,7 @@ Setup copies the game into a new `Battle Lab` folder (`%USERPROFILE%\Games\Battl
 **Controls**
 - **Smooth scrolling:** the camera glides instead of jumping, redrawn up to 240 times a second, in LAN and online matches too (game speed is unchanged).
 - **Middle mouse drag** pans the map.
-- **Double-click a unit** to select every unit of that type nearby. Clicking your own selected units never deploys them by accident; deploy with **D**.
+- **Double-click a unit** to select every unit of that type nearby. To deploy with the mouse, wait a moment after selecting the unit, then click it (the deploy cursor shows); **D** works at any time and for groups.
 - **Esc goes back** in every menu.
 - Box selection skips your miners when anything else is in the box (a Phobos setting, set up by Battle Lab).
 - **Shift+click an infantry or vehicle cameo** queues 5 (structures build one at a time, as in the original game).

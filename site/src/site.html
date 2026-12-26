@@ -263,6 +263,11 @@ kbd { display: inline-block; min-width: 2em; text-align: center; font: 500 13px/
 .btn-soon { opacity: .55; cursor: default; pointer-events: none }
 .entry h2 .num { font-size: 14px; color: var(--red-hi); margin-right: 10px; letter-spacing: .06em }
 .entry p { max-width: 62ch }
+.entry :is(ul, ol) { display: grid; gap: 10px; max-width: 62ch; counter-reset: item }
+.entry :is(ul, ol) li { position: relative; padding-left: 26px }
+.entry ul li::before { content: ""; position: absolute; left: 4px; top: .6em; width: 8px; height: 8px; background: var(--red-hi); transform: rotate(45deg) }
+.entry ol li { counter-increment: item }
+.entry ol li::before { content: counter(item); position: absolute; left: 2px; top: .1em; font: 400 17px/1.4 var(--display-latin); color: var(--red-hi) }
 .entry .media { width: 100%; max-width: 560px }
 .stub { font: 500 13px/1.4 var(--mono); color: var(--gold-dim); border: 1px dashed var(--steel1); padding: 8px 10px }
 .steps.in-sheet { width: 100% }
@@ -526,6 +531,18 @@ kbd { display: inline-block; min-width: 2em; text-align: center; font: 500 13px/
     </div>
   </section>
 
+  <section class="band">
+    <div class="wrap cols">
+      <div class="stack">
+        <p class="eyebrow">New in 0.4.0</p>
+        <h2>Custom maps and game modes</h2>
+        <p class="muted">Add maps and modes that other players made and play them in Skirmish. In a game room, a friend who lacks them gets them from the host with one press.</p>
+        <a class="btn" href="/manual/custom-maps-and-modes/" style="justify-self:start">See how it works</a>
+      </div>
+      <figure class="media" data-kind="loop"><div class="media-frame"><div class="media-screen real"><video style="object-fit: contain" muted loop playsinline preload="none" poster="/media/site-custom-room-640.webp" aria-label="Tanya joins a room on a map and a mode she lacks, presses Download both, then Ready, and the match starts"><source src="/media/site-custom-room.webm" type="video/webm"><source src="/media/site-custom-room.mp4" type="video/mp4"></video><button class="media-play" type="button" aria-label="Play: Tanya joins a room on a map and a mode she lacks, presses Download both, then Ready, and the match starts"></button></div></div></figure>
+    </div>
+  </section>
+
   <section class="band alt">
     <div class="wrap">
       <!-- A page shows only its own language's picture (none in English). Pictures: scripts/make-launcher-pictures.py -->
@@ -582,6 +599,7 @@ kbd { display: inline-block; min-width: 2em; text-align: center; font: 500 13px/
             <li>Online play with Room Codes and Friend Codes</li>
             <li>Rejoin a match after a crash or a dropped connection</li>
             <li>Watch a match as an observer</li>
+            <li>Custom maps and game modes, shared in the game room</li>
             <li>Menus and launcher in English, German, French, Korean and Traditional Chinese</li>
           </ul>
         </div>
@@ -625,6 +643,7 @@ kbd { display: inline-block; min-width: 2em; text-align: center; font: 500 13px/
         <li><a href="/yuris-revenge-windows-11/">Problems on Windows 11</a></li>
         <li><a href="/yuris-revenge-widescreen/">Set a widescreen resolution</a></li>
         <li><a href="/play-yuris-revenge-online/">Ways to play online</a></li>
+        <li><a href="/manual/custom-maps-and-modes/">Custom maps and game modes</a></li>
       </ul>
       <div class="chap-grid" id="homeChapters"></div>
     </div>
@@ -728,7 +747,7 @@ kbd { display: inline-block; min-width: 2em; text-align: center; font: 500 13px/
   </div>
 </div>
 
-<!-- ===== FIELD MANUAL: CHAPTER (one template for all ten) ===== -->
+<!-- ===== FIELD MANUAL: CHAPTER (one template for all of them) ===== -->
 <div data-view="chapter" hidden>
   <div class="wrap manual-layout">
     <nav class="chapnav" aria-label="Manual chapters">
@@ -773,9 +792,6 @@ kbd { display: inline-block; min-width: 2em; text-align: center; font: 500 13px/
           </ul>
           <h3>Next</h3>
           <ul class="ticks">
-            <li><b>Support for custom maps,</b> so maps made by the community can be played, and sent to players in the room who don't have them</li>
-            <li><b>Support for custom game modes,</b> so modes made by the community run with Battle Lab's features</li>
-            <li><b>Export and import your key bindings,</b> to share a setup or move it to another PC</li>
             <li><b>More accessibility:</b> a larger cursor, EVA announcements as text, moving the camera from the keyboard</li>
             <li><b>A better end-of-game screen,</b> with income and army graphs</li>
             <li><b>A public games list,</b> to find a match beyond your friends</li>
@@ -943,6 +959,7 @@ kbd { display: inline-block; min-width: 2em; text-align: center; font: 500 13px/
         <section id="battle-lab">
           <h2>Battle Lab: a match with friends</h2>
           <p>Battle Lab is our free mod for Yuri's Revenge.<span data-soon hidden> Its first release is coming soon.</span> You invite friends with a code, and a player whose game crashes can rejoin the match.</p>
+          <p>You can also play <a href="/manual/custom-maps-and-modes/">custom maps and game modes</a> together: a player who lacks one gets it from the host in the game room.</p>
           <p>To start, one player hosts a game and the others join with its Room Code. The steps are in the Field Manual: <a href="/manual/multiplayer/">Multiplayer</a>.</p>
           <p>On Discord, our free app <a href="/manual/multiplayer/rally-point/">Rally Point</a> turns your Room Code into a Join game button.</p>
           <figure class="media" data-kind="loop"><div class="media-frame"><div class="media-screen real"><video muted loop playsinline preload="none" poster="/media/site-rallypoint-3-640.webp" aria-label="A Join game button on Discord: one click, the browser hands over to Battle Lab, it asks Join it? and goes into Boris's room"><source src="/media/site-rallypoint-3.webm" type="video/webm"><source src="/media/site-rallypoint-3.mp4" type="video/mp4"></video><button class="media-play" type="button" aria-label="Play: A Join game button on Discord: one click, the browser hands over to Battle Lab, it asks Join it? and goes into Boris's room"></button></div></div><figcaption>A Join game button on Discord: one click, the browser hands over to Battle Lab, it asks Join it? and goes into Boris's room</figcaption></figure>
@@ -1044,7 +1061,7 @@ kbd { display: inline-block; min-width: 2em; text-align: center; font: 500 13px/
         <a class="btn" href="/manual/multiplayer/">Joining a friend</a>
         <a class="btn" href="/manual/">Field Manual</a>
       </div>
-      <p class="muted" style="margin-top:18px">Guides for the game itself: <a href="/yuris-revenge-windows-11/">problems on Windows 11</a>, <a href="/yuris-revenge-widescreen/">widescreen and 4K</a>, <a href="/play-yuris-revenge-online/">ways to play online</a>.</p>
+      <p class="muted" style="margin-top:18px">Guides for the game itself: <a href="/yuris-revenge-windows-11/">problems on Windows 11</a>, <a href="/yuris-revenge-widescreen/">widescreen and 4K</a>, <a href="/play-yuris-revenge-online/">ways to play online</a>, <a href="/manual/custom-maps-and-modes/">custom maps and game modes</a>.</p>
     </div>
   </section>
 
@@ -1056,7 +1073,7 @@ kbd { display: inline-block; min-width: 2em; text-align: center; font: 500 13px/
         <div class="qa"><h3>Is Battle Lab safe?</h3><p class="muted">Yes. It is open source<span data-gh>, so anyone can read the code on <a data-ext='github'>GitHub</a></span><span data-soon hidden> (GPL-3.0, the code goes public with the first release)</span>, and every release has a SHA-256 checksum you can compare. The launcher only installs updates that carry Battle Lab's signature. Windows SmartScreen may still warn you, because Setup isn't code-signed yet: click More info, then Run anyway.</p></div>
         <div class="qa"><h3>My antivirus flagged or removed a file. What now?</h3><p class="muted">Battle Lab works by loading its own code into the game as it starts, and some antivirus programs mistake that for malware. First check that your download is genuine: its SHA-256 checksum must match the one on the <a href="/download/">Download</a> page. If it matches, report the file to your antivirus maker as a false positive (Microsoft Defender has a form for this), then open the launcher's Settings and click Repair to restore the removed file. Tell us on <a data-ext='discord'>Discord</a> or at <a href="mailto:support@battlelab.games">support@battlelab.games</a> too, so we can report it as well.</p></div>
         <div class="qa"><h3>Do I need to own the game?</h3><p class="muted">Yes. Battle Lab contains no game files. You need Command &amp; Conquer: Red Alert 2 – Yuri's Revenge, version 1.001. Steam sells it as "Command &amp; Conquer Red Alert 2 and Yuri's Revenge", and it is part of The Ultimate Collection on Steam and the EA app.</p></div>
-        <div class="qa"><h3>Does it change the game's balance?</h3><p class="muted">No. Units, costs and weapons are untouched. Battle Lab changes how you control and see the game.</p></div>
+        <div class="qa"><h3>Does it change the game's balance?</h3><p class="muted">No. Units, costs and weapons are untouched. Battle Lab changes how you control and see the game. A custom map or mode can have its own rules: the game marks maps that do, and you choose whether to play them.</p></div>
         <div class="qa"><h3>Will it change the game I already have installed?</h3><p class="muted">No. Setup makes its own copy in a Battle Lab folder (about 2 GB) and only reads the original. Your original game still runs as before.</p></div>
         <div class="qa"><h3>Can I still play the campaigns, skirmish and LAN?</h3><p class="muted">Yes. The main menu is the game's own, so the campaigns, skirmish against the computer and LAN games are all there and play as before, with Battle Lab's controls added.</p></div>
         <div class="qa"><h3>Which languages does it support?</h3><p class="muted">The original game's languages: English, French, German, Korean and Traditional Chinese. Battle Lab uses the language of the game you install it from, and the mod's own menus and the launcher follow. Setup starts in your Windows language and switches to the game's once you pick its folder. With any other game or Windows language, they stay in English. To change it on Steam, right-click the game, choose Properties › Language, then run BattleLab-Setup.exe again: it opens a page where you pick Repair.</p></div>
@@ -1072,6 +1089,15 @@ kbd { display: inline-block; min-width: 2em; text-align: center; font: 500 13px/
         <div class="qa"><h3>Windows asked me about the firewall. What do I click?</h3><p class="muted">Click Yes or Allow. Setup asks once at the end of the install. If you said No there, Windows asks the first time you play online, and that prompt names Yuri's Revenge because the game keeps its own name. If you clicked Cancel, the game can usually still connect, but maybe through a slower relay. To allow it later, open Windows Security › Firewall &amp; network protection › Allow an app through firewall.</p></div>
         <div class="qa"><h3>My game crashed in the middle of a match. Is the match lost?</h3><p class="muted">No. Start Battle Lab again and the main menu offers Rejoin. The match stays paused until everyone is ready.</p></div>
         <div class="qa"><h3>Can other players see my internet address?</h3><p class="muted">Yes, as in any online game that connects players directly. You choose who gets in: in an open room, anyone who isn't on your friends list waits until you click Allow or Deny.</p></div>
+      </div>
+      <div class="faq-group">
+        <h2>Custom maps and modes</h2>
+        <div class="qa"><h3>Can I play maps and game modes other players made?</h3><p class="muted">Yes, from Battle Lab 0.4.0. Add them in the launcher's Settings, on the Maps and Modes pages, then pick them in the game. The steps: <a href="/manual/custom-maps-and-modes/">custom maps and game modes</a>.</p></div>
+        <div class="qa"><h3>Does everyone in the room need the map, the mode and the terrain pack?</h3><p class="muted">Yes, and the same mode and terrain pack too, but they don't have to find them. A player who lacks one gets a download button in the game room, and the files come from the host.</p></div>
+        <div class="qa"><h3>Why wasn't my map added?</h3><p class="muted">Battle Lab refuses files with problems it knows, such as a damaged map or one that needs a terrain pack you don't have. The message says why, and names the line at fault when there is one.</p></div>
+        <div class="qa"><h3>What does Battle Lab check in a map or mode?</h3><p class="muted">That the file is whole, that the game can load it, and that it has none of the problems we know crash the game. It can't promise that a file is safe, so take maps and modes from people you trust. <a href="/manual/custom-maps-and-modes/#files">More about the checks</a>.</p></div>
+        <div class="qa"><h3>What is a terrain pack, and does Battle Lab include one?</h3><p class="muted">A fan-made set of extra ground, cliffs and roads that some community maps are built with. Battle Lab doesn't include or link to any: you need your own copy. <a href="/manual/custom-maps-and-modes/#terrain">How to add one</a>.</p></div>
+        <div class="qa"><h3>How do I remove a map or mode?</h3><p class="muted">In the launcher, open Settings &gt; Maps or Settings &gt; Modes, pick it and click Delete. It goes to the Recycle Bin. On a drive without one, it is gone for good.</p></div>
       </div>
       <div class="faq-group">
         <h2>Settings, updates and removing</h2>
@@ -1191,7 +1217,8 @@ kbd { display: inline-block; min-width: 2em; text-align: center; font: 500 13px/
 
 <script>
 // The manual's chapters. One template renders all of them, the contents page and the home page's index.
-// Entry: id (only where a link points at it), t title, p text, keys [{k:[..], l?}], path (menu path), media {kind, what}, note {k, t}, stub (text still to write), table, by (credit line: whose work it is).
+// Entry: id (only where a link points at it), t title, p text, keys [{k:[..], l?}], path (menu path), media {kind, what}, note {k, t}, stub (text still to write), table, by (credit line: whose work it is),
+// body (longer entries: a list of HTML strings and media, in order; a medium's cap replaces its description as the caption).
 const K = (...k) => ({ k });
 const KL = (l, ...k) => ({ k, l });
 const loop = what => ({ kind: "loop", what });
@@ -1211,6 +1238,7 @@ const CH = [
     { t: "Control styles: Classic, Hybrid or Modern", p: "Setup asks how you want to play, so you can keep the original controls or use modern RTS ones. <b>Classic</b> keeps the game's original controls, with smooth scrolling added. <b>Modern</b> turns on everything a modern RTS player expects, including building from the keyboard. <b>Hybrid</b>, the default, sits in between: modern selection, orders and battlefield info with the original keyboard layout. You can switch styles at any time, and change any single setting or key.", path: "Options › QoL Settings › Control style", note: { k: "Note", t: "Setup never overwrites keys you've already bound." } },
     { t: "Linux (Wine)", p: "Battle Lab works on Linux with Wine. Run BattleLab-Setup.exe with Wine. If Setup doesn't find your game, copy the game folder's address from your Linux file manager (it starts with /home/) and paste it in Setup's folder box: Setup finds it through Wine's Z: drive." },
     { t: "Your QoL Settings", p: "Battle Lab's quality of life features are in one place, each with its own on and off switch. Open it from Options on the main menu, or from Game Controls in the in-game menu, and set the game up the way you like it. <a href='/manual/hotkeys/'>More in Settings and Hotkeys</a>.", path: "Options › QoL Settings", media: pic("The QoL Settings page", "qol-menu.jpg", "864 / 746") },
+    { t: "Custom maps and game modes", p: "Add maps and modes that other players made on the launcher's Maps and Modes pages, then pick them in Customize Battle. <a href='/manual/custom-maps-and-modes/'>How to add and play them</a>.", path: "Launcher › Settings › Maps" },
   ] },
   { id: "display", h: "Yuri's Revenge in 4K, widescreen and borderless", by: "The display runs on cnc-ddraw. Battle Lab picks the resolution, adds the sharp-or-smooth switch and keeps menus clickable at any Windows scaling.", title: "Display", lede: "Run Yuri's Revenge in borderless fullscreen or a resizable window, scaled sharply on widescreen and 4K monitors.", sum: "Borderless, windowed, resolution and sharp scaling.", entries: [
     { t: "Borderless fullscreen", p: "The game runs borderless, at a resolution picked to scale sharply to your monitor without a tiny HUD. On a 4K screen that is 1920x1080, doubled." },
@@ -1252,7 +1280,7 @@ const CH = [
   { id: "hotkeys", h: "Yuri's Revenge hotkeys and settings", title: "Settings and Hotkeys", lede: "The new Yuri's Revenge hotkeys, how to change your key bindings, and where each feature is switched on or off.", sum: "The QoL Settings page, the Keyboard page and the new keys.", entries: [
     { t: "QoL Settings", p: "One page turns each Battle Lab feature on or off. It is under Options, and in the in-game menu under Game Controls.", path: "Options › QoL Settings", media: pic("The QoL Settings page", "qol-menu.jpg", "864 / 746") },
     { t: "Keyboard page", p: "Every command in one list, grouped by what it does, with the most used at the top. Click a heading to close or open its group. Click a command, then press the key you want. Show narrows the list, Key style switches between ready-made layouts, Build keys turns on building from the keyboard, and Restore Defaults puts everything back.", path: "Options › Keyboard", media: pic("The Keyboard page: commands grouped under headings that open and close, each with its key", "keyboard-page.jpg", "4 / 3") },
-    { t: "Key presets", p: "Save Preset on the Keyboard page keeps your keys under a name you choose. Your presets are listed in Key style, so you can switch between them. To share your keys, open Settings › Keyboard in the launcher: Export makes a file, and Import adds someone else's." },
+    { t: "Key presets", p: "Save Preset on the Keyboard page keeps your keys under a name you choose. Your presets are listed in Key style, so you can switch between them. To share your keys, open Settings › Keys in the launcher: Export makes a file, and Import adds someone else's." },
     { t: "In-game menu", p: "The in-game menu has the main menu's options too, key bindings included. Esc goes back in every menu, the mouse wheel and arrow keys move through lists, and hovering an option explains it on the bottom bar.", keys: [K("Esc")] },
     { t: "New hotkeys", p: "The defaults. All of them can be changed.", table: [
       [[K("I")], "Next idle harvester"], [[K("Shift", "I")], "Next idle factory"], [[K("V")], "Attack-move"],
@@ -1274,6 +1302,7 @@ const CH = [
     { t: "Friend Codes", p: "Add a friend once with their 13-character Friend Code. Both of you accept. After that you see when friends are online or hosting, and can join from the list. You can change your name on the Multiplayer screen.", media: pic("The Friends hub: Kane is hosting a game, Tanya is in a match, Yuri is online, and the rest of the friends are offline", "friends-hub-cnc.jpg", "4 / 3") },
     { t: "At the door", p: "In an open game, players who aren't your friends wait until you press Allow or Deny. Someone you turn away can ask once more after a minute; a second Deny keeps them out of that game." },
     { t: "The game room", p: "Each player presses Ready or Not Ready: a green star means ready, a red star not yet. Signal bars show every player's connection, and the + beside a name sends a friend request. When the host presses Start Game the room counts down from 5, and anyone pressing Not Ready stops it. Removing a player asks the host first.", media: vloop("Tanya waits in her room, two friends join, and the trash talk starts in the room chat", "site-room-chat-2", "4 / 3") },
+    { t: "Custom maps and modes in a room", p: "The host can pick a custom map or game mode. If you lack one, the room's chat says so and your Ready button becomes a download button. The files come from the host; then press Ready as usual. More in its own chapter: <a href='/manual/custom-maps-and-modes/#rooms'>custom maps and game modes</a>." },
     { t: "Observer", p: "Watch a match without playing. Pick Observer at the end of your Side list. A room takes one observer on top of the map's players, so a 2-player map fits two players and one observer. Observers see the whole map, get a card for every player in the sidebar, and can click a card to jump to that player's base.", media: vloop("An observer clicks the player cards one after another, and the view jumps to each player's base", "site-observer") },
     { t: "Rematch", p: "After a match, Continue takes everyone back into the same game room, ready to go again." },
     { t: "Rejoin", p: "If someone's game crashes or closes, the match pauses. They start Battle Lab again, the main menu offers Rejoin, and they get the match back. Everyone presses Ready and a 5-second countdown resumes the game. While you wait, you can type to each other.", media: vloop("Boris drops out: the match pauses, he rejoins, both press Ready and the countdown resumes the game", "manual-rejoin") },
@@ -1284,6 +1313,41 @@ const CH = [
     { t: "How it works", p: "ZeroTier is built into the game, and every packet is signed with the code. There is nothing to install and nothing to sign up for." },
     { t: "LAN", p: "LAN is still on the main menu and works as before." },
     { t: "Other ways to play online", p: "Looking for opponents you don't know, or playing Red Alert 2 itself? See how Room Codes, CnCNet and LAN compare: <a href='/play-yuris-revenge-online/'>ways to play online</a>." },
+  ] },
+  { id: "custom-maps-and-modes", h: "Custom maps and game modes in Yuri's Revenge", title: "Custom Maps and Modes", sum: "Add maps and game modes other players made, and share them in a game room.", lede: "From Battle Lab 0.4.0 you can add maps and game modes that other players made, play them in Skirmish, and share them with friends in a game room.", steps: [
+      ["Import it", "In the launcher, open Settings &gt; Maps or Settings &gt; Modes and click Import."],
+      ["Pick it", "In Skirmish, click Customize Battle. Your maps are under Custom Maps, your modes under Game Type."],
+      ["Play", "Click Start Game, or host a game room and share them with your friends."],
+    ], entries: [
+    // These ids were the anchors of the page this chapter replaced (/custom-maps-and-modes/#rooms): keep them.
+    { id: "maps", t: "Add a map", body: [
+      "<ol><li>In the launcher, open Settings &gt; Maps and click Import. Pick one or more map files (.yrm, .mpr or .map, up to 3 MB each), or a zip with up to 200 files in it.</li><li>In Skirmish, click Customize Battle, then Custom Maps. It shows only your own maps, each with its preview. Pick one and click Use Map.</li><li>Click Start Game. If the game was open while you imported, restart it first: it reads new maps only when it starts.</li></ol>",
+      { ...vloop("In the launcher: Settings, Maps, Import, two maps picked in the file box, and both are in the list", "site-custom-import"), cap: "Import takes several files at once. The message at the bottom says what was added." },
+      { ...vloop("In Skirmish: Customize Battle, Custom Maps, a snowy map picked by its preview, Use Map, Start Game, and the match on it", "site-custom-pick"), cap: "Customize Battle, Custom Maps, the map, Use Map, Start Game. The map is one of ours, White Pines." },
+      "<p>Random maps you keep with Save Map are in the same list.</p>"] },
+    { id: "modes", t: "Add a game mode", body: [
+      "<p>A game mode pack (.blmode) changes the rules of a match, on top of a standard game type such as Battle.</p>",
+      "<ol><li>In the launcher, open Settings &gt; Modes and click Import.</li><li>In Customize Battle the mode is under Game Type, as \"Custom:\" and its name.</li><li>Click Start Game.</li></ol>",
+      { ...vloop("The same start twice: Battle on the left, and on the right a custom mode whose armies start with heavy tanks", "site-custom-mode"), cap: "Left: Battle. Right: the same start with Big Guns, a small mode of ours. Its armies start with heavy tanks." },
+      "<p>Packs based on Battle or Free For All play in Skirmish. The launcher marks the others \"(rooms only)\": they play in game rooms. You can keep up to 32 modes.</p>"] },
+    { id: "rooms", t: "Play with friends", body: [
+      "<ol><li>The host picks the map and the mode in the game room as usual.</li><li>If you lack one, the room's chat says so and your Ready button becomes a download button. Nothing is downloaded before you press it.</li><li>Then press Ready as usual. The host can't start until everyone has everything.</li></ol>",
+      { ...vloop("Tanya joins a room on a map and a mode she lacks, presses Download both, then Ready, and the match starts", "site-custom-room"), cap: "Tanya has neither the map nor the mode. One press on Download both gets them from the host, then she presses Ready." },
+      "<div class=\"tbl\"><table><thead><tr><th>You don't have</th><th>The button says</th><th>What happens</th></tr></thead><tbody><tr><td>The map</td><td>Download map</td><td>You get the map.</td></tr><tr><td>The mode</td><td>Download game mode</td><td>You get the mode and can play it at once.</td></tr><tr><td>The map and the mode</td><td>Download both</td><td>You get the map, then the mode.</td></tr><tr><td>The terrain pack</td><td>Download pack</td><td>You get the pack. The button shows how far it is.</td></tr><tr><td>The pack and the map, the mode or both</td><td>Download all</td><td>You get the pack, then the rest.</td></tr></tbody></table></div>",
+      "<p>The files come from the host and must be exactly the host's.</p>",
+      "<p>More about game rooms: <a href=\"/manual/multiplayer/\">Multiplayer</a>.</p>"] },
+    { id: "terrain", t: "Maps that need a terrain pack", body: [
+      "<p>Some community maps are built with a fan-made terrain pack: extra ground, cliffs and roads the game doesn't have. You need your own copy of the pack. Battle Lab doesn't include or link to any.</p>",
+      "<ul><li>A pack is one or more .mix files. Import them in Settings &gt; Maps. If a pack has several files, pick them together.</li><li>If the pack is in a zip, unpack it first.</li><li>You can have several packs. Use First puts one at the top, and a map opens with the first pack that fits it.</li><li>There is nothing to turn on in the game. Only maps that need a pack use it.</li><li>In a room, the host's pack counts. A pack is often 70 MB or more. You can stop the download and continue it later.</li></ul>",
+      "<p>Share only what its maker allows. Maps, modes and packs belong to the people who made them.</p>"] },
+    { id: "files", t: "What Battle Lab checks, and your files", body: [
+      "<p>Battle Lab checks each map and mode when you import it and when you download it in a room. It refuses damaged files and problems it knows can crash the game, and says why. That is no promise that a file is safe, so take files from people you trust.</p>",
+      "<p>Two marks can follow a map's name:</p>",
+      "<ul><li><b>(rules changed)</b>: the map changes the game's rules, such as what units cost.</li><li><b>objects missing</b>: the map uses units, buildings or trees this game doesn't have. It plays without them.</li></ul>",
+      "<p>Settings &gt; Maps and Settings &gt; Modes in the launcher list what you have:</p>",
+      "<ul><li>Export saves a copy of a map or mode, to send to a friend.</li><li>Delete moves it to the Recycle Bin. On a drive without one, it is gone for good.</li><li>Import never replaces a map or mode you already have.</li><li>Repair and updates keep your maps and modes. An uninstall keeps them too, unless you choose to delete everything.</li></ul>"] },
+    { id: "makers", t: "For map and mode makers", body: [
+      "<ul><li>Maps: .yrm, .mpr or .map, up to 3 MB. Import copies the file unchanged.</li><li>Modes: a text file ending in .blmode. It needs a [Mode] part with Name= and Base= (Battle, ManBattle, FreeForAll or Unholy), then the rules you change.</li><li>Save a mode as UTF-8 without a byte order mark (BOM).</li><li>When Import refuses a file because of one line, the message names that line.</li></ul>"] },
   ] },
   { id: "accessibility", h: "Accessibility options for Yuri's Revenge", title: "Accessibility", sum: "Settings that make the game easier to see and control.", entries: [
     { t: "Colorblind-friendly colors", p: "Player colors chosen to stay distinct for colorblind players.", path: "Options › QoL Settings", media: pic("A red army against a green one, as a red-green colorblind player sees it (simulated from real game screenshots). With standard colors the red stripes and the green health bars turn the same khaki; with colorblind-friendly colors the health bars are blue and stay easy to read", "manual-colors-cvd.jpg", "960 / 1084") },
@@ -1397,7 +1461,7 @@ const combo = c => `<span class="combo">${c.k.map(k => `<kbd>${k}</kbd>`).join('
 const realMedia = m => m.kind === "loop"
   ? `<video muted loop playsinline preload="none" poster="${MEDIA}${m.src}-640.webp" aria-label="${m.what}"><source src="${MEDIA}${m.src}.webm" type="video/webm"><source src="${MEDIA}${m.src}.mp4" type="video/mp4"></video><button class="media-play" type="button" aria-label="Play: ${m.what}"></button>`
   : `<a class="media-zoom${m.src === "manual-crash.jpg" ? " zoom-top" : ""}" href="${MEDIA}${m.full || m.src}" aria-label="Open full size: ${m.what}"><picture><source type="image/webp" srcset="${MEDIA}${m.src.replace(/\.jpg$/, "")}-640.webp 1x, ${MEDIA}${m.src.replace(/\.jpg$/, "")}.webp 2x"><img src="${MEDIA}${m.src}" alt="${m.what}" loading="lazy" decoding="async"></picture></a>`;
-const media = m => m.src ? `<figure class="media" data-kind="${m.kind}"><div class="media-frame"><div class="media-screen real"${m.ar ? ` style="aspect-ratio: ${m.ar}"` : ""}>${realMedia(m)}</div></div><figcaption>${m.what}</figcaption></figure>` : `<figure class="media" data-kind="${m.kind}"><div class="media-frame"><div class="media-screen"><span class="media-icon"></span><span class="media-tag">${m.kind === "loop" ? "Loop placeholder · plays on hover" : "Screenshot placeholder"}</span><span class="media-what">${m.what}</span></div></div></figure>`;
+const media = m => m.src ? `<figure class="media" data-kind="${m.kind}"><div class="media-frame"><div class="media-screen real"${m.ar ? ` style="aspect-ratio: ${m.ar}"` : ""}>${realMedia(m)}</div></div><figcaption>${m.cap || m.what}</figcaption></figure>` : `<figure class="media" data-kind="${m.kind}"><div class="media-frame"><div class="media-screen"><span class="media-icon"></span><span class="media-tag">${m.kind === "loop" ? "Loop placeholder · plays on hover" : "Screenshot placeholder"}</span><span class="media-what">${m.what}</span></div></div></figure>`;
 
 function entryHtml(e) {
   let h = `<section class="entry" id="${e.id}"><h2><span class="num">${e.num}</span>${e.t}</h2>`;
@@ -1407,6 +1471,7 @@ function entryHtml(e) {
   if (e.path) h += `<p class="path">Find it in <b>${e.path}</b></p>`;
   if (e.by) h += `<p class="path">${e.by}</p>`;
   if (e.table) h += `<div class="tbl"><table><thead><tr><th>Key</th><th>What it does</th></tr></thead><tbody>${e.table.map(r => `<tr><td>${r[0].map(combo).join(" ")}</td><td>${r[1]}</td></tr>`).join("")}</tbody></table></div>`;
+  if (e.body) h += e.body.map(b => typeof b === "string" ? b : media(b)).join("");
   if (e.media) h += media(e.media);
   if (e.note) h += `<div class="callout"><b>${e.note.k}</b>${e.note.t}</div>`;
   return h + "</section>";

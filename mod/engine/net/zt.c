@@ -3147,9 +3147,26 @@ static void port2_tick(int heard)
 	else { DeleteFileA(g_port2File); g_port2Saved = now; }
 }
 
+/* libzt-qol.patch: a ZeroTier root server left a lookup (where is this player?) unanswered for `ms`, and the next one
+   is asked. Normal while the player we look for isn't online; logged a few times only. */
+extern void (*zts_bl_root_quiet)(int ms);
+extern int zts_bl_test_quiet_root;
+static void root_quiet(int ms)
+{
+	static volatile LONG told;
+	if (g_state != 2) return;   /* only while we call a host */
+	if (InterlockedIncrement(&told) <= 6)
+		LOG("zt: a ZeroTier root server didn't answer a lookup for %d ms, asking the next one", ms);
+}
+
 /* Start the node from `path` and wait until it is online. 0 = up. */
 static int node_up(const char* path)
 {
+	char qr[4];
+	zts_bl_root_quiet = &root_quiet;
+	/* tests (the game and the bridge): the first root asked for a player never answers; 2 = and it is asked on and on,
+	   as before libzt-qol.patch */
+	if (GetEnvironmentVariableA("YRQOL_TEST_ZT_QUIETROOT", qr, sizeof qr) > 0 && (qr[0] == '1' || qr[0] == '2')) zts_bl_test_quiet_root = qr[0] - '0';
 	zts_init_from_storage(path);
 	zts_init_set_port(g_cfg.port ? g_cfg.port : 9994);
 	zts_init_set_event_handler(&on_event);

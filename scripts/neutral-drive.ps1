@@ -42,7 +42,9 @@ function Invoke-FromNeutralDrive([string]$Script, [hashtable]$Bound) {
   try {
     Write-Host "==> building from ${letter}:\ (so this PC's folder names stay out of the binaries)" -ForegroundColor Cyan
     $args2 = if ($Bound) { $Bound } else { @{} }
-    & (Join-Path "${letter}:\scripts" (Split-Path $Script -Leaf)) @args2
+    # What it prints goes to the screen line by line: the caller calls us inside an `if (...)`, which would swallow it, the
+    # compiler's errors included. Write-Host, not Out-Host: a caller can still catch it (*>&1).
+    & (Join-Path "${letter}:\scripts" (Split-Path $Script -Leaf)) @args2 | ForEach-Object { Write-Host $_ }
   } finally {
     $env:BATTLELAB_NEUTRAL_DRIVE = $null
     $lock.ReleaseMutex(); $lock.Dispose()

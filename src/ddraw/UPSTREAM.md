@@ -11,4 +11,4 @@ this folder holds that commit with the patch applied, plus the project-file and 
 did not carry (`cnc-ddraw.vcxproj`, `cnc-ddraw.vcxproj.filters`, `exports.def`).
 
 Build: `scripts/build-cnc-ddraw.ps1` (Release|Win32, Visual Studio 2022 Build Tools).
-Picking up a fix from upstream: see docs/ENGINE-NOTES.md, "Display layer source".
+Picking up a fix from upstream: see docs/engine/display.md, "Display layer source".

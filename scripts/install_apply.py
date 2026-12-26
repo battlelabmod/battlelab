@@ -44,9 +44,11 @@ HOOK_DLLS = ','.join(a[3:] for a in DLL_ORDER.split())
 # writes the same line into the dev copy's Play.cmd.
 PLAY_WINE = 'set "WINEDLLOVERRIDES=ddraw,wsock32=n,b;%WINEDLLOVERRIDES%"'
 PRESETS_DIR = 'Keyboard Presets'   # KeyboardMenu.cpp PresetDir, launcher.c PresetDir
+MAPS_DIR = 'Custom Maps'     # maps the player added or downloaded, and saved random maps (launcher.c MapsDir, CustomMaps.cpp)
+MODES_DIR = 'Custom Modes'   # mode packs (*.blmode) the player added in the launcher's Modes page (launcher.c ModesDir)
 # Keyboard Presets: the player's own presets in Battle Lab; a source game folder with one of its own (another modded
 # copy) must not overwrite them on every repair or update.
-SKIP_DIRS = {'savesdir', 'rmcache', 'debug', 'screenshots', 'saved games', 'zerotier', PRESETS_DIR.lower()}
+SKIP_DIRS = {'savesdir', 'rmcache', 'debug', 'screenshots', 'saved games', 'zerotier', PRESETS_DIR.lower(), MAPS_DIR.lower(), MODES_DIR.lower()}
 SKIP_FILES = {'steam_autocloud.vdf'}
 # The player's own settings: never overwritten by the game's copy once Battle Lab has them (repair, reinstall,
 # update). ddraw.ini too: an original folder with its own cnc-ddraw would otherwise replace Battle Lab's display
@@ -441,8 +443,10 @@ def copy_game(game, dest, repair=False):
             src = os.path.join(root, n)
             out = os.path.join(dest, os.path.relpath(src, game))
             # The same for saved games next to gamemd.exe (SAVE0001.SAV, the campaign's ALL01UMD.SAV): both games name
-            # them alike, so the original's would replace what the player saved in Battle Lab.
-            if (n.lower() in PLAYER_FILES or n.lower().endswith('.sav')) and root == game and os.path.exists(out):
+            # them alike, so the original's would replace what the player saved in Battle Lab. Custom maps (*.yrm, the
+            # launcher's Maps page) and saved random maps (SAVE0001.SED) are the player's too: a source folder with one
+            # of the same name never replaces it.
+            if (n.lower() in PLAYER_FILES or player_file(n)) and root == game and os.path.exists(out):
                 continue
             if repair and same_file(src, out):
                 # gamemd.exe by its bytes: one an older Battle Lab re-branded (exe_brand.py, retired) comes back as
@@ -486,12 +490,22 @@ def move_into(src, out, replace=True):
 # top is moved, so a player's own folder or a saves backup there stays put.
 OLD_LAYOUT_MARKERS = {'gamemd.exe', 'play.cmd'} | {n.lower() for n in OLD_GAME_FILES}
 SETTINGS_NAMES = {'ra2md.ini', 'keyboardmd.ini'}
+GAME_SEEDS = {'randmap.sed', 'lastmap.sed'}   # installer.c MapName
+
+
+def player_file(n):
+    """A file next to gamemd.exe that is the player's by its name: a saved game (*.sav), a custom map (*.yrm) or a random
+    map saved with Save Map before 0.4.0 (SAVExxxx.SED), not the *.sed files the game writes as it works."""
+    n = n.lower()
+    return len(n) > 4 and n.endswith(('.sav', '.yrm', '.sed')) and n not in GAME_SEEDS
 
 
 def kept_name(n):
-    """What an uninstall keeps unless the player asks for everything to go (installer.c KeptName)."""
+    """What an uninstall keeps unless the player asks for everything to go (installer.c KeptName): saved games, screenshots,
+    settings, key presets, custom maps (the Custom Maps folder, *.yrm and saved random maps in the game folder, and the list of the downloaded ones) and
+    custom modes (the Custom Modes folder)."""
     n = n.lower()
-    return n in {'saved games', 'screenshots', PRESETS_DIR.lower()} | SETTINGS_NAMES or (len(n) > 4 and n.endswith('.sav'))
+    return n in {'saved games', 'screenshots', 'downloadedmaps.txt', PRESETS_DIR.lower(), MAPS_DIR.lower(), MODES_DIR.lower()} | SETTINGS_NAMES or player_file(n)
 
 
 def needs_move(top):
@@ -671,7 +685,7 @@ def install(a):
     # PLAY_WINE: under Wine (Linux players run Setup and Battle Lab.exe there) the game must load our ddraw.dll, which
     # places the hooks, and our wsock32.dll, not Wine's builtins; Wine reads WINEDLLOVERRIDES from the environment a
     # program starts with, and Windows ignores it. The player's own overrides come after ours, so theirs still win.
-    # Key presets (the game's Keyboard page, the launcher's KEYBOARD page) are .ini files in this folder: made here so
+    # Key presets (the game's Keyboard page, the launcher's KEYS page) are .ini files in this folder: made here so
     # the player can find it before saving the first one (setup.ps1 makes the dev copy's).
     os.makedirs(os.path.join(dest, PRESETS_DIR), exist_ok=True)
     with open(os.path.join(dest, 'Play.cmd'), 'w', encoding='ascii', newline='') as f:

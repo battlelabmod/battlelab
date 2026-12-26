@@ -3,7 +3,7 @@ the game's own frames joining the room, cut together at 1280x720.
 
     python -I scripts/make-rallypoint-loop.py SHOTS_DIR GAME_MP4 --out site/media [--name site-rallypoint-3]
 
-SHOTS_DIR holds (tests/README "Video loops", "Rally Point"):
+SHOTS_DIR holds (docs/testing/video-loops.md "Video loops", "Rally Point"):
   1-message.png  2-hover.png  3-leaving.png   Claude in Chrome zooms of the Discord tab, region 270,84-1370,703 of a
                                               1568x746 view (1456x819 saved): the /host message, the cursor on Join
                                               game, Discord's "Leaving Discord" box. Cropped to the card and to the box,
@@ -11,7 +11,7 @@ SHOTS_DIR holds (tests/README "Video loops", "Rally Point"):
   4-joinpage.jpg                              a 1568x746 screenshot of join.battlelab.games/<code>, cropped to the middle.
                                               Shoot it in the app's built-in browser pane, not the user's Chrome: the
                                               page opens battlelab:// on load and Chrome would start an installed
-                                              Battle Lab (tests/README "Video loops").
+                                              Battle Lab (docs/testing/video-loops.md "Video loops").
 GAME_MP4 is make-loop.py's --keep-size --max-still 1 cut of tests/twopc/rally-video.txt's site-rallypoint.raw
 (800x600): main menu -> hub -> "Join it?" until --a-end, then from --b-start (after "Looking for lobby...") the room.
 The Room Code in the shots is the throwaway netpeer TEST identity's (tools/bin/net-qol/zt-peer), never a player's.

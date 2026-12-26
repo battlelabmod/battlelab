@@ -8,7 +8,7 @@
   built by build-launcher.ps1) has the public half built in and refuses an update whose signature doesn't verify.
 
   With the key already there it is left alone and only the public file is written again from it. -Replace deletes
-  the key and makes a new one: every launcher already out then refuses every later update (ENGINE-NOTES "Launcher",
+  the key and makes a new one: every launcher already out then refuses every later update (docs/engine/installer-launcher.md "Launcher",
   "Release signing"), so only do it when the old key is lost or stolen.
 .PARAMETER Replace
   Delete an existing key of that name and create a new one.
@@ -20,7 +20,7 @@
   it again at every signing (CNG strong key protection, CngUIProtectionLevels.ForceHighProtection). A key's password
   can only be chosen when it is made, so the release key gets one only with -Replace -Protect, which product runs.
 .PARAMETER OldFingerprint
-  With -Replace of the release key: the fingerprint -Check / ENGINE-NOTES give for the key being deleted. Without
+  With -Replace of the release key: the fingerprint -Check / docs/engine/installer-launcher.md give for the key being deleted. Without
   it, or when it doesn't match, nothing is deleted. -Replace of the release key also needs a person at the PC.
 .PARAMETER Name
   A throwaway test key instead of the release key (any name but BattleLabRelease). It never writes

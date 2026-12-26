@@ -27,7 +27,7 @@ menu.LANG = ROOT / 'mod' / 'lang' / 'launcher'   # menu-lang's languages() reads
 
 PATTERNS = [
     re.compile(rf'\b(?:Tr|TRN)\(\s*{menu.WIDE}'),
-    re.compile(rf'\bTrF\((?:[^,;]+),(?:[^,;]+),\s*{menu.WIDE}'),
+    re.compile(rf'\bTrF(?:it)?\((?:[^,;]+),(?:[^,;]+),\s*{menu.WIDE}'),
     re.compile(rf'\bAdd\((?:L"\w+"|PROGRESS_CLASSW),\s*{menu.WIDE}'),
     re.compile(rf'\bPostLine\(L"STEP ({menu.BODY})"'),
 ]
@@ -82,15 +82,17 @@ def find(code: str) -> list[str]:
 
 def texts() -> list[str]:
     steps, reasons = install_step()
-    out = find(source('mod/launcher/lang.h', 'mod/launcher/skin.h', 'mod/launcher/launcher.c', 'mod/installer/installer.c')) + steps + reasons + news()
+    out = find(source('mod/launcher/lang.h', 'mod/launcher/skin.h', 'mod/launcher/skinbox.h', 'mod/launcher/launcher.c', 'mod/installer/installer.c')) + steps + reasons + news()
     return [t for t in dict.fromkeys(out) if re.search('[A-Za-z]{2}', re.sub('%[sd]', '', t))]
 
 
 def status_texts() -> list[str]:
-    """What the status bar can show: the launcher's hints and notes, and the steps of an install or uninstall."""
+    """What the status bar can show: the launcher's hints and notes (everything Import, Delete and the download
+    say too), and the steps of an install or uninstall."""
     launcher, setup = source('mod/launcher/launcher.c'), source('mod/installer/installer.c')
     places = [launcher.split('wchar_t* HintFor(')[1].split('\n}')[0], setup.split('case WM_APP_ASK:')[1].split('RedrawWindow')[0],
-              *re.findall(r'Note\((Tr\(.*)', launcher), *re.findall(r'PostLine\(L"STEP .*', setup)]
+              *re.findall(r'Note(?:No)?\((Tr\(.*)', launcher), *re.findall(r'\bTrF(?:it)?\((?:t, 200|dl, 120|out, size),.*', launcher), *re.findall(r'\bSay\(t, (Tr\(.*)', launcher),
+              *(launcher.split(f'{f}(')[1].split('\n}')[0] for f in ('const wchar_t* MapRefusal', 'const wchar_t* ModeRefusal', 'const wchar_t* ZipRefusal', 'import_result AddFile')), *re.findall(r'PostLine\(L"STEP .*', setup)]
     return list(dict.fromkeys(find('\n'.join(places)) + install_step()[0]))
 
 

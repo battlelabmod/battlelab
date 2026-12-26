@@ -72,7 +72,7 @@ if (-not (Test-Path $pubFile)) { throw "missing $pubFile (scripts/release-key.ps
 $pub = [byte[]]@([regex]::Matches((Get-Content -Raw $pubFile).Split('{')[1].Split('}')[0], '0x([0-9a-fA-F]{2})') | ForEach-Object { [Convert]::ToByte($_.Groups[1].Value, 16) })
 if ($pub.Length -ne 72 -or [BitConverter]::ToUInt32($pub, 0) -ne 0x31534345 -or [BitConverter]::ToUInt32($pub, 4) -ne 32) { throw "$pubFile doesn't hold a 72-byte ECDSA P-256 public blob" }
 if (-not [System.Security.Cryptography.CngKey]::Exists($KeyName, $Ksp, $UserKey)) {
-  throw "the release signing key '$KeyName' is not in this Windows user's key store, so this release can't be signed and no launcher would install it. Sign on the PC that has it (scripts/release-key.ps1 -Check); if it is lost, see docs/ENGINE-NOTES.md 'Launcher' (Release signing)."
+  throw "the release signing key '$KeyName' is not in this Windows user's key store, so this release can't be signed and no launcher would install it. Sign on the PC that has it (scripts/release-key.ps1 -Check); if it is lost, see docs/engine/installer-launcher.md 'Launcher' (Release signing)."
 }
 $k = [System.Security.Cryptography.CngKey]::Open($KeyName, $Ksp, $UserKey)
 try { $have = $k.Export([System.Security.Cryptography.CngKeyBlobFormat]::EccPublicBlob) } finally { $k.Dispose() }
@@ -87,7 +87,7 @@ if ($at -lt 0) { throw "tools/bin/launcher/Battle Lab.exe doesn't have the relea
 $k = [System.Security.Cryptography.CngKey]::Open($KeyName, $Ksp, $UserKey)
 try { $pol = $k.UIPolicy } finally { $k.Dispose() }
 if (-not ($pol -and ($pol.ProtectionLevel -band [System.Security.Cryptography.CngUIProtectionLevels]::ForceHighProtection))) {
-  throw "the release key '$KeyName' has no password, so it is not used: product makes a new one with scripts/release-key.ps1 -Replace -Protect (docs/ENGINE-NOTES.md 'Release signing')"
+  throw "the release key '$KeyName' has no password, so it is not used: product makes a new one with scripts/release-key.ps1 -Replace -Protect (docs/engine/installer-launcher.md 'Release signing')"
 }
 
 # Sign only the reviewed release commit (security review 2026-12-05): main, tagged

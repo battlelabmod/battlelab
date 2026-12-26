@@ -4,11 +4,11 @@
   share one look (mod/launcher/skin.h). Called by build-launcher.ps1 and build-installer.ps1.
   In it: the version (mod/VERSION), the GitHub and website addresses (tools/manifest.json "release": sourceUrl,
   websiteUrl; empty = that button is greyed and the update check says it isn't set up), the "What's new" lines (the
-  "### Highlights" bullets of CHANGELOG.md's top section, else the first line of each area) and which fonts are on disk to embed (Russo One, Barlow;
+  "### Highlights" bullets of CHANGELOG.md's top section, else the first short line of each area) and which fonts are on disk to embed (Russo One, Barlow;
   each checked against its pin in tools/manifest.json).
   Returns the resource script lines that embed them ('' when none is there: system fonts are used instead).
 #>
-param([Parameter(Mandatory)][string]$OutDir)
+param([Parameter(Mandatory)][string]$OutDir, [string]$Changelog = '')
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path $PSScriptRoot -Parent
 $version = (Get-Content -Raw (Join-Path $Root 'mod/VERSION')).Trim()
@@ -28,16 +28,20 @@ function CStr([string]$s) {
 }
 
 # "What's new": the bullets of the top section's "### Highlights" (hand-picked, only the biggest points; product,
-# 2026-11-30). A release without one falls back to the first bullet of each area.
+# 2026-11-30). A release without one falls back to the first bullet of each area that is
+# short enough for the home page: a ticket's long line at the top of an area is passed over, not cut or left out
+# of the page.
 $news = @(); $highlights = @()
 $inTop = $false; $want = $false; $inHigh = $false
-foreach ($line in Get-Content -Encoding utf8 (Join-Path $Root 'CHANGELOG.md')) {
+$NewsMax = 160   # letters: at most three lines of the page in any language
+if (-not $Changelog) { $Changelog = Join-Path $Root 'CHANGELOG.md' }
+foreach ($line in Get-Content -Encoding utf8 $Changelog) {
   if ($line -like '## *') { if ($inTop) { break }; $inTop = $true; continue }
   if (-not $inTop) { continue }
   if ($line -like '### *') { $inHigh = ($line.Trim() -eq '### Highlights'); $want = -not $inHigh; continue }
   if ($line -like '- *') {
     if ($inHigh) { $highlights += $line.Substring(2).Trim() }
-    elseif ($want) { $news += $line.Substring(2).Trim(); $want = $false }
+    elseif ($want -and $line.Substring(2).Trim().Length -le $NewsMax) { $news += $line.Substring(2).Trim(); $want = $false }
   }
 }
 if ($highlights.Count) { $news = $highlights }

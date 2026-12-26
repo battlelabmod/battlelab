@@ -10,7 +10,7 @@ The picture is scaled to --height (16:9 crops are yours to give with --crop, in 
 may have different frame rates: each picture stays as long as it did in the game, at the higher rate of the two.
 --beside-start S shifts the second take's start, when its order came a moment later or earlier.
 --vf FILTER is an ffmpeg filter chain used in place of --crop, for a frame made of two close-ups side by side
-(tests/README "Video loops": the sidebar next to the War Factory).
+(docs/testing/video-loops.md "Video loops": the sidebar next to the War Factory).
 ffmpeg: tools/manifest.json sources "ffmpeg" (localExe), or the YRQOL_FFMPEG environment variable.
 """
 import argparse, json, os, subprocess, sys

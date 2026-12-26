@@ -232,7 +232,7 @@ def game_text_fixes() -> list[tuple[int, str, str]]:
 SPEED_BOX = 43
 SPEED_LINE = re.compile(r'\{\s*(\d+),\s*(\d),\s*L"((?:[^"\\]|\\.)*)"\s*\}')
 SPEED_NAMES = ['TXT_SLOWEST', 'TXT_SLOWER', 'TXT_SLOW', 'TXT_MEDIUM', 'TXT_FAST', 'TXT_FASTER', 'TXT_FASTEST']
-# The other languages' game files (tests/README "Game languages"): csf number -> folder. Not there: only ours are measured.
+# The other languages' game files (docs/testing/running.md "Game languages"): csf number -> folder. Not there: only ours are measured.
 GAME_LANGS = {2: 'german', 3: 'french', 8: 'koreana', 9: 'tchinese'}
 LANG_GAMES = pathlib.Path('C:/BattleLab-lang')
 

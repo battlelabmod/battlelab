@@ -22,7 +22,13 @@ function Get-GameLanguageFolder([string]$Code, [string]$Games = 'C:\BattleLab-la
 
 function Restore-GameLanguage {
   if (-not (Test-Path $GameLangStore)) { return }
-  foreach ($f in Get-ChildItem $GameLangStore -File) { Move-Item $f.FullName (Join-Path $GameLangDir $f.Name) -Force }
+  foreach ($f in Get-ChildItem $GameLangStore -File) {
+    # A game that was only just stopped can hold its language files a moment longer ("file already exists").
+    for ($try = 1; ; $try++) {
+      try { Move-Item $f.FullName (Join-Path $GameLangDir $f.Name) -Force -ErrorAction Stop; break }
+      catch { if ($try -ge 20) { throw }; Start-Sleep -Milliseconds 250 }
+    }
+  }
   Remove-Item $GameLangStore -Force
   Write-Host '==> the game is back in English'
 }

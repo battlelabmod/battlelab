@@ -236,3 +236,226 @@ index c600bbc..244183a 100644
      /** Get the primary port */
      unsigned short getPrimaryPort() const;
  
+diff --git a/ext/ZeroTierOne/node/Constants.hpp b/ext/ZeroTierOne/node/Constants.hpp
+index 54995c2..a3054e9 100644
+--- a/ext/ZeroTierOne/node/Constants.hpp
++++ b/ext/ZeroTierOne/node/Constants.hpp
+@@ -257,6 +257,11 @@
+  */
+ #define ZT_WHOIS_RETRY_DELAY 500
+ 
++/**
++ * Battle Lab (mod/engine/libzt-qol.patch): a root that leaves a lookup unanswered this long is passed over
++ */
++#define ZT_BL_ROOT_QUIET 1000
++
+ /**
+  * Transmit queue entry timeout
+  */
+diff --git a/ext/ZeroTierOne/node/Peer.cpp b/ext/ZeroTierOne/node/Peer.cpp
+index 2040a3b..d9f3899 100644
+--- a/ext/ZeroTierOne/node/Peer.cpp
++++ b/ext/ZeroTierOne/node/Peer.cpp
+@@ -88,6 +88,7 @@ void Peer::received(
+ 	const int64_t now = RR->node->now();
+ 
+ 	_lastReceive = now;
++	_blAskedAt = 0; // Battle Lab
+ 	switch (verb) {
+ 		case Packet::VERB_FRAME:
+ 		case Packet::VERB_EXT_FRAME:
+diff --git a/ext/ZeroTierOne/node/Peer.hpp b/ext/ZeroTierOne/node/Peer.hpp
+index e29975b..170d0f1 100644
+--- a/ext/ZeroTierOne/node/Peer.hpp
++++ b/ext/ZeroTierOne/node/Peer.hpp
+@@ -14,6 +14,7 @@
+ #ifndef ZT_PEER_HPP
+ #define ZT_PEER_HPP
+ 
++#include <atomic>
+ #include <vector>
+ #include <list>
+ 
+@@ -38,6 +39,8 @@
+ 
+ #define ZT_PEER_MAX_SERIALIZED_STATE_SIZE (sizeof(Peer) + 32 + (sizeof(Path) * 2))
+ 
++extern "C" int zts_bl_test_quiet_root; // Battle Lab, tests only: see Switch.cpp
++
+ namespace ZeroTier {
+ 
+ /**
+@@ -298,6 +301,14 @@ public:
+ 	 */
+ 	inline int64_t lastReceive() const { return _lastReceive; }
+ 
++	/**
++	 * Battle Lab (mod/engine/libzt-qol.patch): a root we sent a lookup (WHOIS) and heard nothing from since.
++	 */
++	inline void blAsked(const int64_t now) { blLastAsked = now; int64_t none = 0; _blAskedAt.compare_exchange_strong(none,now); }
++	std::atomic<int64_t> blLastAsked { 0 };
++	inline int64_t blAskedAt() const { return _blAskedAt.load(); }
++	inline bool blQuiet(const int64_t now) const { const int64_t a = _blAskedAt.load(); return (a != 0)&&((now - a) >= ZT_BL_ROOT_QUIET)&&(zts_bl_test_quiet_root != 2); }
++
+ 	/**
+ 	 * @return True if we've heard from this peer in less than ZT_PEER_ACTIVITY_TIMEOUT
+ 	 */
+@@ -636,6 +647,7 @@ private:
+ 	const RuntimeEnvironment *RR;
+ 
+ 	int64_t _lastReceive; // direct or indirect
++	std::atomic<int64_t> _blAskedAt { 0 }; // Battle Lab: oldest lookup this root has not answered, 0 = none
+ 	int64_t _lastNontrivialReceive; // frames, things like netconf, etc.
+ 	int64_t _lastTriedMemorizedPath;
+ 	int64_t _lastDirectPathPushSent;
+diff --git a/ext/ZeroTierOne/node/Switch.cpp b/ext/ZeroTierOne/node/Switch.cpp
+index 5ea1653..6330375 100644
+--- a/ext/ZeroTierOne/node/Switch.cpp
++++ b/ext/ZeroTierOne/node/Switch.cpp
+@@ -946,6 +946,11 @@ void Switch::send(void *tPtr,Packet &packet,bool encrypt,int32_t flowId)
+ 	}
+ }
+ 
++// Battle Lab (mod/engine/libzt-qol.patch): told when a root left a lookup unanswered (ms) and another is asked; tests:
++// the first root asked gets nothing from us any more, so it never answers (2 = and nothing is passed over, as ZeroTier
++// does it by itself)
++extern "C" { void (*zts_bl_root_quiet)(int ms) = 0; int zts_bl_test_quiet_root = 0; }
++
+ void Switch::requestWhois(void *tPtr,const int64_t now,const Address &addr)
+ {
+ 	if (addr == RR->identity.address()) {
+@@ -962,8 +967,24 @@ void Switch::requestWhois(void *tPtr,const int64_t now,const Address &addr)
+ 		}
+ 	}
+ 
+-	const SharedPtr<Peer> upstream(RR->topology->getUpstreamPeer());
++	// Battle Lab: a lookup for someone we don't know yet goes on to another root when one doesn't answer. (ZeroTier also
++	// asks about its own roots every few seconds, which they need not answer: as before.)
++	const bool unknown = !RR->topology->getPeerNoCache(addr);
++	const SharedPtr<Peer> upstream(unknown ? RR->topology->blLookupPeer() : RR->topology->getUpstreamPeer());
+ 	if (upstream) {
++		if ((unknown)&&(upstream->lastReceive())) { // Battle Lab (lastReceive: not while we come online)
++			const int64_t before = _blLookupRoot.exchange((int64_t)upstream->address().toInt());
++			if ((before)&&(before != (int64_t)upstream->address().toInt())) {
++				const SharedPtr<Peer> was(RR->topology->getPeerNoCache(Address((uint64_t)before)));
++				if ((was)&&(was->blQuiet(now))&&(zts_bl_root_quiet)) {
++					zts_bl_root_quiet((int)(now - was->blAskedAt()));
++				}
++			}
++			if ((zts_bl_test_quiet_root)&&(!_blTestRoot)) {
++				_blTestRoot = (int64_t)upstream->address().toInt();
++			}
++			upstream->blAsked(now);
++		}
+ 		int32_t flowId = ZT_QOS_NO_FLOW;
+ 		Packet outp(upstream->address(),RR->identity.address(),Packet::VERB_WHOIS);
+ 		addr.appendTo(outp);
+@@ -1129,6 +1150,18 @@ bool Switch::_trySend(void *tPtr,Packet &packet,bool encrypt,int32_t flowId)
+ 
+ void Switch::_sendViaSpecificPath(void *tPtr,SharedPtr<Peer> peer,SharedPtr<Path> viaPath,uint16_t userSpecifiedMtu, int64_t now,Packet &packet,bool encrypt,int32_t flowId)
+ {
++	if (_blTestRoot) { // Battle Lab, tests only: nothing reaches that root, nor anyone through it
++		const SharedPtr<Peer> root(RR->topology->getPeerNoCache(Address((uint64_t)_blTestRoot.load())));
++		if (root) {
++			const std::vector< SharedPtr<Path> > rp(root->paths(now));
++			for(std::vector< SharedPtr<Path> >::const_iterator p(rp.begin());p!=rp.end();++p) {
++				if (*p == viaPath) {
++					return;
++				}
++			}
++		}
++	}
++
+ 	unsigned int mtu = ZT_DEFAULT_PHYSMTU;
+ 	uint64_t trustedPathId = 0;
+ 	RR->topology->getOutboundPathInfo(viaPath->address(),mtu,trustedPathId);
+diff --git a/ext/ZeroTierOne/node/Switch.hpp b/ext/ZeroTierOne/node/Switch.hpp
+index 83ba306..6556116 100644
+--- a/ext/ZeroTierOne/node/Switch.hpp
++++ b/ext/ZeroTierOne/node/Switch.hpp
+@@ -14,6 +14,7 @@
+ #ifndef ZT_N_SWITCH_HPP
+ #define ZT_N_SWITCH_HPP
+ 
++#include <atomic>
+ #include <map>
+ #include <set>
+ #include <vector>
+@@ -217,6 +218,8 @@ private:
+ 	// Time we last sent a WHOIS request for each address
+ 	Hashtable< Address,int64_t > _lastSentWhoisRequest;
+ 	Mutex _lastSentWhoisRequest_m;
++	std::atomic<int64_t> _blLookupRoot { 0 }; // Battle Lab: the root the last lookup went to
++	std::atomic<int64_t> _blTestRoot { 0 }; // Battle Lab, tests only
+ 
+ 	// Packets waiting for WHOIS replies or other decode info or missing fragments
+ 	struct RXQueueEntry
+diff --git a/ext/ZeroTierOne/node/Topology.cpp b/ext/ZeroTierOne/node/Topology.cpp
+index c2e5bb4..072c636 100644
+--- a/ext/ZeroTierOne/node/Topology.cpp
++++ b/ext/ZeroTierOne/node/Topology.cpp
+@@ -132,6 +132,7 @@ SharedPtr<Peer> Topology::getUpstreamPeer()
+ 	const int64_t now = RR->node->now();
+ 	unsigned int bestq = ~((unsigned int)0);
+ 	const SharedPtr<Peer> *best = (const SharedPtr<Peer> *)0;
++	bool bestQuiet = false;
+ 
+ 	Mutex::Lock _l2(_peers_m);
+ 	Mutex::Lock _l1(_upstreams_m);
+@@ -140,8 +141,10 @@ SharedPtr<Peer> Topology::getUpstreamPeer()
+ 		const SharedPtr<Peer> *p = _peers.get(*a);
+ 		if (p) {
+ 			const unsigned int q = (*p)->relayQuality(now);
+-			if (q <= bestq) {
++			const bool quiet = (*p)->blQuiet(now); // Battle Lab: a root that answers goes before one that doesn't
++			if ((!best)||(quiet < bestQuiet)||((quiet == bestQuiet)&&(q <= bestq))) {
+ 				bestq = q;
++				bestQuiet = quiet;
+ 				best = p;
+ 			}
+ 		}
+@@ -153,6 +156,27 @@ SharedPtr<Peer> Topology::getUpstreamPeer()
+ 	return *best;
+ }
+ 
++SharedPtr<Peer> Topology::blLookupPeer()
++{
++	const int64_t now = RR->node->now();
++	const SharedPtr<Peer> up(getUpstreamPeer());
++	if ((!up)||(!up->blQuiet(now))) {
++		return up;
++	}
++
++	// Every root is quiet (it may just not know the player we look for): the one asked longest ago is next
++	SharedPtr<Peer> next(up);
++	Mutex::Lock _l2(_peers_m);
++	Mutex::Lock _l1(_upstreams_m);
++	for(std::vector<Address>::const_iterator a(_upstreamAddresses.begin());a!=_upstreamAddresses.end();++a) {
++		const SharedPtr<Peer> *const p = _peers.get(*a);
++		if ((p)&&((*p)->blLastAsked < next->blLastAsked)) {
++			next = *p;
++		}
++	}
++	return next;
++}
++
+ bool Topology::isUpstream(const Identity &id) const
+ {
+ 	Mutex::Lock _l(_upstreams_m);
+diff --git a/ext/ZeroTierOne/node/Topology.hpp b/ext/ZeroTierOne/node/Topology.hpp
+index 248b117..74df620 100644
+--- a/ext/ZeroTierOne/node/Topology.hpp
++++ b/ext/ZeroTierOne/node/Topology.hpp
+@@ -119,6 +119,12 @@ public:
+ 	 */
+ 	SharedPtr<Peer> getUpstreamPeer();
+ 
++	/**
++	 * Battle Lab (mod/engine/libzt-qol.patch): the root to send a lookup to. As getUpstreamPeer(), but when every root
++	 * left one unanswered they take turns. getUpstreamPeer() itself passes a quiet root over only for one that isn't.
++	 */
++	SharedPtr<Peer> blLookupPeer();
++
+ 	/**
+ 	 * @param id Identity to check
+ 	 * @return True if this is a root server or a network preferred relay from one of our networks

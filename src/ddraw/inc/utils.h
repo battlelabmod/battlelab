@@ -24,6 +24,7 @@ BOOL util_unadjust_window_rect(LPRECT prc, DWORD dwStyle, BOOL fMenu, DWORD dwEx
 void util_set_window_rect(int x, int y, int width, int height, UINT flags);
 BOOL CALLBACK util_enum_child_proc(HWND hwnd, LPARAM lParam);
 void util_fix_childs_now();
+HWND util_child_at(HWND parent, POINT pt, UINT flags);
 BOOL util_forward_child_input(UINT msg, WPARAM wparam, int x, int y);
 BOOL util_menu_wheel(WPARAM wparam);
 BOOL util_remap_get_proc(HWND hwnd, LONG* proc);

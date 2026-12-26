@@ -11,7 +11,7 @@
       robnadin/cnc-ddraw-ra2, MIT), and re-set YR's sliders once laid out so their thumbs aren't drawn
       at their DPI-scaled creation width;
     - WM_APP+151: write the game's frame buffer to Screenshots\yrqol-capture.bmp (yrbot screenshots);
-    - WM_APP+153/154: record the frame buffer to Screenshots\yrqol-rec.raw (website video loops, tests/README);
+    - WM_APP+153/154: record the frame buffer to Screenshots\yrqol-rec.raw (website video loops, docs/testing/video-loops.md);
     - the hook placer (src/hookplace.c) that replaced Syringe.
   Since 2026-12-11 the source is tracked in src/ddraw and edited there directly (where it came from:
   src/ddraw/UPSTREAM.md). There is no patch file and no clone any more.

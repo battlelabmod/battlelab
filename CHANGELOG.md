@@ -2,6 +2,137 @@
 
 What changed in each Battle Lab release, for players. Online play needs everyone on the same version.
 
+## 0.4.0 (2026-12-25)
+
+### Highlights
+- Custom maps: import maps other players made, and find them with the new Custom Maps button.
+- Custom game modes: import modes other players made, for Skirmish and game rooms.
+- Game rooms: a friend who lacks the map, the mode or the terrain pack gets it from the host with one button.
+- Terrain packs: maps made with a fan-made terrain pack work with your own copy of the pack.
+- Sidebar: a unit on hold no longer stops the rest of its queue.
+
+### Added
+- Custom maps: in the launcher, Settings > Maps imports a map file someone made (.yrm, .mpr or .map, up to 3 MB; it starts in Downloads). The file is checked first and copied unchanged into the Custom Maps folder in the game folder, so it shows in the game's map list and works in a room when every player has imported the same file. Maps that change game rules are marked "rules changed". If you copied a map in by hand under a file name that game rooms can't send, importing it gives it a name that works; the old copy goes to the Recycle Bin. An uninstall keeps your custom maps, like your saves.
+- Custom maps in game rooms: when the host picks a custom map you don't have, the room's chat names it and the Ready button becomes Download map. The map comes from the host, is checked the way Import checks it (and must be exactly the host's file) and is kept in the Custom Maps folder (leave the room before it is done and nothing is kept); then you press Ready as usual. The host can't start until everyone has the map. Maps over 3 MB can't be used. It works from any game folder, whatever letters its path has. There is no setting for it: you decide in the room whether to press Download map; Back leaves as always.
+- Custom maps: the launcher's Settings > Maps lists the maps you downloaded in game rooms under "Downloaded maps", apart from the maps you imported. Pick that line and press Delete to move all of those to the Recycle Bin (a host can send them again), never a map you put there yourself under the same name. A map that changes game rules now shows "(rules changed)" after its name in the game's own map list too, so everyone sees it before the match.
+- Custom maps and modes: the launcher's Maps and Modes pages say how many you have ("Your maps (152)", "Downloaded maps (3)") and list them by name.
+- Custom maps and modes: the launcher's Maps and Modes pages have a list that scrolls. Pick a map or a mode and press Export to save a copy under its own name, to send to a friend, or Delete to move it to the Recycle Bin, imported maps included. Maps that share a name show their file name too.
+- Custom maps have a folder of their own, Custom Maps, inside the game folder: imported and downloaded maps go there, and random maps you save with Save Map too. Maps and saved random maps that already sit in the game folder still work; if both folders have a file of the same name, the one in the game folder is used. Repair, update and uninstall keep the folder.
+- Map selection (Customize Battle): a Custom Maps button under Random Map shows only your own maps: custom maps and the random maps you saved, each with its preview. Pick one and press Use Map. All Maps brings the full list back. When the button is grey, the line at the bottom says why: no custom maps yet, or none for this game type. It works in Skirmish and when you host a game room; with no maps of your own the button is off.
+- Chinese: the message you get when you lack the host's map is now in Traditional Chinese, like the rest of the game.
+- Custom modes: in the launcher, Settings > Modes imports a checked game mode pack, and the game lists it in Skirmish (Customize Battle, Game Type) with its own rules, as "Custom:" and the mode's name. Packs based on Battle or Free For All show there; the launcher marks the others "(rooms only)", because they play in game rooms. A pack that asks for a kind of map nobody has gets the standard maps. An uninstall keeps your custom modes, like your saves.
+- Custom modes in game rooms: when the host picks a custom mode you don't have, the room's chat says so and the Ready button becomes Download game mode. The mode comes from the host, is checked the way Import checks it (and must be exactly the host's file), is kept with your custom modes and can be played at once, no restart needed. If the map is missing too, you get the map first. The host can't start until everyone has the mode. There is no setting for it: you decide in the room whether to press Download game mode; Back leaves as always.
+- Custom maps and modes in game rooms: when you have neither the host's map nor its game mode, one press on Download both gets the map and then the mode. The room's chat names both before you press. The host's chat says who is missing the map or mode, and that they can get it with the Download button.
+- Map selection: custom maps are listed by the name you see, not by file name, and saved random maps come after them by name.
+- Map selection: "rules changed" and "objects missing" are always in view after a custom map's name; a long name is shortened instead. A map with both says "rules, objects".
+- Map selection: saved random maps with the same name show when they were saved in your own Windows date format, and a long name is shortened so the date is always in view.
+- Sidebar: a unit on hold no longer stops the rest of its queue. The next type in the queue is built meanwhile, and the held unit keeps its progress. Left-click it and it goes on, right after the unit being built; right-click cancels it with the usual refund. You can hold several types at once. A right-click that lands just as a unit is finished holds the next one of its type; before, it did nothing.
+- Arrow keys: holding one now scrolls the map at a steady speed, half that of the screen edge. The speed follows Options > Scroll Rate and is the same at every game speed. Shift is still faster, Ctrl still jumps to the edge of the map, and two keys scroll diagonally.
+- Double-click select: you can deploy with the mouse again. Select a G.I., Desolator, IFV or MCV, wait half a second, and the deploy cursor is back: one click deploys it. A quick double-click still selects all units of that type, and then one click on any of them deploys the whole group, as the Deploy key does. The next click stands the group up again. In a group you select with a box or a group key, a click on a G.I. or another unit that can deploy does the same for all of those in the group, standing or walking. Tanks, dogs and the others stay as they are, and a click on one of them selects just that one.
+- Keyboard page: when the key you press already belongs to another command, the question now has a Swap keys button that trades the two commands' keys. Before, the other command was left without a key.
+- Custom maps and modes: when Import refuses a file because of one line, the message says which line it is and how it starts, so a map or mode pack maker can find it. A mode pack with no [Mode] part is told it needs one, with its Name= and Base= lines. A mode pack saved with a byte order mark (BOM) is told to be saved as UTF-8 without one.
+- Custom maps and modes: Import in the launcher takes several files at once, and zips of them. Pick maps, mode packs and zip files together, on the Maps or the Modes page: each file goes to the right folder, and a list names every file that was not added and why. A zip can hold up to 200 files; folders and the helper files a Mac adds don't count. A readme or a picture in a zip isn't counted as "Not added". A zip over the limit, a .rar and a .7z get the advice to unpack them and import the files.
+- Custom maps: maps made with a fan-made terrain pack, such as the Terrain Expansion, work when you have your own copy of the pack (Battle Lab doesn't include any). Import its .mix files in the launcher under Settings > Maps; if a pack has several files, pick them together, and if it is in a zip, unpack it first. You can have several packs: the page lists them, Use First puts one on top, and Delete takes one away. A map opens with the first of your packs that fits it. Only the terrain in a pack is used, and only maps that need it, so your other matches stay as they are.
+- Terrain packs in game rooms: the host's pack counts, and every player needs the same one. When someone doesn't have it, the room's chat says who and which pack. They press Download pack to get it from the host (a pack is often 70 MB or more): the button shows how far it is and stops it, and a download that was cut off goes on where it stopped. The pack is checked before the game uses it, and no restart is needed. Several players can download at once and share the host's upload evenly, and chat, settings and Ready still get through in good time. When the map or the game mode is missing too, one press on Download all gets everything: the pack, then the map, then the mode. The room's chat names each of them before you press.
+- Terrain packs and saved games: a save remembers its pack, and quick load says which one is missing.
+- Custom maps and modes: when a map uses units, buildings or trees this game doesn't have, Import says so, the map lists show "objects missing" after its name, and a game room's chat says so after a download. The map still plays, without them. Import also says when a mode pack was made for another mod's units.
+
+### Fixed
+- Launcher: the Keyboard button on the Settings page is now called Keys (TASTEN in German, TOUCHES in French), so its name fits the button.
+- Launcher and setup: their message boxes, such as the one that lists what Import added, now have Battle Lab's own look instead of plain Windows ones.
+- Sidebar: clicking a unit's picture several times quickly trains that many. A click that landed just as one was finished was lost.
+- Menus: QoL Settings on Options, Add Friend and Remove Friend on the Multiplayer screen, and Custom Maps on Customize Battle now slide in and out with the game's own buttons, instead of just appearing.
+- Menus: leaving Customize Battle (Use Map or Back) no longer flashes the Custom Maps button just before the screen closes.
+- Menus: a button you click shows it is pressed, lit for a split second before the screen changes, as on the PCs the game was made for. Esc and Enter light the button they press too.
+- Multiplayer, LAN and Skirmish: your name is edited only after you click its box, and a click anywhere else or Enter ends it. Before, every key went into it.
+- Multiplayer: the Join with Room Code and Add Friend pop-ups, and Save Preset on the Keyboard page, have a frame and a shadow, and a click beside one closes it.
+- Multiplayer: the Offline row of the friends list shows + when folded and - when open, and the names stand in a little, as on the Keyboard page.
+- Multiplayer: more room between your name and your Friend Code.
+- The start screen after the logo movies stays about 2.5 seconds before the main menu. A key or a click goes on at once.
+- Multiplayer: pasting a code works when another program was using the clipboard at that moment.
+- Menus: the slider knobs have their whole red frame again. With Windows display scaling above 100%, and in game rooms at every scale, the bottom edge was cut off.
+- Menus: a drop-down's arrow button lights up and points up while its list is open. In the original game it stayed dark and pointed down.
+- Tesla Coil: while Tesla Troopers charge it, its range ring shows the charged range (8 cells instead of 7), and goes back when the charging stops.
+- Custom maps: Import and Download map now take maps made for other clients that they refused before because of a long briefing text, their player numbers or a placeholder picture. The game never uses those lines.
+- Custom maps: a map that names only another client's game modes now shows in the map list, under Battle and the other standard game types. Before, it was imported but could not be picked.
+- Custom maps: a map without a digest keeps its own name in the map list instead of showing as "No Name".
+- Custom maps: a map with no name of its own shows its file name in the game's map list, as in the launcher, instead of "No Name".
+- Custom maps: a map without a digest now works in game rooms. Before, Download map failed, and even players who all had the file couldn't play it together.
+- Custom maps: the game no longer crashes on maps that send units to a start position nobody plays, or whose rules have a short armor list, a list ending in a comma or a lamp with no range.
+- Custom maps: the game no longer crashes while loading a map with a unit set to follow another one that isn't created, for example because this game doesn't have it.
+- Custom maps and modes: the game no longer crashes when a map or mode adds an aircraft that has no picture. The aircraft isn't drawn.
+- Custom maps and modes: the game no longer crashes at the start when the rules leave the computer players nothing to build a base with.
+- Custom maps: Import and Download map refuse a map with a line of buildings, units or base buildings that has values missing, and say why. The game crashed while loading such a map.
+- Custom maps: Import and Download map refuse a map that needs terrain you don't have, such as one made with the fan-made Terrain Expansion, and say so. Import and the Maps page tell you whether the Terrain Expansion would help or the map needs another mod's terrain. The game crashed while loading such a map.
+- Custom maps: Import and Download map refuse a map with a soldier placed on a spot that doesn't exist in the game, and Import says why. Such a map could crash the game while it loads.
+- Custom maps: a map copied into the folder by hand is now checked like an imported one. One the game can't play (damaged, a single-player mission, too few start positions) stays out of the map lists, and the launcher's Settings > Maps says why.
+- Custom maps and modes in game rooms: pressing Download just as the host picks something else no longer downloads the new pick or makes you ready. The button shows the new offer first.
+- Launcher: the line at the bottom shows what a button did, such as Import or Delete, while the mouse is still on that button. Before, the button's hint covered it. When something wasn't done, the reason stays until you press the next button.
+- Launcher: importing or deleting a map or mode while the game is running now tells you to restart the game. It reads both only when it starts.
+- Launcher: after you import a mode, the message gives the mode's own name, as the Modes page and the game show it, not the file's name.
+- Launcher: importing a very large pack of maps is faster, and the status bar shows how many files are done. Before, the window could stop answering for several seconds.
+- Random maps in a game room: Use Map or Back pressed while the new map is still being made now works as soon as the map is done. Before, the press was lost and you had to press again.
+- Map selection (Customize Battle): Use Map or Back pressed while a saved random map's preview is still being made now works as soon as the preview is there. Before, the press was lost, which happened mostly on slower PCs.
+- Health bars on damaged units: a damaged enemy Spy disguised as one of your soldiers shows a bar like your own soldiers do. Without one it stood out.
+- Transports: soldiers who get out of a destroyed vehicle (IFV, Flak Track, hovercraft and all others) stay near the wreck and fire at enemies in range. Before, they walked back to where they had boarded.
+- Tank Bunker: a tank inside does as much extra damage as in the original game again (30% more, not 20%).
+- Mastermind: when it controls too many units, it shakes as in the original game again: lightly with 4 to 6 units, harder with more. Before, it was the other way round.
+- Spy Satellite: an area no longer goes black under a working satellite after an enemy's Gap Generator was destroyed or lost power.
+- Spy Satellite: with two of them, a Chrono Legionnaire erasing one no longer switches off the other.
+- Psychic Sensors and Psychic Towers: losing one no longer makes your ships miss submarines around that spot.
+- Online and LAN: after rejoining a match, an area under an enemy's Gap Generator stays hidden.
+- Gap Generators: the black no longer comes down over an area you can see just after an enemy's generator was destroyed or lost power. An area that was already black still stays black until you look at it again, as in the original game.
+- Online: joining a friend's room for the first time no longer fails now and then because one of the servers that help players find each other doesn't answer; the game asks the next one after a second.
+- Custom maps in game rooms: after downloading the host's map, the room's chat now says when that map changes the game's rules.
+- Custom maps in game rooms: when you already have a different map file with the host's file name, the room's chat now says how to make room for the host's map, and Download map stays off instead of failing after the download. When the host can't send its map (a file name that can't go to other PCs, or a file it can't read), you are told so instead of "try again", and the host's chat says which and what to do.
+- Custom maps in game rooms: after a downloaded map fails its check, Download map stays off until the host picks another map. Before, every press downloaded the same map again for nothing.
+- Custom maps and modes: when a map or mode can't be saved, in a game room or by Import, the message now names the folder (Custom Maps or Custom Modes) and says to check whether the disk is full.
+- Custom maps in game rooms: when the host's map needs the Terrain Expansion and you don't have it, the room's chat now also says you can import your own copy in the launcher, restart the game and join again.
+- Custom maps and modes in game rooms: a download no longer stops now and then for no reason, which meant pressing the button again.
+- Cooperative rooms: the Easy / Normal / Hard slider can be moved. Before, dragging or clicking it did nothing.
+- Uninstall with your files kept, Repair and Update: random maps you saved with Save Map in 0.3.1 or earlier are no longer deleted or replaced.
+- Custom maps and modes in game rooms: on a bad connection, the host's chat no longer says the sending stopped when the player did get the whole file.
+- Custom maps in game rooms: Download map now takes only the exact file the host picked, and only from the host's PC. Before, another PC on the same network could slip in a different map.
+- Custom maps in game rooms: an older copy of the host's map with the same file name and size no longer counts as the host's map. Before, the match could start with different rules on each PC and go out of sync; now the room's chat says your file isn't the host's, and the match can't start with it.
+- Custom maps in game rooms: when you import or copy the host's map while the game is running, the room now uses it straight away. Before, it was called your own map file and you had to restart the game.
+- Custom maps in game rooms: when you press Ready right after downloading a map, you stay ready. Before, Ready could be taken back by itself a moment later.
+- Custom modes: rejoining a match on a custom mode after restarting the game now plays that same mode, even when your custom modes are numbered differently from the other players'. If you no longer have the mode, the game says so and asks you to import it, instead of loading the match with another mode's rules.
+- Game rooms: a host with a modified game can no longer crash your game with computer player settings that don't exist; you get a message and leave the room instead.
+- Custom modes: the launcher's Settings > Modes lists downloaded modes apart, and Delete removes the mode you pick. At 32 modes it says the game takes no more.
+- Custom modes: after Delete, the launcher says the mode is in the Recycle Bin only when it really is there; otherwise it says it is gone for good.
+- Custom modes: the launcher's Import no longer says "Added" for a mode pack you already have (it names the one you have) or for a 33rd pack (it asks you to delete one first). Before, the game then silently dropped one of them.
+- Launcher: importing a map you had downloaded in a game room now makes it your own, so Delete on the Maps page keeps it.
+- Custom maps: friends who import the same map file now always match in a game room, whatever each one called the file. The launcher lists a map by its own title and says so when you already have it.
+- Launcher: Settings > Maps and Settings > Modes no longer close the launcher when you have many maps or modes (about 45 maps was enough); the list shows the names that fit and "...".
+- Launcher: Settings > Maps no longer closes the launcher when a map file in the game folder has a very long name (over about 120 letters); the list shows the first 60 letters and "...".
+- Custom maps: with many big maps, the game starts and the launcher's Maps page opens faster; listing your maps no longer unpacks each one.
+- Custom maps in game rooms: in a big room (7 or 8 players, or fewer with long names or a long map description), Download map now gets the host's map. Before, the host refused every request there and the joiner was told the host didn't send it.
+- Game rooms: when a match starts and you can't play it because you lack the host's map or game mode, closing the message now takes you back to the game list, where you can join another room. Before, the screen stayed black or the game crashed.
+- Custom modes: the game type you last picked stays the same custom mode after you add or remove modes (from the launcher or a download in a game room). Before, the next start could preselect a different custom mode in Skirmish or a room.
+- Custom modes: a loaded Skirmish save is on its own game mode again, even when your custom modes are numbered differently now. If you deleted that mode, the game goes on with the rules in the save and says so.
+- Custom modes in game rooms: with 32 custom modes, the most the game takes, the room no longer offers Download game mode for a mode you lack (it would have been downloaded but not added, with a message that it couldn't be checked); the chat says to remove a mode in the launcher instead.
+- Custom modes in game rooms: only the host can now say which game mode the room plays. A modified game in the room could otherwise make another player's game play a different mode than everyone else; and if a match ever starts while you still lack the host's mode, your game now tells you and leaves the room instead of starting it out of step.
+- Game rooms: only the host can now change the room's map, game mode and settings. A modified game in the room could otherwise change them on another player's PC just before the start, and the match drifted apart.
+- French: in game rooms, the Download map and Download game mode buttons now read "Obtenir la carte" and "Obtenir le mode" instead of both "Télécharger", and the chat lines name the right button.
+- Game rooms: when the host's game can't read a joiner's name, the "Sending the map / game mode to a player" lines are now in your language instead of keeping "A player" in English.
+- Online and LAN: a changed game mode file in the game folder (the mode list or a mode's rules, such as MPBattleMD.ini) now counts in the version check, so players whose game modes differ can't start a match together and drift apart. A normal install is not affected.
+- Multiplayer: a player who doesn't have the host's map is now told the map's file name and how to get it (from the host, then added in the launcher under Settings, Maps).
+- Game rooms: random maps, new ones and saved ones, can be played with other players again, on LAN and online. Before, everyone but the host was told at the start that they don't have the host's map, and was put out of the room.
+- Multiplayer: the game room no longer downloads a random map's preview picture from another player. A modified game could send any file there, and the game unpacked it unchecked.
+- Multiplayer: the host's game room no longer stands still for up to 30 seconds when a player joins who doesn't have the host's map (the host sent a map preview and waited for an answer that never came). Chat, the Ready buttons and Start work at once.
+- Sidebar: the progress bar on the vehicle tab now shows the vehicle, ship or aircraft being built, not one you put on hold.
+- Custom modes: with so many game modes that the Game Type list scrolls, that list and the Game Map list each have their own scroll bar at their edge.
+- Custom maps: a map made for another mod, with map objects (overlays) this game doesn't have, no longer crashes the match while it loads; those spots stay empty.
+- Custom modes: a mode you just downloaded in a game room now has maps to pick from right away, also when it asks for a kind of map you don't have. Before, its map list stayed empty until you restarted the game.
+- Online and LAN: after you restart the game and rejoin a match, the game now knows that match's game type. Before, it kept the type you had played last.
+- Map selection: a press on Cancel while Use Map is still making a saved random map no longer closes the screen the next time you open it.
+- Map selection: after you press Custom Maps or All Maps, the line at the bottom says at once what the button does now.
+- Map selection: a saved random map you said no to, because not all players fit on it, no longer stays in the map list as the random map.
+- Game rooms: when a player downloads your map or game mode, the chat says it "was sent to" them. Before, it said they had it, even when their game then refused it.
+- Launcher and rooms, all languages: messages about custom maps and modes now use the same words for the same thing and name the launcher page the same way (Settings > Maps, Settings > Modes). The file box of Import says what it shows in your language.
+- Custom maps: saved games on a map that needs the Terrain Expansion no longer disappear without a word when the Expansion is gone. Quick load says what is missing and how to get it back, and the launcher says so when you delete the Expansion. Import it again and they load as before.
+- Launcher: a button could turn white for a moment while it was redrawn, such as just after a page opened. It no longer does.
+
 ## 0.3.1 (2026-12-19)
 
 ### Highlights

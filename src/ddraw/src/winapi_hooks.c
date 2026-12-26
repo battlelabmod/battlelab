@@ -290,7 +290,7 @@ HWND WINAPI fake_WindowFromPoint(POINT Point)
 
         for (int depth = 0; depth < 8; depth++)
         {
-            HWND child = ChildWindowFromPointEx(parent, pt, CWP_SKIPINVISIBLE);
+            HWND child = util_child_at(parent, pt, CWP_SKIPINVISIBLE);
 
             if (!child || child == parent)
                 break;

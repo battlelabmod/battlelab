@@ -104,6 +104,9 @@ CHAPTERS = [
     ("multiplayer", "Multiplayer", "Play Yuri's Revenge Online with Friends | Battle Lab",
      "Play Red Alert 2: Yuri's Revenge online with friends: Room Codes, ready checks, observers, rematch and rejoin. "
      "No server or account needed. LAN works too."),
+    ("custom-maps-and-modes", "Custom Maps and Modes", "Custom Maps and Game Modes in Yuri's Revenge | Battle Lab",
+     "Add custom maps and game modes to Red Alert 2: Yuri's Revenge with Battle Lab, play them in Skirmish and share "
+     "them with friends in a game room."),
     ("accessibility", "Accessibility", "Accessibility Options for Yuri's Revenge | Battle Lab",
      "Make Red Alert 2: Yuri's Revenge easier to see and control: colorblind-friendly colors, readable text, health "
      "bars, rebindable keys and calmer camera."),
@@ -124,6 +127,10 @@ SUBPAGES = [
 ]
 for parent, sid, name, title, desc in SUBPAGES:
     PAGES.append((f"/manual/{parent}/{sid}/", title, desc, name))
+
+# Pages that moved: old address -> new one. build.py writes public/_redirects from it (Cloudflare answers 301, in every
+# language; the browser keeps the #anchor), so links people saved or shared go on working. Never drop a line.
+MOVED = {"/custom-maps-and-modes/": "/manual/custom-maps-and-modes/"}
 
 
 # Translated pages: src/i18n/<code>.json holds one language. docs/WEBSITE.md "Languages".
@@ -754,6 +761,13 @@ def main():
     elif "X-Robots-Tag" not in headers:
         raise SystemExit("_headers lost its noindex line")
     (OUT / "_headers").write_text(headers, encoding="utf-8", newline="\n")
+    moved = []
+    for old, new in MOVED.items():
+        if new not in TR_PATHS or old in {p for p, *_ in PAGES}:
+            raise SystemExit(f"MOVED: {old} -> {new}: the new address must be a translated page and the old one gone")
+        for pre in ["", *("/" + l["code"] for l in langs)]:
+            moved += [f"{pre}{old} {pre}{new} 301", f"{pre}{old.rstrip('/')} {pre}{new} 301"]
+    (OUT / "_redirects").write_text("\n".join(moved) + "\n", encoding="utf-8", newline="\n")
     if live:      # build.txt: the commit this was built from, for the board's Ready to deploy list
         subprocess.run([sys.executable, "-I", str(HERE / "stamp.py"), str(OUT)], check=True)
     for (kind, what), paths in left_media.items():

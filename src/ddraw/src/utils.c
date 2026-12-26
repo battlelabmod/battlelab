@@ -1295,6 +1295,48 @@ static UINT util_child_dblclk(UINT msg, HWND target, int x, int y)
     return msg;
 }
 
+/* Plain text (a Static without SS_NOTIFY) lets clicks through to whatever is under it, as in Windows. */
+static BOOL util_is_plain_text(HWND hwnd)
+{
+    char class_name[16] = { 0 };
+    GetClassNameA(hwnd, class_name, sizeof(class_name) - 1);
+
+    return _strcmpi(class_name, "Static") == 0 && !(real_GetWindowLongA(hwnd, GWL_STYLE) & SS_NOTIFY);
+}
+
+/* ChildWindowFromPointEx (pt in parent's client coordinates, flags CWP_SKIP*), but plain text gives way to a control
+ * lying under it at that point: in a Cooperative room the mission text covers the difficulty slider. Nothing under the
+ * text: the text itself, as ChildWindowFromPointEx says. */
+HWND util_child_at(HWND parent, POINT pt, UINT flags)
+{
+    HWND top = ChildWindowFromPointEx(parent, pt, flags);
+
+    if (!top || top == parent || !util_is_plain_text(top))
+        return top;
+
+    POINT screen = pt;
+    real_MapWindowPoints(parent, HWND_DESKTOP, &screen, 1);
+
+    for (HWND hwnd = GetWindow(top, GW_HWNDNEXT); hwnd; hwnd = GetWindow(hwnd, GW_HWNDNEXT))
+    {
+        RECT rc;
+
+        if (!real_GetWindowRect(hwnd, &rc) || !PtInRect(&rc, screen))
+            continue;
+
+        if ((flags & CWP_SKIPINVISIBLE) && !IsWindowVisible(hwnd))
+            continue;
+
+        if ((flags & CWP_SKIPDISABLED) && !IsWindowEnabled(hwnd))
+            continue;
+
+        if (!util_is_plain_text(hwnd))
+            return hwnd;
+    }
+
+    return top;
+}
+
 /* x, y: the cursor in game pixels. Returns TRUE when the message went to a dialog control instead of the game. */
 BOOL util_forward_child_input(UINT msg, WPARAM wparam, int x, int y)
 {
@@ -1317,7 +1359,7 @@ BOOL util_forward_child_input(UINT msg, WPARAM wparam, int x, int y)
 
         for (int depth = 0; depth < 8; depth++)
         {
-            HWND child = ChildWindowFromPointEx(parent, pt, CWP_SKIPINVISIBLE | CWP_SKIPDISABLED);
+            HWND child = util_child_at(parent, pt, CWP_SKIPINVISIBLE | CWP_SKIPDISABLED);
 
             if (!child || child == parent)
                 break;
@@ -1353,7 +1395,8 @@ BOOL util_forward_child_input(UINT msg, WPARAM wparam, int x, int y)
     char class_name[32] = { 0 };
     GetClassNameA(target, class_name, sizeof(class_name) - 1);
 
-    /* Static controls are transparent to clicks; a real click lands on the dialog behind them. */
+    /* Static controls are transparent to clicks; with no control under the text (util_child_at), a real click lands on
+     * the dialog behind it. */
     if (_strcmpi(class_name, "Static") == 0)
     {
         HWND owner = GetParent(target);

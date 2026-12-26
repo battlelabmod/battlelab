@@ -3,6 +3,7 @@
 // (skin-gen.ps1). No translation: the English text.
 //   Tr(L"text")                  the text in the language picked
 //   TrF(out, size, L"%s is out", ...)   a sentence with parts in it, printed to out; cut when it doesn't fit, never a stop
+//   TrFit(out, size, L"\"%s\" is in", line, name)   the same for the status bar: a long name is cut short (launcher.c)
 //   TRN(L"text")                 marks a text in a table; whoever shows it calls Tr
 #pragma once
 #include <windows.h>

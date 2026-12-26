@@ -53,7 +53,7 @@ call "$vcvars" x86 >nul || exit /b 1
 rem /MAP files (obj\): scripts/threaddump.py names our functions in a stalled test's stacks
 rem ztid.cpp (friend keys) uses ZeroTierOne's own C++ inside libzt.lib
 cl /nologo /c /O2 /MT /W3 /utf-8 /EHsc /std:c++17 /DWIN32 /D_WIN32_WINNT=0x0A00 /DZT_SDK=1 /DNOMINMAX /DADD_EXPORTS=1 /I"$ZtoDir" /I"$ZtoDir\include" /I"$ZtoDir\node" /I"$ZtoDir\osdep" /Fo"$Obj\ztid.obj" "$Src\ztid.cpp" || exit /b 1
-cl /nologo /LD /O2 /MT /W3 /utf-8 /DADD_EXPORTS=1 /I"$ZtInc" /Fo"$Obj\\" "$Src\yrqolnet.c" "$Src\savexfer.c" "$Src\zt.c" "$Obj\ztid.obj" /link /NOLOGO /DEF:"$Src\wsock32.def" "$ZtLib" $libs /OUT:"$Out\wsock32.dll" /IMPLIB:"$Obj\wsock32.lib" /MAP:"$Obj\wsock32.map" || exit /b 1
+cl /nologo /LD /O2 /MT /W3 /utf-8 /DADD_EXPORTS=1 /I"$ZtInc" /Fo"$Obj\\" "$Src\yrqolnet.c" "$Src\savexfer.c" "$Src\mapxfer.c" "$Src\packxfer.c" "$Src\zt.c" "$Obj\ztid.obj" /link /NOLOGO /DEF:"$Src\wsock32.def" "$ZtLib" $libs /OUT:"$Out\wsock32.dll" /IMPLIB:"$Obj\wsock32.lib" /MAP:"$Obj\wsock32.map" || exit /b 1
 if not exist "$Obj\bridge" mkdir "$Obj\bridge"
 rem ZT_BRIDGE: zt.c's test-only calls (zt_test_send_node), built into the bridge, never into the game's DLL
 cl /nologo /O2 /MT /W3 /utf-8 /DADD_EXPORTS=1 /DZT_BRIDGE=1 /I"$ZtInc" /I"$Src" /Fo"$Obj\bridge\\" /Fe"$Out\ztbridge.exe" "$Root\tools\netpeer\ztbridge.c" "$Src\zt.c" "$Obj\ztid.obj" "$ZtLib" $libs /link /MAP:"$Obj\ztbridge.map" || exit /b 1

@@ -319,17 +319,29 @@ static void SkinButton(HDC dc, RECT rc, int kind, const wchar_t* text, UINT f, i
 
 // The Battle Lab logo at the window's top left: the exe's own icon (resource 1, mod/icon/Battlelab.ico, which the
 // build scripts embed), 44 window pixels, taken from the nearest size in the .ico. Nothing is drawn if it is missing.
+// A load or a draw that fails is tried once more with the icon loaded again; --render's lint.txt says which call failed
+// and with what error.
 static void SkinLogo(HDC dc)
 {
 	static HICON ico;
 	static int size;
 	int sz = S(44);
-	if (!ico || size != sz) {
+	for (int go = 0; go < 2; go++) {
+		SetLastError(0);
+		if (!ico || size != sz) {
+			if (ico) DestroyIcon(ico);
+			ico = (HICON)LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(1), IMAGE_ICON, sz, sz, LR_DEFAULTCOLOR);
+			size = sz;
+		}
+		if (ico && DrawIconEx(dc, S(12), S(5), ico, sz, sz, 0, NULL, DI_NORMAL)) return;
+		if (g_lint) {
+			wchar_t why[80];
+			swprintf_s(why, 80, L"%s failed, error %lu", ico ? L"DrawIconEx" : L"LoadImage", GetLastError());
+			Lint(go ? L"logo missing" : L"logo tried again", why);
+		}
 		if (ico) DestroyIcon(ico);
-		ico = (HICON)LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(1), IMAGE_ICON, sz, sz, LR_DEFAULTCOLOR);
-		size = sz;
+		ico = NULL;
 	}
-	if (ico) DrawIconEx(dc, S(12), S(5), ico, sz, sz, 0, NULL, DI_NORMAL);
 }
 
 // The window without its content: background, title bar, hazard strip, the steel frame with the empty screen, the
@@ -380,10 +392,12 @@ static void SkinReadout(HDC dc, const wchar_t* l1, const wchar_t* v1, const wcha
 	Txt(dc, g_fReadV, C_GOLD, 0, v2, S(796), S(290), S(136), S(22), DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
 }
 
+#define STATUS_W 700   // the room for the status bar's line
+
 // The status bar's line (gold for a notice) and the version at its right end.
 static void SkinStatus(HDC dc, const wchar_t* text, BOOL gold)
 {
-	Txt(dc, g_fSmall, gold ? C_GOLD : C_TEXT, 0, text, S(14), S(568), S(700), S(32), DT_SINGLELINE | DT_VCENTER);
+	Txt(dc, g_fSmall, gold ? C_GOLD : C_TEXT, 0, text, S(14), S(568), S(STATUS_W), S(32), DT_SINGLELINE | DT_VCENTER);
 	Txt(dc, g_fSmall, C_MUTED, 0, L"Battle Lab " GEN_VERSION L" (YR 1.001)", S(WIN_W - 14 - 220), S(568), S(220), S(32), DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
 }
 
@@ -563,9 +577,17 @@ static void SkinLintEnd(void)
 	g_lintAt = L"status bar";
 	for (int i = 0; g_lint && i < (int)(sizeof k_statusTexts / sizeof k_statusTexts[0]); i++) {
 		SIZE sz;
-		const wchar_t* t = Tr(k_statusTexts[i]);
+		wchar_t t[400];
+		int k = 0;
+		for (const wchar_t* c = Tr(k_statusTexts[i]); *c && k < 370; c++) {
+			// a number: the widest there is, 200 files (zipread.h); a name: 20 letters (a longer one is cut short: TrFit)
+			const wchar_t* part = c[0] != L'%' ? NULL : c[1] == L'd' ? L"200" : c[1] == L's' ? L"A map name 20 letters" : c[1] == L'%' ? L"%" : NULL;
+			if (part) { while (*part) t[k++] = *part++; c++; }
+			else t[k++] = *c;
+		}
+		t[k] = 0;
 		GetTextExtentPoint32W(dc, t, (int)wcslen(t), &sz);
-		if (sz.cx > S(700)) Lint(L"too wide", t);
+		if (sz.cx > S(STATUS_W)) Lint(L"too wide", t);
 	}
 
 	SelectObject(dc, old);

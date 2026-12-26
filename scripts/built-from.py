@@ -13,24 +13,29 @@ noted as "edited" and works as always on this PC; `check` refuses it. --copied D
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-# sources: tracked files and folders ('dir/*.json': that folder's own files with that ending).
+# sources: tracked files and folders ('dir/*.json': that folder's own files with that ending). A mod/launcher header that
+# a DLL includes belongs here too: scripts/test-built-from.py fails when one is missing (unlisted_headers).
 COMPONENTS = {
     'phobos': dict(script='build-phobos.ps1', out='tools/bin/phobos-qol', built=('Phobos.dll', 'Phobos.pdb', 'gamemd.edb'),
                    checkout='src/phobos', patch='mod/engine/phobos-qol.patch', pin=('tools', 'phobos'),
                    sources=('mod/VERSION', 'mod/engine/chatfilter-words.txt', 'mod/lang/*.json', 'scripts/build-phobos.ps1',
-                            'scripts/chatfilter-words.py', 'scripts/menu-lang.py')),
+                            'scripts/chatfilter-words.py', 'scripts/menu-lang.py',
+                            'mod/launcher/mapcache.h', 'mod/launcher/mapcheck.h', 'mod/launcher/mapname.h', 'mod/launcher/modecheck.h',
+                            'mod/launcher/packread.h', 'mod/launcher/packstore.h', 'mod/launcher/stocknames.h', 'mod/launcher/terrainpack.h')),
     'ddraw': dict(script='build-cnc-ddraw.ps1', out='tools/bin/cnc-ddraw-qol', built=('ddraw.dll', 'ddraw.ini'),
                   sources=('src/ddraw', 'scripts/build-cnc-ddraw.ps1', 'scripts/ddraw-default-ini.py')),
     'libzt': dict(script='build-net.ps1 -Libzt', out='tools/bin/ztproto-x86', built=('libzt.lib',),
                   checkout='src/libzt', patch='mod/engine/libzt-qol.patch', pin=('sources', 'libzt'),
                   sources=('tools/ztproto/build.cmd',)),
     'net': dict(script='build-net.ps1', out='tools/bin/net-qol', built=('wsock32.dll',), inside='libzt',
-                sources=('mod/engine/net', 'scripts/build-net.ps1')),
+                sources=('mod/engine/net', 'mod/launcher/mapcheck.h', 'mod/launcher/mapname.h', 'mod/launcher/modecheck.h', 'mod/launcher/packread.h',
+                         'mod/launcher/packstore.h', 'mod/launcher/stocknames.h', 'mod/launcher/terrainpack.h', 'scripts/build-net.ps1')),
 }
 SHIPPED = ('phobos', 'ddraw', 'net')
 
@@ -62,6 +67,11 @@ def patch_text(raw):
     return b'\n'.join(line for line in raw.replace(b'\r', b'').split(b'\n') if not line.startswith(b'index ')).strip(b'\n')
 
 
+def patch_files(raw):
+    """A diff as its files' parts, sorted: the patch may list a submodule's files anywhere."""
+    return sorted(p.strip(b'\n') for p in (b'\n' + patch_text(raw)).split(b'\ndiff --git ')[1:])
+
+
 def pin(c):
     with open(at('tools/manifest.json'), encoding='utf-8') as f:
         return next(t for t in json.load(f)[c['pin'][0]] if t['id'] == c['pin'][1])['sourceCommit']
@@ -72,15 +82,38 @@ def checkout_problem(c):
     folder = at(c['checkout'])
     if git(folder, 'rev-parse', 'HEAD').decode().strip() != pin(c):
         return f'{c["checkout"]} is not at the pinned commit'
-    subs = [line.split(b'\t', 1)[1].decode() for line in git(folder, 'ls-files', '-s').splitlines() if line.startswith(b'160000')]
-    if subs and (git(folder, 'status', '--porcelain', '--ignore-submodules=none', '--', *subs).strip()):
-        return f'{c["checkout"]}: a submodule is changed'
-    if git(folder, 'ls-files', '--others', '--exclude-standard').strip():
-        return f'{c["checkout"]} has new files that are not in {c["patch"]}'
-    diff = git(folder, 'diff', '--binary', 'HEAD', '--', '.', *[f':(exclude){s}' for s in subs])
-    if patch_text(diff) != patch_text(content(at(c['patch']))):
+    diff, why = tree_diff(folder, '')
+    if why:
+        return f'{c["checkout"]}{why}'
+    if patch_files(diff) != patch_files(content(at(c['patch']))):
         return f'{c["checkout"]} has edits that are not in {c["patch"]}'
     return ''
+
+
+def tree_diff(folder, inside):
+    """(every edit in a checkout and its submodules as one diff, '') or (b'', what no patch can hold). inside: 'ext/lib/' in a submodule."""
+    subs = {}
+    for line in git(folder, 'ls-files', '-s', '-z').split(b'\0'):
+        if line.startswith(b'160000'):
+            info, name = line.split(b'\t', 1)
+            subs[name.decode()] = info.split()[1].decode()
+    if git(folder, 'ls-files', '--others', '--exclude-standard').strip():
+        return b'', f'{"/" + inside.rstrip("/") if inside else ""} has new files that are not in the patch'
+    diff = git(folder, 'diff', '--binary', f'--src-prefix=a/{inside}', f'--dst-prefix=b/{inside}', 'HEAD', '--', '.',
+               *[f':(exclude){s}' for s in subs])
+    for name, commit in subs.items():
+        sub = os.path.join(folder, name)
+        if not os.path.exists(os.path.join(sub, '.git')):
+            if os.path.isdir(sub) and os.listdir(sub):
+                return b'', f'/{inside}{name} is a submodule without its git data'
+            continue   # never fetched: nothing in it can have been built
+        if git(sub, 'rev-parse', 'HEAD').decode().strip() != commit:
+            return b'', f': the submodule {inside}{name} is at another commit'
+        more, why = tree_diff(sub, f'{inside}{name}/')
+        if why:
+            return b'', why
+        diff += b'\n' + more
+    return diff, ''
 
 
 def source_files(c, with_new):
@@ -96,6 +129,23 @@ def source_files(c, with_new):
             listed = git(ROOT, 'ls-files', '-z', *(['-co', '--exclude-standard'] if with_new else []), '--', s)
             files += [p.decode() for p in listed.split(b'\0') if p]
     return sorted(set(files))
+
+
+def unlisted_headers(name):
+    """The mod/launcher headers a component's code includes, through each other too, that its sources don't name."""
+    c = COMPONENTS[name]
+    texts = [content(at(p)) for p in source_files(c, True) if p.endswith(('.c', '.cpp', '.h', '.hpp'))]
+    if 'patch' in c:   # our own lines in the checkout
+        texts.append(b'\n'.join(l[1:] for l in content(at(c['patch'])).split(b'\n') if l.startswith(b'+')))
+    todo = {h for t in texts for h in re.findall(rb'(?m)^[ \t]*#[ \t]*include[ \t]*["<][^">\n]*\blauncher/([^">/\n]+)[">]', t)}
+    found = set()
+    while todo:
+        h = todo.pop()
+        found.add(h)
+        p = at('mod/launcher', h.decode())
+        if os.path.isfile(p):
+            todo |= set(re.findall(rb'(?m)^[ \t]*#[ \t]*include[ \t]*"([^"/\n]+)"', content(p))) - found
+    return sorted({f'mod/launcher/{h.decode()}' for h in found} - set(c['sources']))
 
 
 def sources_hash(name, with_new=False):

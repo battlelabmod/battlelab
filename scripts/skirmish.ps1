@@ -23,7 +23,9 @@ Assert-SeparateFromSteam $SteamDir $DevDir   # never copy into the read-only Ste
 $sp = Join-Path $Root 'downloads/spawner/v0.0.0.17'
 $spx = Join-Path $sp 'extracted'
 if (-not (Test-Path (Join-Path $spx 'CnCNet-Spawner.dll'))) { Expand-Archive (Join-Path $sp 'CnCNet-Spawner-v0.0.0.17.zip') $spx -Force }
-Copy-Item (Join-Path $spx 'CnCNet-Spawner.dll'), (Join-Path $spx 'CnCNet-Spawner.pdb') $DevDir -Force
+# The game before this one, or a virus scan, may still hold the old one for a moment.
+. (Join-Path $PSScriptRoot 'copy-held.ps1')
+foreach ($f in 'CnCNet-Spawner.dll', 'CnCNet-Spawner.pdb') { Copy-WhenFree (Join-Path $spx $f) $DevDir }
 
 if ($NoSpawn) {
   if ($GameArgs -match '(^|\s)-SPAWN(\s|$)') { throw '-NoSpawn: leave -SPAWN out of -GameArgs' }

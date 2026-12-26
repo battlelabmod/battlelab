@@ -89,6 +89,8 @@
 #include <string.h>
 #include "zt.h"
 #include "savexfer.h"
+#include "mapxfer.h"
+#include "packxfer.h"
 
 #ifndef AF_IPX
 #define AF_IPX 6
@@ -279,16 +281,17 @@ static void kick_follow_send(uint32_t dst, const char* buf, int len)
 }
 
 static DWORD g_kickHostHeard;     /* When we last heard the room's host */
-static uint16_t g_kickHostPort;   /* and from which port (network order) */
+static uint16_t g_kickHostPort;   /* and the port it let us in from (network order): a later packet with the host's
+                                     address but another port is not the host's and doesn't change it */
 
 static void kick_follow_recv(uint32_t src, uint16_t port, const char* buf, int len)
 {
 	int const cmd = lobby_cmd(buf, len);
-	if (src && src == g_kickHost) { g_kickHostHeard = GetTickCount(); g_kickHostPort = port; }
+	if (src && src == g_kickHost) g_kickHostHeard = GetTickCount();
 	if (cmd == 7 && src && src == g_kickAsked) {
+		if (g_kickHost != src) g_kickHostPort = port;
 		g_kickHost = src;
 		g_kickHostHeard = GetTickCount();
-		g_kickHostPort = port;
 		memset(g_kickHostName, 0, sizeof g_kickHostName);
 		memcpy(g_kickHostName, buf + 24, 15);
 	}
@@ -390,7 +393,11 @@ static void joiners_send(uint32_t dst, const char* buf, int len)
 static void joiners_recv(SOCKET s, uint32_t src, uint16_t port, const char* buf, int len)
 {
 	int const cmd = lobby_cmd(buf, len);
-	if (cmd >= 0) g_lobbyRecvSock = s;
+	if (cmd >= 0 && g_lobbyRecvSock != s) {
+		int room = 1024 * 1024;   /* a terrain pack going out (packxfer.c, a quarter MB at a time) must not make the game's own sends wait */
+		setsockopt(s, SOL_SOCKET, SO_SNDBUF, (const char*)&room, sizeof room);
+		g_lobbyRecvSock = s;
+	}
 	if (cmd == 6 && src) {
 		int a = 0;
 		while (a < g_nasking && g_asking[a].addr != src) a++;
@@ -485,6 +492,12 @@ static void joiners_check(void)
 	   so a player's log tells a stalled game from lost packets. */
 	if (prev && gap > 3000 && (g_njoiners || g_kickHost || g_roomHost))
 		logf_("net: our game didn't call the network for %lu ms", (unsigned long)gap);
+	{   /* the room as the map transfer (mapxfer.c) may use it: our room's host, or the players of the room we host */
+		uint32_t addrs[MAX_JOINERS];
+		uint16_t ports[MAX_JOINERS];
+		for (int i = 0; i < g_njoiners; i++) { addrs[i] = g_joiners[i].addr; ports[i] = g_joiners[i].port; }
+		mx_room(g_kickHost, g_kickHostPort, addrs, ports, g_njoiners);
+	}
 	host_silent_check(now, gap);
 	if (!g_njoiners) return;
 	if (gap > 1500) {   /* the game wasn't listening: nobody's silence counts from that gap */
@@ -561,6 +574,21 @@ static int lost_host_packet(uint32_t src)
 	if (g_zt && g_roomHost == ntohl(src)) host_left("Lost contact with the host.");
 	else zt_notice(ZT_NOTICE_HOST_LEFT, "Lost contact with the host.");
 	return 1;
+}
+
+/* The name a player of the room we host joined with, by its address as the game knows it (the map transfer's room
+   lines, NetMapDownload.cpp). 1 = found. The game's thread, as the list itself. */
+__declspec(dllexport) int __cdecl YRQoL_Net_JoinerName(unsigned addr, char* out, int size)
+{
+	if (!out || size <= 0) return 0;
+	out[0] = 0;
+	for (int i = 0; i < g_njoiners; i++)
+		if (g_joiners[i].addr == addr) {
+			strncpy(out, g_joiners[i].name, (size_t)size - 1);
+			out[size - 1] = 0;
+			return 1;
+		}
+	return 0;
 }
 
 /* 1 when NAME was dropped from our room for silence in the last 30 s (taken once): our Phobos words its room line. */
@@ -769,6 +797,75 @@ static int sx_send_cb(uint32_t addr, const void* data, int len)
 	return sendto(s, (const char*)data, len, 0, (struct sockaddr*)&in, sizeof in) == len ? 0 : -1;
 }
 
+/* The map transfer (mapxfer.c): one datagram to a player of our room, through the room's own lobby socket (LAN: the
+   socket the room's packets come in on; online: the game's lobby socket number through the room's network). */
+static int mx_send_cb(uint32_t addr, uint16_t port, const void* data, int len)
+{
+	if (!addr || addr == INADDR_BROADCAST) return -1;
+	if (g_zt) {
+		unsigned short const me = g_lobbySock;
+		if (!me) return -1;
+		return zt_send(ntohl(addr), me, ntohs(port), (const char*)data, len);
+	}
+	SOCKET const s = g_lobbyRecvSock;
+	if (s == INVALID_SOCKET || !is_ipx(s)) return -1;
+	struct sockaddr_in in = { 0 };
+	in.sin_family = AF_INET;
+	in.sin_port = port;
+	in.sin_addr.s_addr = addr;
+	if (g_peerPort && (ntohl(addr) >> 24) == 127) in.sin_port = htons(g_peerPort);   /* the netpeer (see yq_sendto) */
+	return sendto(s, (const char*)data, len, 0, (struct sockaddr*)&in, sizeof in) == len ? 0 : -1;
+}
+
+/* The terrain pack transfer (packxfer.c) on a LAN: the joiner has a socket and a thread of its own for it. Every datagram
+   read from the game's socket makes Windows post the game's window another "there is more" message, and thousands a second
+   leave the game no idle moment: it answered nothing in its room for 5 s and more, and was dropped (seen on two PCs). The
+   joiner asks from this socket, so the host's answers come back to it (a firewall lets them in: they are answers); the host sends
+   from the room's socket, whose port the joiner checks. Online the packets never pass the game's socket: as mx_send_cb. */
+static SOCKET g_packSock = INVALID_SOCKET;
+static DWORD WINAPI pack_reader(LPVOID unused)
+{
+	(void)unused;
+	for (;;) {
+		char f[2048];
+		struct sockaddr_in in;
+		int inlen = sizeof in;
+		int const r = recvfrom(g_packSock, f, sizeof f, 0, (struct sockaddr*)&in, &inlen);
+		if (r == SOCKET_ERROR) { Sleep(5); continue; }   /* e.g. the host's PC says nobody listens there */
+		if (mx_is_ours(f, r) && ((unsigned char)f[4] >> 4) == MX_PACK_KIND) mx_packet(in.sin_addr.s_addr, in.sin_port, f, r);
+	}
+}
+
+static int px_send_cb(uint32_t addr, uint16_t port, const void* data, int len)
+{
+	if (g_zt || !px_from_joiner(((const unsigned char*)data)[4] & 15)) return mx_send_cb(addr, port, data, len);
+	if (!addr || addr == INADDR_BROADCAST) return -1;
+	if (g_packSock == INVALID_SOCKET) {   /* the worker's thread or the game's (a stop): the first one makes it */
+		static volatile LONG made;
+		if (InterlockedCompareExchange(&made, 1, 0)) return -1;
+		SOCKET const s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+		struct sockaddr_in me = { 0 };
+		int room = 2 * 1024 * 1024;
+		me.sin_family = AF_INET;
+		if (s == INVALID_SOCKET || bind(s, (struct sockaddr*)&me, sizeof me)) {
+			if (s != INVALID_SOCKET) closesocket(s);
+			logf_("pack: no socket for the download");
+			made = 0;
+			return -1;
+		}
+		setsockopt(s, SOL_SOCKET, SO_RCVBUF, (const char*)&room, sizeof room);
+		g_packSock = s;
+		HANDLE const t = CreateThread(NULL, 0, pack_reader, NULL, 0, NULL);
+		if (t) CloseHandle(t);
+	}
+	struct sockaddr_in in = { 0 };
+	in.sin_family = AF_INET;
+	in.sin_port = port;
+	in.sin_addr.s_addr = addr;
+	if (g_peerPort && (ntohl(addr) >> 24) == 127) in.sin_port = htons(g_peerPort);   /* the netpeer (see yq_sendto) */
+	return sendto(g_packSock, (const char*)data, len, 0, (struct sockaddr*)&in, sizeof in) == len ? 0 : -1;
+}
+
 /* ---- the IPX functions ---- */
 SOCKET WINAPI yq_socket(int af, int type, int protocol)
 {
@@ -967,6 +1064,7 @@ int WINAPI yq_sendto(SOCKET s, const char* buf, int len, int flags, const struct
 		kick_follow_send(in.sin_addr.s_addr, buf, len);
 		joiners_send(in.sin_addr.s_addr, buf, len);
 		joiners_check();
+		if (lobby_cmd(buf, len) == 23) mx_options_sent(buf + 67, len - 67);   /* the map our room offers (hosting) */
 		if (g_zt) {
 			struct sockaddr_in me;
 			int ml = sizeof me;
@@ -1162,6 +1260,37 @@ static int room_removal_spoof(uint32_t src, const char* buf, int len)
 	return 1;
 }
 
+/* Room texts (cmd 23) only the room's host sends. The game's decoder (0x5E3D10) takes them from any member and reads
+   every text it has no tag for as the room's options, whatever the text starts with, so another member could change
+   the mode, the map or the settings on a joiner's screen just before the start: a match that drifts apart. A joiner's
+   own game sends only its answers K (has the map / mode) and A (ready), to every player; those pass here, and any
+   other text (options, whole or in "BLO1," pieces, and every other tag) has to come from the host.
+   The host's game-mode text (a cmd 23 room text "BLM1,<number>,<SHA-256>,<name>", our Phobos's
+   CustomModes.cpp) tells a joiner which pack the options' mode number means: another member could name another pack the
+   joiner has, and the joiner would map the host's number to it and play a different mode. The map's text ("BLF1,<SHA-256>,<length>,<file>", NetMapDownload.cpp)
+   says which file a joiner may download, and "BLT1,<id>,<name>,<file>" (TerrainPack.cpp) which terrain pack the map is played with, so
+   they are held to the same rule. Only the address of our
+   room's host may send one; with no room followed (hosting, or not in a room) nobody may. The text is at wire +67
+   (packet +0x2F). */
+#define ROOM_MODE_TAG "BLM1,"
+#define ROOM_MAP_TAG "BLF1,"
+static int room_mode_text_spoof(uint32_t src, const char* buf, int len)
+{
+	if (lobby_cmd(buf, len) != 23) return 0;
+	if (buf[67] == 'K' || buf[67] == 'A') return 0;
+	int const map = !memcmp(buf + 67, ROOM_MAP_TAG, sizeof ROOM_MAP_TAG - 1);
+	int const mode = !memcmp(buf + 67, ROOM_MODE_TAG, sizeof ROOM_MODE_TAG - 1);
+	if (src && src == g_kickHost) return 0;
+	static DWORD said;
+	if (GetTickCount() - said > 5000) {
+		said = GetTickCount();
+		struct in_addr ia;
+		ia.s_addr = src;
+		if (zt_log_ok(1)) logf_("lobby: %s text from %s, not our room's host, ignored", map ? "map" : mode ? "game-mode" : "options", inet_ntoa(ia));
+	}
+	return 1;
+}
+
 /* At most CHAT_RATE_N chat lines (cmd 12) per CHAT_RATE_MS from one sender
    address; the rest are dropped, and logged once per burst. Every line shown is run through the word filter (twice:
    room and match each have two hooks), so a flood of crafted lines could stall a PC's menu or, in a match, its
@@ -1253,13 +1382,16 @@ int WINAPI yq_recvfrom(SOCKET s, char* buf, int len, int flags, struct sockaddr*
 				inlen = sizeof in;
 				r = recvfrom(s, tmp, sizeof tmp, flags, (struct sockaddr*)&in, &inlen);
 				if (r == SOCKET_ERROR) return r;
-				if (!sx_is_ours(tmp, r)) break;
+				int const save = sx_is_ours(tmp, r), map = !save && mx_is_ours(tmp, r);
+				if (!save && !map) break;
 				if (flags & MSG_PEEK) {   /* only looked at: take it off the socket */
 					struct sockaddr_in pf;
 					int pl = sizeof pf;
 					recvfrom(s, tmp, sizeof tmp, flags & ~MSG_PEEK, (struct sockaddr*)&pf, &pl);
 				}
-				{
+				if (map) {   /* the map transfer (mapxfer.c): it checks who sent it */
+					mx_packet(in.sin_addr.s_addr, in.sin_port, tmp, r);
+				} else {
 					sx_via via = { (uintptr_t)s, in.sin_port, 0 };
 					sx_packet(in.sin_addr.s_addr, tmp, r, &via);
 				}
@@ -1314,7 +1446,7 @@ int WINAPI yq_recvfrom(SOCKET s, char* buf, int len, int flags, struct sockaddr*
 			WSASetLastError(WSAEWOULDBLOCK);
 			return SOCKET_ERROR;
 		}
-		if (room_removal_spoof(in.sin_addr.s_addr, buf, r)) {
+		if (room_removal_spoof(in.sin_addr.s_addr, buf, r) || room_mode_text_spoof(in.sin_addr.s_addr, buf, r)) {
 			WSASetLastError(WSAEWOULDBLOCK);
 			return SOCKET_ERROR;
 		}
@@ -1901,6 +2033,10 @@ static void zt_deliver(uint32_t srcVaddr, uint16_t srcSock, uint16_t dstSock, co
 	if (sx_is_ours(data, len)) {   /* the save transfer (savexfer.c): not for the game */
 		sx_via via = { 0, htons(srcSock), dstSock };
 		sx_packet(htonl(srcVaddr), data, len, &via);
+		return;
+	}
+	if (mx_is_ours(data, len)) {   /* the map transfer (mapxfer.c): not for the game; it checks who sent it */
+		mx_packet(htonl(srcVaddr), htons(srcSock), data, len);
 		return;
 	}
 	if (!ipx_port_bound(dstSock)) {   /* not a socket of the game: dropped, never sent to that port */
@@ -2604,6 +2740,12 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID reserved)
 		{
 			sx_host host = { sx_send_cb, sx_peers_cb, sx_is_peer_cb, sx_heard_cb, sx_learn_cb, logf_, sx_reply_cb, sx_send_any_cb };
 			sx_init(&host);
+		}
+		{
+			mx_host host = { mx_send_cb, logf_ };
+			mx_init(&host);
+			host.send = px_send_cb;
+			px_init(&host);
 		}
 		zt_configure();
 	}
